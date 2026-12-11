@@ -1,0 +1,28 @@
+{
+  "devDependencies": {
+    "@astryxdesign/cli": "^0.7.22",
+    "@playwright/test": "^1.66.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "oxlint": "^1.97.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "^0.7.22",
+    "@astryxdesign/theme-neutral": "^0.7.22",
+    "@stylexjs/stylex": "^0.19.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "allowScripts": {
+    "@astryxdesign/core@0.7.22": true,
+    "@astryxdesign/cli@0.7.22": true
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "type": "module"
+}

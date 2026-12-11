@@ -1,0 +1,11 @@
+/home/m/.config/nixpkgs/overlays
+/home/m/.config/nixpkgs/overlays.nix
+/home/m/hal-khata/.devenv/bootstrap/bootstrapLib.nix
+/home/m/hal-khata/.devenv/bootstrap/default.nix
+/home/m/hal-khata/.devenv/bootstrap/resolve-lock.nix
+/home/m/hal-khata/.env
+/home/m/hal-khata/devenv.local.nix
+/home/m/hal-khata/devenv.lock
+/home/m/hal-khata/devenv.nix
+/home/m/hal-khata/devenv.yaml
+/run/user/1000/devenv-131d3dc/processes/native-manager.pid
