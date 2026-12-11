@@ -1,0 +1,31 @@
+# VCS & Dev Environment
+.jj/
+.devenv/
+
+# Node / Vite
+node_modules/
+dist/
+
+# Rust / Tauri
+target/
+apps/pos/src-tauri/gen/
+
+# Android / Gradle / Keystores
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Databases
+*.sqlite
+*.sqlite-*
+*.db
+
+# Env & Secrets
+.env
+.env.*
+!.env.example
+
+# Playwright
+playwright-report/
+test-results/
