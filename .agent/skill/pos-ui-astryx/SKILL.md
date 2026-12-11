@@ -1,7 +1,7 @@
 # pos-ui-astryx — Hal-Khata POS Astryx UI Rules
 
 ## Theme & Semantic Tokens
-Use `@astryxdesign/theme-neutral` strictly. Reserve semantic status tokens for instant counter scanning:
+Use `@astryxdesign/theme-y2k` strictly (comfortable density preset; b-03 D1 supersedes theme-neutral). Reserve semantic status tokens for instant counter scanning:
 - Green: OK stock, paid invoices, fast movers
 - Amber: Low stock, held bills
 - Red: Out of stock, pending Khata dues, dead-stock cash trapped

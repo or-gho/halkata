@@ -3,12 +3,79 @@ import { TauriPosApi } from "../src/services/posApi";
 
 test("TauriPosApi maps all PosApi methods to command names and IPC payloads", async () => {
   const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+  const snakeSettings = {
+    id: "1", shop_name: "Hal-Khata", upi_id: "shop@okicici", phone: null,
+    address: null, gstin: null, updated_at: "2026-01-01T00:00:00Z",
+  };
+  const snakeBatch = {
+    id: "b1", product_id: "p1", batch_code: "TS1K-0001-B01", cost_price_paise: 2400,
+    qty_received: 10, qty_remaining: 8, expiry_date: null, created_at: "2026-01-01T00:00:00Z",
+  };
+  // Rust extended structs are snake_case (b-03 spec §4.2).
+  const snakeProduct = {
+    id: "p1", name: "Tea", sku: "TEA-0001", unit: "pcs",
+    unit_price_paise: 100, mrp_paise: 120, gst_rate_bps: 500,
+    stock_qty: 4, low_threshold: 1, cost_paise: 80,
+    image_path: "product_images/p1.webp", barcode: "890111",
+    updated_at: "2026-01-01T00:00:00Z", device_id: "local-device",
+  };
+  const snakeCartItem = {
+    product_id: "p1", qty: 2, unit_price_paise: 100, batch_id: "b1", cost_price_paise: 80,
+  };
+  const snakeHeldBill = {
+    id: "h1", label: "Table 1", items: [snakeCartItem], createdAt: "2026-01-01T00:00:00Z",
+  };
+  const snakeInvoice = {
+    id: "inv1", invoice_no: "INV-0001", items: [snakeCartItem],
+    subtotal_paise: 200, gst_paise: 10, cgst_paise: 5, sgst_paise: 5,
+    total_paise: 210, round_off_paise: 0, discount_paise: 0,
+    payment_mode: "cash", created_at: "2026-01-01T00:00:00Z",
+  };
+  const okVal = (value: unknown) => ({ ok: true, value });
   const invokeStub = async <T>(
     command: string,
     args?: Record<string, unknown>,
   ): Promise<T> => {
     calls.push({ command, args: args ?? {} });
-    return undefined as T;
+    switch (command) {
+      case "store_settings_get":
+      case "store_settings_update":
+        return okVal(snakeSettings) as T;
+      case "bulk_import_products":
+        return okVal({ imported: 1, errors: [] }) as T;
+      case "save_product_image":
+        return okVal("product_images/p1.webp") as T;
+      case "list_product_batches":
+        return okVal([snakeBatch]) as T;
+      case "resolve_scan_code":
+        return okVal({
+          type: "batch", product_id: "p1", product_name: "Tata Salt 1kg",
+          sku: "TS1K-0001", batch_id: "b1", batch_code: "TS1K-0001-B01",
+        }) as T;
+      case "product_list":
+        return okVal([snakeProduct]) as T;
+      case "product_add":
+      case "product_update":
+      case "product_get":
+      case "stock_in":
+        return okVal(
+          command === "product_get" ? snakeProduct : snakeProduct,
+        ) as T;
+      case "cart_list":
+      case "cart_add":
+      case "cart_update":
+      case "cart_remove":
+        return okVal([snakeCartItem]) as T;
+      case "held_bill_list":
+        return okVal([snakeHeldBill]) as T;
+      case "held_bill_hold":
+      case "held_bill_recall":
+        return okVal(snakeHeldBill) as T;
+      case "checkout":
+        return okVal(snakeInvoice) as T;
+      default:
+        return okVal(undefined) as T;
+    }
   };
   const api = new TauriPosApi(invokeStub);
   const product = {
@@ -21,11 +88,17 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
     stockQty: 4,
     lowThreshold: 1,
     costPaise: 80,
+    imagePath: "product_images/p1.webp",
+    barcode: "890111",
   };
-  const patch = { unitPricePaise: 90 };
+  const patch = { unitPricePaise: 90, barcode: "890222" };
   const input = { paymentMode: "cash" as const, roundOffPaise: -1 };
 
-  await Promise.all([
+  const importItem = {
+    name: "Tea 250g", sellingPriceRupees: 28.5, costPriceRupees: 24, stockQty: 40,
+    unit: "pcs" as const, gstRatePercent: 5 as const, barcode: "IMP-1",
+  };
+  const results = await Promise.all([
     api.listProducts(),
     api.addProduct(product),
     api.updateProduct("p1", patch),
@@ -45,12 +118,79 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
     api.deleteHeldBill("h1"),
     api.checkout(input),
     api.listInsights(),
+    api.getStoreSettings(),
+    api.updateStoreSettings({ shopName: "Hal-Khata", upiId: "shop@okicici" }),
+    api.bulkImportProducts([importItem]),
+    api.saveProductImage("p1", "aGVsbG8="),
+    api.listProductBatches("p1"),
+    api.resolveScanCode("TS1K-0001-B01"),
   ]);
+
+  // Extended-struct mappers: snake_case (Rust) -> camelCase (TS), §4.2 fields.
+  const camelProduct = {
+    id: "p1", name: "Tea", sku: "TEA-0001", unit: "pcs",
+    unitPricePaise: 100, mrpPaise: 120, gstRateBps: 500,
+    stockQty: 4, lowThreshold: 1, costPaise: 80,
+    imagePath: "product_images/p1.webp", barcode: "890111",
+  };
+  const listRes = results[0];
+  expect(listRes.ok && listRes.value).toEqual([camelProduct]);
+  const addRes = results[1];
+  expect(addRes.ok && addRes.value).toEqual(camelProduct);
+  const cartRes = results[8];
+  expect(cartRes.ok && cartRes.value).toEqual([
+    { productId: "p1", qty: 2, unitPricePaise: 100, batchId: "b1", costPricePaise: 80 },
+  ]);
+  const heldRes = results[13];
+  expect(heldRes.ok && heldRes.value).toEqual([{
+    id: "h1", label: "Table 1",
+    items: [{ productId: "p1", qty: 2, unitPricePaise: 100, batchId: "b1", costPricePaise: 80 }],
+    createdAt: "2026-01-01T00:00:00Z",
+  }]);
+  const invRes = results[17];
+  expect(invRes.ok && invRes.value).toEqual({
+    id: "inv1", invoiceNo: "INV-0001",
+    items: [{ productId: "p1", qty: 2, unitPricePaise: 100, batchId: "b1", costPricePaise: 80 }],
+    subtotalPaise: 200, gstPaise: 10, cgstPaise: 5, sgstPaise: 5,
+    totalPaise: 210, roundOffPaise: 0, discountPaise: 0,
+    paymentMode: "cash", createdAt: "2026-01-01T00:00:00Z",
+  });
+
+  // snake_case (Rust) -> camelCase (TS) mapping for the 6 new methods.
+  const settingsRes = results[19];
+  expect(settingsRes.ok && settingsRes.value).toEqual({
+    id: "1", shopName: "Hal-Khata", upiId: "shop@okicici", phone: null,
+    address: null, gstin: null, updatedAt: "2026-01-01T00:00:00Z",
+  });
+  const importRes = results[21];
+  expect(importRes.ok && importRes.value).toEqual({ imported: 1, errors: [] });
+  const batchesRes = results[23];
+  expect(batchesRes.ok && batchesRes.value).toEqual([{
+    id: "b1", productId: "p1", batchCode: "TS1K-0001-B01", costPricePaise: 2400,
+    qtyReceived: 10, qtyRemaining: 8, expiryDate: null, createdAt: "2026-01-01T00:00:00Z",
+  }]);
+  const scanRes = results[24];
+  expect(scanRes.ok && scanRes.value).toEqual({
+    type: "batch", productId: "p1", productName: "Tata Salt 1kg",
+    sku: "TS1K-0001", batchId: "b1", batchCode: "TS1K-0001-B01",
+  });
 
   expect(calls).toEqual([
     { command: "product_list", args: {} },
-    { command: "product_add", args: { p: product } },
-    { command: "product_update", args: { id: "p1", patch } },
+    {
+      command: "product_add",
+      args: {
+        p: {
+          name: "Tea", sku: "tea", unit: "pcs",
+          unit_price_paise: 100, mrp_paise: 120, gst_rate_bps: 500,
+          stock_qty: 4, low_threshold: 1, cost_paise: 80, barcode: "890111",
+        },
+      },
+    },
+    {
+      command: "product_update",
+      args: { id: "p1", patch: { unit_price_paise: 90, barcode: "890222" } },
+    },
     { command: "product_get", args: { id: "p1" } },
     { command: "stock_in", args: { productId: "p1", qty: 2 } },
     { command: "customer_list", args: {} },
@@ -67,5 +207,19 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
     { command: "held_bill_delete", args: { id: "h1" } },
     { command: "checkout", args: { input } },
     { command: "insights_list", args: {} },
+    { command: "store_settings_get", args: {} },
+    { command: "store_settings_update", args: { input: { shop_name: "Hal-Khata", upi_id: "shop@okicici" } } },
+    {
+      command: "bulk_import_products",
+      args: {
+        items: [{
+          name: "Tea 250g", selling_price_rupees: 28.5, cost_price_rupees: 24, stock_qty: 40,
+          unit: "pcs", gst_rate_percent: 5, barcode: "IMP-1",
+        }],
+      },
+    },
+    { command: "save_product_image", args: { productId: "p1", base64Webp: "aGVsbG8=" } },
+    { command: "list_product_batches", args: { productId: "p1" } },
+    { command: "resolve_scan_code", args: { code: "TS1K-0001-B01" } },
   ]);
 });

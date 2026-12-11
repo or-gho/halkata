@@ -2,6 +2,7 @@
   "devDependencies": {
     "@astryxdesign/cli": "^0.7.22",
     "@playwright/test": "^1.66.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
@@ -13,8 +14,11 @@
   "dependencies": {
     "@astryxdesign/core": "^0.7.22",
     "@astryxdesign/theme-neutral": "^0.7.22",
+    "@astryxdesign/theme-y2k": "^0.7.22",
     "@stylexjs/stylex": "^0.19.2",
     "@tauri-apps/api": "^2.13.0",
+    "lucide-react": "^1.90.0",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

@@ -17,13 +17,71 @@ export interface Product {
   id: string; name: string; sku: string; unit: Unit;
   unitPricePaise: number; mrpPaise: number; gstRateBps: 0|500|1200|1800|2800;
   stockQty: number; lowThreshold: number; costPaise: number;
+  imagePath: string | null;
+  barcode: string | null;
 }
-export interface CartItem { productId: string; qty: number; unitPricePaise: number; }
+export interface CartItem {
+  productId: string; qty: number; unitPricePaise: number;
+  batchId: string | null;
+  costPricePaise: number | null;
+}
+
+export interface StoreSettings {
+  readonly id: string;
+  readonly shopName: string;
+  readonly upiId: string | null;
+  readonly phone: string | null;
+  readonly address: string | null;
+  readonly gstin: string | null;
+  readonly updatedAt: string;
+}
+
+export interface ProductBatch {
+  readonly id: string;
+  readonly productId: string;
+  readonly batchCode: string;
+  readonly costPricePaise: number;
+  readonly qtyReceived: number;
+  readonly qtyRemaining: number;
+  readonly expiryDate: string | null;
+  readonly createdAt: string;
+}
+
+export interface ScanResult {
+  readonly type: 'batch' | 'product';
+  readonly productId: string;
+  readonly productName: string;
+  readonly sku: string;
+  readonly batchId: string | null;
+  readonly batchCode: string | null;
+}
+
+export interface ImportProduct {
+  readonly name: string;
+  readonly sellingPriceRupees: number;
+  readonly costPriceRupees: number;
+  readonly stockQty: number;
+  readonly unit: Unit;
+  readonly gstRatePercent: 0 | 5 | 12 | 18 | 28;
+  readonly barcode: string | null;
+}
+
+export interface ImportRowResult {
+  readonly index: number;
+  readonly valid: boolean;
+  readonly product: ImportProduct | null;
+  readonly error: string | null;
+}
+
+export interface ImportResult {
+  readonly imported: number;
+  readonly errors: ImportRowResult[];
+}
 export interface HeldBill { id: string; label: string; items: CartItem[]; createdAt: string; customerId?: string; }
 export interface Customer { id: string; name: string; phone: string; creditBalancePaise: number; }
 export interface KhataEntry { id: string; customerId: string; amountPaise: number; kind: 'charge'|'payment'; note: string; createdAt: string; }
 export interface Invoice {
-  id: string; items: CartItem[]; subtotalPaise: number; gstPaise: number; cgstPaise: number; sgstPaise: number;
+  id: string; invoiceNo: string; items: CartItem[]; subtotalPaise: number; gstPaise: number; cgstPaise: number; sgstPaise: number;
   totalPaise: number; roundOffPaise: number; discountPaise: number;
   paymentMode: 'cash'|'upi'|'credit_khata'; customerId?: string; createdAt: string;
 }
@@ -33,6 +91,9 @@ export const MAX_HELD_BILLS = 3;
 export const MAX_CART_ITEMS = 200;
 export const MAX_PRODUCTS = 10000;
 export const MAX_INVOICES = 1000;
+export const MAX_BATCHES_PER_PRODUCT = 100;
+export const MAX_IMPORT_ROWS = 1000;
+export const MAX_IMAGE_SIZE_BYTES = 500000;
 export const GST_RATES_BPS: readonly number[] = [0, 500, 1200, 1800, 2800];
 
 export function lineGrossPaise(item: CartItem): number {
@@ -40,6 +101,41 @@ export function lineGrossPaise(item: CartItem): number {
 }
 export function lineGstPaiseFor(grossPaise: number, gstRateBps: number): number {
   return Math.round((grossPaise * gstRateBps) / (10000 + gstRateBps));
+}
+
+// Canonical SKU rule (spec §3.4), shared TS + Rust:
+// `<INITIALS><PACK>-<SEQ:04>`; pack regex `(\d+(?:\.\d+)?)\s*(kg|k|gm|g|ml|ltr|l|pcs|pc|pack)\b`.
+export function generateSku(name: string, seq: number): string {
+  const units: Array<[string, string]> = [
+    ['pack', 'P'], ['pcs', 'P'], ['ltr', 'L'], ['kg', 'K'], ['gm', 'G'], ['ml', 'L'], ['pc', 'P'], ['k', 'K'], ['g', 'G'], ['l', 'L'],
+  ];
+  let pack = '';
+  let remainder = name;
+  const m = name.match(/(\d+(?:\.\d+)?)\s*(kg|k|gm|g|ml|ltr|l|pcs|pc|pack)\b/i);
+  if (m && m.index !== undefined) {
+    const unitLower = m[2].toLowerCase();
+    const norm = units.find(([u]) => u === unitLower)?.[1] ?? '';
+    let num = m[1];
+    if (num.includes('.')) {
+      num = num.replace(/0+$/, '').replace(/\.$/, '');
+      if (num === '') num = '0';
+    }
+    pack = `${num}${norm}`;
+    remainder = name.slice(0, m.index) + name.slice(m.index + m[0].length);
+  }
+  const words = remainder
+    .split(/[\s-]+/)
+    .map((tok) => tok.replace(/[^A-Za-z]/g, ''))
+    .filter((w) => w.length > 0);
+  let initials: string;
+  if (words.length === 0) initials = 'HK';
+  else if (words.length === 1) initials = words[0].slice(0, 3).toUpperCase();
+  else initials = words.slice(0, 3).map((w) => w[0].toUpperCase()).join('');
+  return `${initials}${pack}-${String(seq).padStart(4, '0')}`;
+}
+
+export function generateBatchCode(sku: string, batchNum: number): string {
+  return `${sku}-B${String(batchNum).padStart(2, '0')}`;
 }
 
 export interface PosApi {
@@ -62,32 +158,220 @@ export interface PosApi {
   deleteHeldBill(id: string): Promise<Result<void>>;
   checkout(input: { paymentMode: Invoice['paymentMode']; discountPaise?: number; roundOffPaise?: number; customerId?: string }): Promise<Result<Invoice>>;
   listInsights(): Promise<Result<StockInsight[]>>;
+  getStoreSettings(): Promise<Result<StoreSettings>>;
+  updateStoreSettings(input: { shopName?: string; upiId?: string | null; phone?: string | null; address?: string | null; gstin?: string | null }): Promise<Result<StoreSettings>>;
+  bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>>;
+  saveProductImage(productId: string, base64Webp: string): Promise<Result<string>>;
+  listProductBatches(productId: string): Promise<Result<ProductBatch[]>>;
+  resolveScanCode(code: string): Promise<Result<ScanResult>>;
 }
 
 type PosResult<T> = Result<T>;
 
+// --- Rust snake_case wire types + explicit snake<->camel mapping (spec D21) ---
+export interface RustStoreSettings {
+  id: string; shop_name: string; upi_id: string | null; phone: string | null;
+  address: string | null; gstin: string | null; updated_at: string;
+}
+export interface RustNewStoreSettings {
+  shop_name?: string; upi_id?: string | null; phone?: string | null; address?: string | null; gstin?: string | null;
+}
+export interface RustProductBatch {
+  id: string; product_id: string; batch_code: string; cost_price_paise: number;
+  qty_received: number; qty_remaining: number; expiry_date: string | null; created_at: string;
+}
+export interface RustScanResult {
+  type: 'batch' | 'product'; product_id: string; product_name: string; sku: string;
+  batch_id: string | null; batch_code: string | null;
+}
+export interface RustImportProduct {
+  name: string; selling_price_rupees: number; cost_price_rupees: number; stock_qty: number;
+  unit: string; gst_rate_percent: number; barcode: string | null;
+}
+export interface RustImportRowResult {
+  index: number; valid: boolean; product: RustImportProduct | null; error: string | null;
+}
+export interface RustImportResult { imported: number; errors: RustImportRowResult[]; }
+
+export function toStoreSettings(r: RustStoreSettings): StoreSettings {
+  return {
+    id: r.id, shopName: r.shop_name, upiId: r.upi_id, phone: r.phone,
+    address: r.address, gstin: r.gstin, updatedAt: r.updated_at,
+  };
+}
+export function fromNewStoreSettings(
+  ts: { shopName?: string; upiId?: string | null; phone?: string | null; address?: string | null; gstin?: string | null },
+): RustNewStoreSettings {
+  const out: RustNewStoreSettings = {};
+  if ('shopName' in ts && ts.shopName !== undefined) out.shop_name = ts.shopName;
+  if ('upiId' in ts) out.upi_id = ts.upiId ?? null;
+  if ('phone' in ts) out.phone = ts.phone ?? null;
+  if ('address' in ts) out.address = ts.address ?? null;
+  if ('gstin' in ts) out.gstin = ts.gstin ?? null;
+  return out;
+}
+export function toProductBatch(r: RustProductBatch): ProductBatch {
+  return {
+    id: r.id, productId: r.product_id, batchCode: r.batch_code, costPricePaise: r.cost_price_paise,
+    qtyReceived: r.qty_received, qtyRemaining: r.qty_remaining, expiryDate: r.expiry_date, createdAt: r.created_at,
+  };
+}
+export function toScanResult(r: RustScanResult): ScanResult {
+  return {
+    type: r.type, productId: r.product_id, productName: r.product_name, sku: r.sku,
+    batchId: r.batch_id, batchCode: r.batch_code,
+  };
+}
+export function fromImportProduct(ts: ImportProduct): RustImportProduct {
+  return {
+    name: ts.name, selling_price_rupees: ts.sellingPriceRupees, cost_price_rupees: ts.costPriceRupees,
+    stock_qty: ts.stockQty, unit: ts.unit, gst_rate_percent: ts.gstRatePercent, barcode: ts.barcode,
+  };
+}
+export function toImportProduct(r: RustImportProduct): ImportProduct {
+  return {
+    name: r.name, sellingPriceRupees: r.selling_price_rupees, costPriceRupees: r.cost_price_rupees,
+    stockQty: r.stock_qty, unit: r.unit as Unit,
+    gstRatePercent: r.gst_rate_percent as ImportProduct['gstRatePercent'], barcode: r.barcode,
+  };
+}
+export function toImportResult(r: RustImportResult): ImportResult {
+  return {
+    imported: r.imported,
+    errors: r.errors.map((e) => ({
+      index: e.index, valid: e.valid,
+      product: e.product ? toImportProduct(e.product) : null, error: e.error,
+    })),
+  };
+}
+
+function mapResult<T, U>(r: PosResult<T>, f: (v: T) => U): PosResult<U> {
+  return r.ok ? { ok: true, value: f(r.value as T) } : r;
+}
+
+// --- Extended structs (spec §4.2): Rust snake_case <-> TS camelCase ---
+export interface RustProduct {
+  id: string; name: string; sku: string; unit: Unit;
+  unit_price_paise: number; mrp_paise: number; gst_rate_bps: number;
+  stock_qty: number; low_threshold: number; cost_paise: number;
+  image_path: string | null; barcode: string | null;
+  updated_at: string; device_id: string;
+}
+export interface RustCartItem {
+  product_id: string; qty: number; unit_price_paise: number;
+  batch_id: string | null; cost_price_paise: number | null;
+}
+export interface RustHeldBill {
+  id: string; label: string; items: RustCartItem[]; createdAt: string; customerId?: string;
+}
+export interface RustInvoice {
+  id: string; invoice_no: string; items: RustCartItem[];
+  subtotal_paise: number; gst_paise: number; cgst_paise: number; sgst_paise: number;
+  total_paise: number; round_off_paise: number; discount_paise: number;
+  payment_mode: Invoice['paymentMode']; customer_id?: string; created_at: string;
+}
+
+export function toProduct(r: RustProduct): Product {
+  return {
+    id: r.id, name: r.name, sku: r.sku, unit: r.unit,
+    unitPricePaise: r.unit_price_paise, mrpPaise: r.mrp_paise,
+    gstRateBps: r.gst_rate_bps as Product['gstRateBps'],
+    stockQty: r.stock_qty, lowThreshold: r.low_threshold, costPaise: r.cost_paise,
+    imagePath: r.image_path, barcode: r.barcode,
+  };
+}
+export function fromNewProduct(p: Omit<Product, 'id'>) {
+  return {
+    name: p.name, sku: p.sku, unit: p.unit,
+    unit_price_paise: p.unitPricePaise, mrp_paise: p.mrpPaise, gst_rate_bps: p.gstRateBps,
+    stock_qty: p.stockQty, low_threshold: p.lowThreshold, cost_paise: p.costPaise,
+    barcode: p.barcode ?? null,
+  };
+}
+export function fromProductPatch(patch: Partial<Product>) {
+  const out: Record<string, unknown> = {};
+  if (patch.name !== undefined) out.name = patch.name;
+  if (patch.sku !== undefined) out.sku = patch.sku;
+  if (patch.unit !== undefined) out.unit = patch.unit;
+  if (patch.unitPricePaise !== undefined) out.unit_price_paise = patch.unitPricePaise;
+  if (patch.mrpPaise !== undefined) out.mrp_paise = patch.mrpPaise;
+  if (patch.gstRateBps !== undefined) out.gst_rate_bps = patch.gstRateBps;
+  if (patch.stockQty !== undefined) out.stock_qty = patch.stockQty;
+  if (patch.lowThreshold !== undefined) out.low_threshold = patch.lowThreshold;
+  if (patch.costPaise !== undefined) out.cost_paise = patch.costPaise;
+  if (patch.barcode !== undefined) out.barcode = patch.barcode;
+  if (patch.imagePath !== undefined) out.image_path = patch.imagePath;
+  return out;
+}
+export function toCartItem(r: RustCartItem): CartItem {
+  return {
+    productId: r.product_id, qty: r.qty, unitPricePaise: r.unit_price_paise,
+    batchId: r.batch_id, costPricePaise: r.cost_price_paise,
+  };
+}
+export function toHeldBill(r: RustHeldBill): HeldBill {
+  return {
+    id: r.id, label: r.label, items: r.items.map(toCartItem), createdAt: r.createdAt,
+    ...(r.customerId ? { customerId: r.customerId } : {}),
+  };
+}
+export function toInvoice(r: RustInvoice): Invoice {
+  return {
+    id: r.id, invoiceNo: r.invoice_no, items: r.items.map(toCartItem),
+    subtotalPaise: r.subtotal_paise, gstPaise: r.gst_paise,
+    cgstPaise: r.cgst_paise, sgstPaise: r.sgst_paise, totalPaise: r.total_paise,
+    roundOffPaise: r.round_off_paise, discountPaise: r.discount_paise,
+    paymentMode: r.payment_mode,
+    ...(r.customer_id ? { customerId: r.customer_id } : {}),
+    createdAt: r.created_at,
+  };
+}
+
 export class TauriPosApi implements PosApi {
   constructor(private readonly invokeCommand: typeof invoke = invoke) {}
 
-  listProducts(): Promise<Result<Product[]>> { return this.invokeCommand<PosResult<Product[]>>('product_list', {}); }
-  addProduct(p: Omit<Product,'id'>): Promise<Result<Product>> { return this.invokeCommand<PosResult<Product>>('product_add', { p }); }
-  updateProduct(id: string, patch: Partial<Product>): Promise<Result<Product>> { return this.invokeCommand<PosResult<Product>>('product_update', { id, patch }); }
-  getProduct(id: string): Promise<Result<Product | null>> { return this.invokeCommand<PosResult<Product | null>>('product_get', { id }); }
-  stockIn(productId: string, qty: number): Promise<Result<Product>> { return this.invokeCommand<PosResult<Product>>('stock_in', { productId, qty }); }
+  async listProducts(): Promise<Result<Product[]>> { const r = await this.invokeCommand<PosResult<RustProduct[]>>('product_list', {}); return mapResult(r, (rows) => rows.map(toProduct)); }
+  async addProduct(p: Omit<Product,'id'>): Promise<Result<Product>> { const r = await this.invokeCommand<PosResult<RustProduct>>('product_add', { p: fromNewProduct(p) }); return mapResult(r, toProduct); }
+  async updateProduct(id: string, patch: Partial<Product>): Promise<Result<Product>> { const r = await this.invokeCommand<PosResult<RustProduct>>('product_update', { id, patch: fromProductPatch(patch) }); return mapResult(r, toProduct); }
+  async getProduct(id: string): Promise<Result<Product | null>> { const r = await this.invokeCommand<PosResult<RustProduct | null>>('product_get', { id }); return mapResult(r, (v) => (v ? toProduct(v) : null)); }
+  async stockIn(productId: string, qty: number): Promise<Result<Product>> { const r = await this.invokeCommand<PosResult<RustProduct>>('stock_in', { productId, qty }); return mapResult(r, toProduct); }
   listCustomers(): Promise<Result<Customer[]>> { return this.invokeCommand<PosResult<Customer[]>>('customer_list', {}); }
   recordPayment(customerId: string, amountPaise: number, note?: string): Promise<Result<KhataEntry>> { return this.invokeCommand<PosResult<KhataEntry>>('payment_record', { customerId, amountPaise, note: note ?? null }); }
   listKhata(customerId: string): Promise<Result<KhataEntry[]>> { return this.invokeCommand<PosResult<KhataEntry[]>>('khata_list', { customerId }); }
-  listCart(): Promise<Result<CartItem[]>> { return this.invokeCommand<PosResult<CartItem[]>>('cart_list', {}); }
-  addToCart(productId: string, qty: number): Promise<Result<CartItem[]>> { return this.invokeCommand<PosResult<CartItem[]>>('cart_add', { productId, qty }); }
-  updateCartItem(productId: string, qty: number): Promise<Result<CartItem[]>> { return this.invokeCommand<PosResult<CartItem[]>>('cart_update', { productId, qty }); }
-  removeCartItem(productId: string): Promise<Result<CartItem[]>> { return this.invokeCommand<PosResult<CartItem[]>>('cart_remove', { productId }); }
+  async listCart(): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_list', {}); return mapResult(r, (rows) => rows.map(toCartItem)); }
+  async addToCart(productId: string, qty: number): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_add', { productId, qty }); return mapResult(r, (rows) => rows.map(toCartItem)); }
+  async updateCartItem(productId: string, qty: number): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_update', { productId, qty }); return mapResult(r, (rows) => rows.map(toCartItem)); }
+  async removeCartItem(productId: string): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_remove', { productId }); return mapResult(r, (rows) => rows.map(toCartItem)); }
   clearCart(): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('cart_clear', {}); }
-  listHeldBills(): Promise<Result<HeldBill[]>> { return this.invokeCommand<PosResult<HeldBill[]>>('held_bill_list', {}); }
-  holdBill(label: string, customerId?: string): Promise<Result<HeldBill>> { return this.invokeCommand<PosResult<HeldBill>>('held_bill_hold', { label, customerId: customerId ?? null }); }
-  recallHeldBill(id: string): Promise<Result<HeldBill>> { return this.invokeCommand<PosResult<HeldBill>>('held_bill_recall', { id }); }
+  async listHeldBills(): Promise<Result<HeldBill[]>> { const r = await this.invokeCommand<PosResult<RustHeldBill[]>>('held_bill_list', {}); return mapResult(r, (rows) => rows.map(toHeldBill)); }
+  async holdBill(label: string, customerId?: string): Promise<Result<HeldBill>> { const r = await this.invokeCommand<PosResult<RustHeldBill>>('held_bill_hold', { label, customerId: customerId ?? null }); return mapResult(r, toHeldBill); }
+  async recallHeldBill(id: string): Promise<Result<HeldBill>> { const r = await this.invokeCommand<PosResult<RustHeldBill>>('held_bill_recall', { id }); return mapResult(r, toHeldBill); }
   deleteHeldBill(id: string): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('held_bill_delete', { id }); }
-  checkout(input: { paymentMode: Invoice['paymentMode']; discountPaise?: number; roundOffPaise?: number; customerId?: string }): Promise<Result<Invoice>> { return this.invokeCommand<PosResult<Invoice>>('checkout', { input }); }
+  async checkout(input: { paymentMode: Invoice['paymentMode']; discountPaise?: number; roundOffPaise?: number; customerId?: string }): Promise<Result<Invoice>> { const r = await this.invokeCommand<PosResult<RustInvoice>>('checkout', { input }); return mapResult(r, toInvoice); }
   listInsights(): Promise<Result<StockInsight[]>> { return this.invokeCommand<PosResult<StockInsight[]>>('insights_list', {}); }
+  async getStoreSettings(): Promise<Result<StoreSettings>> {
+    const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_get', {});
+    return mapResult(r, toStoreSettings);
+  }
+  async updateStoreSettings(input: { shopName?: string; upiId?: string | null; phone?: string | null; address?: string | null; gstin?: string | null }): Promise<Result<StoreSettings>> {
+    const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_update', { input: fromNewStoreSettings(input) });
+    return mapResult(r, toStoreSettings);
+  }
+  async bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>> {
+    const r = await this.invokeCommand<PosResult<RustImportResult>>('bulk_import_products', { items: items.map(fromImportProduct) });
+    return mapResult(r, toImportResult);
+  }
+  saveProductImage(productId: string, base64Webp: string): Promise<Result<string>> {
+    return this.invokeCommand<PosResult<string>>('save_product_image', { productId, base64Webp });
+  }
+  async listProductBatches(productId: string): Promise<Result<ProductBatch[]>> {
+    const r = await this.invokeCommand<PosResult<RustProductBatch[]>>('list_product_batches', { productId });
+    return mapResult(r, (rows) => rows.map(toProductBatch));
+  }
+  async resolveScanCode(code: string): Promise<Result<ScanResult>> {
+    const r = await this.invokeCommand<PosResult<RustScanResult>>('resolve_scan_code', { code });
+    return mapResult(r, toScanResult);
+  }
 }
 
 // MockPosApi when VITE_POS_MODE=mock, else TauriPosApi
@@ -136,6 +420,52 @@ function storageSet(key: string, value: string): void {
 interface MockState {
   products: Product[]; customers: Customer[]; khata: KhataEntry[];
   cart: CartItem[]; heldBills: HeldBill[]; invoices: Invoice[];
+  batches: ProductBatch[];
+  storeSettings: StoreSettings;
+  invoiceSeq: number;
+}
+
+function defaultStoreSettings(): StoreSettings {
+  return {
+    id: '1', shopName: 'Hal-Khata', upiId: null, phone: null, address: null, gstin: null,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function normalizeState(raw: MockState): MockState {
+  const state: MockState = {
+    products: Array.isArray(raw.products) ? raw.products : [],
+    customers: Array.isArray(raw.customers) ? raw.customers : [],
+    khata: Array.isArray(raw.khata) ? raw.khata : [],
+    cart: Array.isArray(raw.cart) ? raw.cart : [],
+    heldBills: Array.isArray(raw.heldBills) ? raw.heldBills : [],
+    invoices: Array.isArray(raw.invoices) ? raw.invoices : [],
+    batches: Array.isArray(raw.batches) ? raw.batches : [],
+    storeSettings: raw.storeSettings ?? defaultStoreSettings(),
+    invoiceSeq: typeof raw.invoiceSeq === 'number' ? raw.invoiceSeq : (raw.invoices?.length ?? 0),
+  };
+  for (const p of state.products) {
+    p.imagePath = p.imagePath ?? null;
+    p.barcode = p.barcode ?? null;
+  }
+  for (const item of state.cart) {
+    item.batchId = item.batchId ?? null;
+    item.costPricePaise = item.costPricePaise ?? null;
+  }
+  for (const inv of state.invoices) {
+    inv.invoiceNo = inv.invoiceNo ?? 'INV-0001';
+    for (const item of inv.items ?? []) {
+      item.batchId = item.batchId ?? null;
+      item.costPricePaise = item.costPricePaise ?? null;
+    }
+  }
+  for (const b of state.heldBills) {
+    for (const item of b.items ?? []) {
+      item.batchId = item.batchId ?? null;
+      item.costPricePaise = item.costPricePaise ?? null;
+    }
+  }
+  return state;
 }
 
 function uid(prefix: string): string {
@@ -146,11 +476,11 @@ function uid(prefix: string): string {
 
 function seedState(): MockState {
   const P = (n: number, name: string, sku: string, unit: Unit, price: number, mrp: number,
-    gst: Product['gstRateBps'], stock: number, low: number, cost: number): Product =>
-    ({ id: `p-${n}`, name, sku, unit, unitPricePaise: price, mrpPaise: mrp, gstRateBps: gst, stockQty: stock, lowThreshold: low, costPaise: cost });
+    gst: Product['gstRateBps'], stock: number, low: number, cost: number, barcode: string | null = null): Product =>
+    ({ id: `p-${n}`, name, sku, unit, unitPricePaise: price, mrpPaise: mrp, gstRateBps: gst, stockQty: stock, lowThreshold: low, costPaise: cost, imagePath: null, barcode });
   const products: Product[] = [
     P(1, 'Aashirvaad Atta 10kg', 'SKU-001', 'pcs', 48500, 52000, 0, 40, 10, 42000),
-    P(2, 'Tata Salt 1kg', 'SKU-002', 'pcs', 2800, 3000, 0, 120, 20, 2400),
+    P(2, 'Tata Salt 1kg', 'SKU-002', 'pcs', 2800, 3000, 0, 120, 20, 2400, '890100100001'),
     P(3, 'Basmati Rice 5kg', 'SKU-003', 'pcs', 64900, 69900, 0, 25, 8, 56000),
     P(4, 'Toor Dal 1kg', 'SKU-004', 'pcs', 14900, 16500, 0, 3, 10, 12500),
     P(5, 'Amul Taaza Milk 1ltr', 'SKU-005', 'ltr', 6600, 6600, 0, 0, 12, 6000),
@@ -189,7 +519,17 @@ function seedState(): MockState {
     { id: 'k-5', customerId: 'c-5', amountPaise: 80000, kind: 'charge', note: 'Opening balance', createdAt: now },
     { id: 'k-4', customerId: 'c-4', amountPaise: 50000, kind: 'payment', note: 'Advance payment', createdAt: now },
   ];
-  return { products, customers, khata, cart: [], heldBills: [], invoices: [] };
+  const batches: ProductBatch[] = products
+    .filter((p) => p.stockQty > 0)
+    .map((p) => ({
+      id: `b-${p.id}-1`, productId: p.id, batchCode: `${p.sku}-B01`,
+      costPricePaise: p.costPaise, qtyReceived: p.stockQty, qtyRemaining: p.stockQty,
+      expiryDate: null, createdAt: now,
+    }));
+  return {
+    products, customers, khata, cart: [], heldBills: [], invoices: [],
+    batches, storeSettings: defaultStoreSettings(), invoiceSeq: 0,
+  };
 }
 
 // Internal post-calculation invariant (Decision D1): fail-fast on states
@@ -221,13 +561,33 @@ export class MockPosApi implements PosApi {
   private load(): MockState {
     const raw = storageGet(STORAGE_KEY);
     if (raw) {
-      try { return JSON.parse(raw) as MockState; } catch { /* reseed */ }
+      try { return normalizeState(JSON.parse(raw) as MockState); } catch { /* reseed */ }
     }
     const seeded = seedState();
     storageSet(STORAGE_KEY, JSON.stringify(seeded));
     return seeded;
   }
   private save(): void { storageSet(STORAGE_KEY, JSON.stringify(this.state)); }
+
+  private uniqueSku(name: string): string {
+    let seq = this.state.products.length + 1;
+    let cand = generateSku(name, seq);
+    while (this.state.products.some((p) => p.sku === cand)) {
+      seq += 1;
+      cand = generateSku(name, seq);
+    }
+    return cand;
+  }
+
+  private createInitialBatch(product: Product): void {
+    if (product.stockQty > 0) {
+      this.state.batches.push({
+        id: uid('b'), productId: product.id, batchCode: generateBatchCode(product.sku, 1),
+        costPricePaise: product.costPaise, qtyReceived: product.stockQty,
+        qtyRemaining: product.stockQty, expiryDate: null, createdAt: new Date().toISOString(),
+      });
+    }
+  }
 
   async listProducts(): Promise<Result<Product[]>> { return ok(clone(this.state.products)); }
 
@@ -240,8 +600,14 @@ export class MockPosApi implements PosApi {
       return err('invalid_qty', 'stockQty must be finite, >= 0, and integer for pcs');
     if (!Number.isFinite(p.lowThreshold) || p.lowThreshold < 0) return err('invalid_qty', 'lowThreshold must be finite and >= 0');
     if (this.state.products.length >= MAX_PRODUCTS) return err('max_products', 'Maximum products reached');
-    const product: Product = { ...clone(p), id: uid('p') };
-    this.state.products.push(product); this.save();
+    const sku = p.sku && p.sku.trim() !== '' ? p.sku : this.uniqueSku(p.name);
+    const product: Product = {
+      ...clone(p), id: uid('p'), sku,
+      imagePath: p.imagePath ?? null, barcode: p.barcode ?? null,
+    };
+    this.state.products.push(product);
+    this.createInitialBatch(product);
+    this.save();
     return ok(clone(product));
   }
 
@@ -250,7 +616,8 @@ export class MockPosApi implements PosApi {
     if (idx < 0) return err('not_found', 'Product not found');
     const paiseErr = validatePaiseFields([['unitPricePaise', patch.unitPricePaise], ['mrpPaise', patch.mrpPaise], ['costPaise', patch.costPaise]]);
     if (paiseErr) return err(paiseErr.code, paiseErr.message);
-    const merged: Product = { ...this.state.products[idx], ...patch, id };
+    // SKU immutable once set (spec §6.5): any patch.sku silently ignored.
+    const merged: Product = { ...this.state.products[idx], ...patch, id, sku: this.state.products[idx].sku };
     if (!GST_RATES_BPS.includes(merged.gstRateBps)) return err('invalid_gst_rate', 'GST rate must be one of 0, 500, 1200, 1800, 2800 bps');
     if (merged.unitPricePaise > merged.mrpPaise) return err('invalid_amount', 'unitPricePaise must be <= mrpPaise');
     if (!Number.isFinite(merged.stockQty) || merged.stockQty < 0 || (merged.unit === 'pcs' && !Number.isInteger(merged.stockQty)))
@@ -269,7 +636,16 @@ export class MockPosApi implements PosApi {
     if (!p) return err('not_found', 'Product not found');
     const qErr = validateQty(qty, p.unit);
     if (qErr) return err(qErr.code, qErr.message);
-    p.stockQty += qty; this.save();
+    const batchCount = this.state.batches.filter((b) => b.productId === productId).length;
+    if (batchCount >= MAX_BATCHES_PER_PRODUCT) return err('invalid_amount', 'Maximum batches per product reached (100)');
+    p.stockQty += qty;
+    this.state.batches.push({
+      id: uid('b'), productId,
+      batchCode: generateBatchCode(p.sku, batchCount + 1),
+      costPricePaise: p.costPaise, qtyReceived: qty, qtyRemaining: qty,
+      expiryDate: null, createdAt: new Date().toISOString(),
+    });
+    this.save();
     return ok(clone(p));
   }
 
@@ -301,7 +677,7 @@ export class MockPosApi implements PosApi {
     const existing = this.state.cart.find((i) => i.productId === productId);
     if (!existing && this.state.cart.length >= MAX_CART_ITEMS) return err('max_cart_items', 'Cart is full (max 200 distinct lines)');
     if (existing) { existing.qty += qty; existing.unitPricePaise = p.unitPricePaise; }
-    else this.state.cart.push({ productId, qty, unitPricePaise: p.unitPricePaise });
+    else this.state.cart.push({ productId, qty, unitPricePaise: p.unitPricePaise, batchId: null, costPricePaise: null });
     this.save();
     return ok(clone(this.state.cart));
   }
@@ -383,12 +759,54 @@ export class MockPosApi implements PosApi {
     // Internal post-calculation asserts (never boundary errors).
     assertInvariant(cgstPaise + sgstPaise === gstPaise, 'cgstPaise + sgstPaise === gstPaise');
     assertInvariant(totalPaise >= 0, 'totalPaise >= 0');
+    // FEFO/FIFO batch deduction (spec §6.4) before mutating stock.
+    const invoiceItems: CartItem[] = [];
+    for (const item of this.state.cart) {
+      let remaining = item.qty;
+      const segments: CartItem[] = [];
+      if (item.batchId) {
+        const batch = this.state.batches.find((b) => b.id === item.batchId && b.productId === item.productId);
+        if (!batch || batch.qtyRemaining + 1e-9 < remaining) {
+          return err('invalid_amount', 'Locked batch has insufficient qtyRemaining');
+        }
+        (batch as unknown as { qtyRemaining: number }).qtyRemaining -= remaining;
+        segments.push({ ...clone(item), qty: remaining, batchId: batch.id, costPricePaise: batch.costPricePaise });
+        remaining = 0;
+      } else {
+        const batches = this.state.batches
+          .filter((b) => b.productId === item.productId && b.qtyRemaining > 0)
+          .sort((a, b) => {
+            if (a.expiryDate === null && b.expiryDate !== null) return 1;
+            if (a.expiryDate !== null && b.expiryDate === null) return -1;
+            if (a.expiryDate && b.expiryDate && a.expiryDate !== b.expiryDate) return a.expiryDate < b.expiryDate ? -1 : 1;
+            if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+            return a.batchCode < b.batchCode ? -1 : 1;
+          });
+        for (const batch of batches) {
+          if (remaining <= 0) break;
+          const take = Math.min(remaining, batch.qtyRemaining);
+          (batch as unknown as { qtyRemaining: number }).qtyRemaining -= take;
+          segments.push({ ...clone(item), qty: take, batchId: batch.id, costPricePaise: batch.costPricePaise });
+          remaining -= take;
+        }
+        if (remaining > 0) {
+          segments.push({ ...clone(item), qty: remaining, batchId: null, costPricePaise: null });
+          remaining = 0;
+        }
+      }
+      assertInvariant(Math.abs(remaining) < 1e-9, 'FEFO deduction must cover line qty');
+      invoiceItems.push(...segments);
+    }
+    for (const batch of this.state.batches) {
+      assertInvariant(batch.qtyRemaining <= batch.qtyReceived + 1e-9, 'qtyRemaining <= qtyReceived');
+    }
     for (const item of this.state.cart) {
       const product = this.state.products.find((p) => p.id === item.productId);
       if (product) product.stockQty -= item.qty;
     }
+    this.state.invoiceSeq += 1;
     const invoice: Invoice = {
-      id: uid('inv'), items: clone(this.state.cart), subtotalPaise, gstPaise, cgstPaise, sgstPaise,
+      id: uid('inv'), invoiceNo: `INV-${String(this.state.invoiceSeq).padStart(4, '0')}`, items: invoiceItems, subtotalPaise, gstPaise, cgstPaise, sgstPaise,
       totalPaise, roundOffPaise, discountPaise, paymentMode: input.paymentMode,
       ...(input.customerId ? { customerId: input.customerId } : {}), createdAt: new Date().toISOString(),
     };
@@ -423,5 +841,113 @@ export class MockPosApi implements PosApi {
       return { productId: product.id, revenuePaise, grossMarginPaise, daysLeft, ...(lastSoldAt ? { lastSoldAt } : {}) };
     });
     return ok(insights);
+  }
+
+  async getStoreSettings(): Promise<Result<StoreSettings>> {
+    if (!this.state.storeSettings) this.state.storeSettings = defaultStoreSettings();
+    return ok(clone(this.state.storeSettings));
+  }
+
+  async updateStoreSettings(input: { shopName?: string; upiId?: string | null; phone?: string | null; address?: string | null; gstin?: string | null }): Promise<Result<StoreSettings>> {
+    if (!this.state.storeSettings) this.state.storeSettings = defaultStoreSettings();
+    const cur = this.state.storeSettings;
+    if ('shopName' in input && input.shopName !== undefined && input.shopName.trim() === '') {
+      return err('invalid_amount', 'shopName must not be empty');
+    }
+    const nullable = (v: string | null | undefined, c: string | null): string | null =>
+      v === undefined ? c : (v === '' ? null : v);
+    const next: StoreSettings = {
+      id: cur.id,
+      shopName: input.shopName !== undefined ? input.shopName : cur.shopName,
+      upiId: nullable(input.upiId, cur.upiId),
+      phone: nullable(input.phone, cur.phone),
+      address: nullable(input.address, cur.address),
+      gstin: nullable(input.gstin, cur.gstin),
+      updatedAt: new Date().toISOString(),
+    };
+    this.state.storeSettings = next; this.save();
+    return ok(clone(next));
+  }
+
+  async bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>> {
+    if (items.length > MAX_IMPORT_ROWS) return err('max_products', 'Maximum import rows reached (1000)');
+    const gstPercents: number[] = [0, 5, 12, 18, 28];
+    const errors: ImportRowResult[] = [];
+    const valid: Array<{ index: number; item: ImportProduct }> = [];
+    const seenBarcodes = new Set<string>();
+    items.forEach((item, index) => {
+      let message: string | null = null;
+      if (!item.name || item.name.trim() === '') message = 'name is required';
+      else if (!Number.isFinite(item.sellingPriceRupees) || item.sellingPriceRupees < 0) message = 'sellingPriceRupees must be finite and >= 0';
+      else if (!Number.isFinite(item.costPriceRupees) || item.costPriceRupees < 0) message = 'costPriceRupees must be finite and >= 0';
+      else if (!Number.isFinite(item.stockQty) || item.stockQty < 0) message = 'stockQty must be finite and >= 0';
+      else if (!['pcs', 'kg', 'g', 'ltr'].includes(item.unit)) message = 'unit must be one of pcs, kg, g, ltr';
+      else if (!gstPercents.includes(item.gstRatePercent)) message = 'gstRatePercent must be one of 0, 5, 12, 18, 28';
+      else if (item.barcode) {
+        if (seenBarcodes.has(item.barcode) || this.state.products.some((p) => p.barcode === item.barcode)) message = 'duplicate barcode';
+        else seenBarcodes.add(item.barcode);
+      }
+      if (message) errors.push({ index, valid: false, product: null, error: message });
+      else valid.push({ index, item });
+    });
+    if (this.state.products.length + valid.length > MAX_PRODUCTS) return err('max_products', 'Maximum products reached');
+    for (const { item } of valid) {
+      const unitPricePaise = Math.round(item.sellingPriceRupees * 100);
+      const costPaise = Math.round(item.costPriceRupees * 100);
+      const product: Product = {
+        id: uid('p'), name: item.name, sku: this.uniqueSku(item.name), unit: item.unit,
+        unitPricePaise, mrpPaise: unitPricePaise,
+        gstRateBps: (item.gstRatePercent * 100) as Product['gstRateBps'],
+        stockQty: item.stockQty, lowThreshold: 0, costPaise,
+        imagePath: null, barcode: item.barcode ?? null,
+      };
+      this.state.products.push(product);
+      this.createInitialBatch(product);
+    }
+    this.save();
+    return ok({ imported: valid.length, errors });
+  }
+
+  async saveProductImage(productId: string, base64Webp: string): Promise<Result<string>> {
+    const product = this.state.products.find((p) => p.id === productId);
+    if (!product) return err('not_found', 'Product not found');
+    const raw = base64Webp.startsWith('data:') ? base64Webp.split(',').slice(1).join(',') : base64Webp;
+    const cleaned = raw.replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned) || cleaned.length % 4 !== 0) {
+      return err('invalid_amount', 'base64Webp is not valid base64');
+    }
+    const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0;
+    const decodedBytes = Math.max(0, (cleaned.length / 4) * 3 - padding);
+    if (decodedBytes <= 0 || decodedBytes > MAX_IMAGE_SIZE_BYTES) {
+      return err('invalid_amount', 'image must be between 1 and 500000 bytes');
+    }
+    const stored = base64Webp.startsWith('data:') ? base64Webp : `data:image/webp;base64,${cleaned}`;
+    product.imagePath = stored;
+    this.save();
+    return ok(stored);
+  }
+
+  async listProductBatches(productId: string): Promise<Result<ProductBatch[]>> {
+    if (!this.state.products.some((p) => p.id === productId)) return err('not_found', 'Product not found');
+    const rows = this.state.batches
+      .filter((b) => b.productId === productId)
+      .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.batchCode < b.batchCode ? -1 : 1));
+    return ok(clone(rows));
+  }
+
+  async resolveScanCode(code: string): Promise<Result<ScanResult>> {
+    const trimmed = code.trim();
+    const batch = this.state.batches.find((b) => b.batchCode === trimmed);
+    if (batch) {
+      const product = this.state.products.find((p) => p.id === batch.productId);
+      if (product) {
+        return ok({ type: 'batch', productId: product.id, productName: product.name, sku: product.sku, batchId: batch.id, batchCode: batch.batchCode });
+      }
+    }
+    const product = this.state.products.find((p) => p.barcode === trimmed || p.sku === trimmed);
+    if (product) {
+      return ok({ type: 'product', productId: product.id, productName: product.name, sku: product.sku, batchId: null, batchCode: null });
+    }
+    return err('not_found', 'Scan code not found');
   }
 }

@@ -2,6 +2,8 @@
 
 Project-specific guidance for AI coding agents.
 
+Theme: `@astryxdesign/theme-y2k` (comfortable density preset; defaultThemeSlug `"y2k"` in `src/astryx-themes.ts`, selected in `src/main.tsx`). This supersedes the previous theme-neutral setup (b-03 D1).
+
 <!-- ASTRYX:START -->
 Astryx v0.7.22 · 178 components
 CLI: run every command as `npx astryx <cmd>` (shown below as `astryx ...`).

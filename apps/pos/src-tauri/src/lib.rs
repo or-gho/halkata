@@ -10,7 +10,10 @@ use uuid::Uuid;
 pub const MAX_HELD_BILLS: i64 = 3;
 pub const MAX_CART_ITEMS: i64 = 200;
 pub const MAX_PRODUCTS: i64 = 10000;
-pub const MAX_MIGRATION_VERSION: i64 = 1;
+pub const MAX_MIGRATION_VERSION: i64 = 2;
+pub const MAX_BATCHES_PER_PRODUCT: i64 = 100;
+pub const MAX_IMPORT_ROWS: usize = 1000;
+pub const MAX_IMAGE_SIZE_BYTES: usize = 500_000;
 pub const GST_RATES_BPS: [i64; 5] = [0, 500, 1200, 1800, 2800];
 const DEVICE_ID: &str = "local-device";
 
@@ -155,8 +158,8 @@ impl KhataKind {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub struct Product {
     pub id: String,
     pub name: String,
@@ -168,12 +171,19 @@ pub struct Product {
     pub stock_qty: f64,
     pub low_threshold: f64,
     pub cost_paise: i64,
+    #[serde(default)]
+    pub image_path: Option<String>,
+    #[serde(default)]
+    pub barcode: Option<String>,
+    pub updated_at: String,
+    pub device_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "snake_case")]
 pub struct NewProduct {
     pub name: String,
+    #[serde(default)]
     pub sku: String,
     pub unit: Unit,
     pub unit_price_paise: i64,
@@ -182,10 +192,12 @@ pub struct NewProduct {
     pub stock_qty: f64,
     pub low_threshold: f64,
     pub cost_paise: i64,
+    #[serde(default)]
+    pub barcode: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "snake_case")]
 pub struct ProductPatch {
     pub name: Option<String>,
     pub sku: Option<String>,
@@ -196,14 +208,32 @@ pub struct ProductPatch {
     pub stock_qty: Option<f64>,
     pub low_threshold: Option<f64>,
     pub cost_paise: Option<i64>,
+    pub barcode: Option<String>,
+    pub image_path: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub struct CartItem {
     pub product_id: String,
     pub qty: f64,
     pub unit_price_paise: i64,
+    #[serde(default)]
+    pub batch_id: Option<String>,
+    #[serde(default)]
+    pub cost_price_paise: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct InvoiceItem {
+    pub product_id: String,
+    pub qty: f64,
+    pub unit_price_paise: i64,
+    #[serde(default)]
+    pub batch_id: Option<String>,
+    #[serde(default)]
+    pub cost_price_paise: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -237,11 +267,13 @@ pub struct KhataEntry {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub struct Invoice {
     pub id: String,
-    pub items: Vec<CartItem>,
+    #[serde(default = "default_invoice_no")]
+    pub invoice_no: String,
+    pub items: Vec<InvoiceItem>,
     pub subtotal_paise: i64,
     pub gst_paise: i64,
     pub cgst_paise: i64,
@@ -265,6 +297,103 @@ pub struct CheckoutInput {
     pub round_off_paise: Option<i64>,
     #[serde(default)]
     pub customer_id: Option<String>,
+}
+
+fn default_invoice_no() -> String {
+    "INV-0001".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct StoreSettings {
+    pub id: String,
+    pub shop_name: String,
+    pub upi_id: Option<String>,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+    pub gstin: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct NewStoreSettings {
+    pub shop_name: Option<String>,
+    pub upi_id: Option<String>,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+    pub gstin: Option<String>,
+}
+
+// f64 fields -> PartialEq only
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ProductBatch {
+    pub id: String,
+    pub product_id: String,
+    pub batch_code: String,
+    pub cost_price_paise: i64,
+    pub qty_received: f64,
+    pub qty_remaining: f64,
+    pub expiry_date: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct NewProductBatch {
+    pub product_id: String,
+    pub batch_code: String,
+    pub cost_price_paise: i64,
+    pub qty_received: f64,
+    pub expiry_date: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanResultType {
+    Batch,
+    Product,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ScanResult {
+    pub r#type: ScanResultType,
+    pub product_id: String,
+    pub product_name: String,
+    pub sku: String,
+    pub batch_id: Option<String>,
+    pub batch_code: Option<String>,
+}
+
+// f64 fields -> PartialEq only
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ImportProduct {
+    pub name: String,
+    pub selling_price_rupees: f64,
+    pub cost_price_rupees: f64,
+    pub stock_qty: f64,
+    pub unit: String,
+    pub gst_rate_percent: i64,
+    pub barcode: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ImportRowResult {
+    pub index: i64,
+    pub valid: bool,
+    pub product: Option<ImportProduct>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ImportResult {
+    pub imported: i64,
+    pub errors: Vec<ImportRowResult>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -292,6 +421,10 @@ struct ProductRow {
     stock_qty: f64,
     low_threshold: f64,
     cost_paise: i64,
+    image_path: Option<String>,
+    barcode: Option<String>,
+    updated_at: String,
+    device_id: String,
 }
 
 impl From<ProductRow> for Product {
@@ -307,6 +440,10 @@ impl From<ProductRow> for Product {
             stock_qty: r.stock_qty,
             low_threshold: r.low_threshold,
             cost_paise: r.cost_paise,
+            image_path: r.image_path,
+            barcode: r.barcode,
+            updated_at: r.updated_at,
+            device_id: r.device_id,
         }
     }
 }
@@ -358,6 +495,8 @@ struct CartRow {
     product_id: String,
     qty: f64,
     unit_price_paise: i64,
+    batch_id: Option<String>,
+    cost_price_paise: Option<i64>,
 }
 
 impl From<CartRow> for CartItem {
@@ -366,6 +505,8 @@ impl From<CartRow> for CartItem {
             product_id: r.product_id,
             qty: r.qty,
             unit_price_paise: r.unit_price_paise,
+            batch_id: r.batch_id,
+            cost_price_paise: r.cost_price_paise,
         }
     }
 }
@@ -436,6 +577,170 @@ fn now_iso() -> String {
 }
 fn new_id() -> String {
     Uuid::new_v4().to_string()
+}
+
+/// Canonical SKU generation (spec §3.4): `<INITIALS><PACK>-<SEQ:04>`.
+/// Pack regex equivalent: `(\d+(?:\.\d+)?)\s*(kg|k|gm|g|ml|ltr|l|pcs|pc|pack)\b`.
+pub fn generate_sku(name: &str, seq: u32) -> String {
+    let (pack, remainder) = extract_pack(name);
+    let words: Vec<String> = remainder
+        .split(|c: char| c.is_whitespace() || c == '-')
+        .map(|tok| tok.chars().filter(|c| c.is_ascii_alphabetic()).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let initials = if words.is_empty() {
+        "HK".to_string()
+    } else if words.len() == 1 {
+        words[0].chars().take(3).collect::<String>().to_uppercase()
+    } else {
+        words
+            .iter()
+            .take(3)
+            .map(|w| w.chars().next().unwrap().to_ascii_uppercase())
+            .collect()
+    };
+    format!("{}{}-{:04}", initials, pack, seq)
+}
+
+fn extract_pack(name: &str) -> (String, String) {
+    let bytes = name.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            // optional fractional part
+            if i + 1 < bytes.len() && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
+                i += 1;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            let num_end = i;
+            let mut j = i;
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            // longest unit match at j (case-insensitive)
+            let rest = &name[j..];
+            let lower = rest.to_lowercase();
+            let units: [(&str, &str); 9] = [
+                ("pack", "P"),
+                ("pcs", "P"),
+                ("ltr", "L"),
+                ("kg", "K"),
+                ("gm", "G"),
+                ("ml", "L"),
+                ("pc", "P"),
+                ("k", "K"),
+                ("g", "G"),
+            ];
+            // note: "l" single-letter also maps to L; handled below after longer matches
+            let mut matched: Option<(usize, &str)> = None;
+            for (u, norm) in units.iter() {
+                if lower.starts_with(u) {
+                    let after = j + u.len();
+                    let boundary = after >= bytes.len() || !bytes[after].is_ascii_alphanumeric();
+                    if boundary {
+                        matched = Some((u.len(), norm));
+                        break;
+                    }
+                }
+            }
+            if matched.is_none() && lower.starts_with('l') {
+                let after = j + 1;
+                if after >= bytes.len() || !bytes[after].is_ascii_alphanumeric() {
+                    matched = Some((1, "L"));
+                }
+            }
+            if let Some((ulen, norm)) = matched {
+                let num_raw = &name[start..num_end];
+                let num = trim_trailing_zeros(num_raw);
+                let pack = format!("{}{}", num, norm);
+                let mut remainder = String::new();
+                remainder.push_str(&name[..start]);
+                remainder.push_str(&name[j + ulen..]);
+                return (pack, remainder);
+            }
+            // no unit after this number: continue scanning after digits
+            i = num_end;
+        } else {
+            i += 1;
+        }
+    }
+    (String::new(), name.to_string())
+}
+
+fn trim_trailing_zeros(num: &str) -> String {
+    if num.contains('.') {
+        let trimmed = num.trim_end_matches('0').trim_end_matches('.');
+        if trimmed.is_empty() {
+            "0".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    } else {
+        num.to_string()
+    }
+}
+
+pub fn generate_batch_code(sku: &str, batch_num: u32) -> String {
+    format!("{}-B{:02}", sku, batch_num)
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, ()> {
+    let cleaned: String = input
+        .strip_prefix("data:image/webp;base64,")
+        .unwrap_or(input)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let bytes = cleaned.as_bytes();
+    if bytes.is_empty() || bytes.len() % 4 != 0 {
+        return Err(());
+    }
+    fn val(b: u8) -> Result<u32, ()> {
+        match b {
+            b'A'..=b'Z' => Ok((b - b'A') as u32),
+            b'a'..=b'z' => Ok((b - b'a' + 26) as u32),
+            b'0'..=b'9' => Ok((b - b'0' + 52) as u32),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err(()),
+        }
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    let chunks = bytes.len() / 4;
+    for i in 0..chunks {
+        let c = &bytes[i * 4..i * 4 + 4];
+        let last = i + 1 == chunks;
+        let pad = if c[3] == b'=' {
+            if c[2] == b'=' { 2 } else { 1 }
+        } else {
+            0
+        };
+        if pad > 0 && !last {
+            return Err(());
+        }
+        if pad == 1 && c[2] == b'=' {
+            return Err(());
+        }
+        let v0 = val(c[0])?;
+        let v1 = val(c[1])?;
+        let v2 = if pad == 2 { 0 } else { val(c[2])? };
+        let v3 = if pad >= 1 { 0 } else { val(c[3])? };
+        let n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Ok(out)
 }
 
 fn serialize_held_items<T: Serialize + ?Sized>(items: &T) -> Result<String, PosApiError> {
@@ -600,7 +905,7 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let rows = sqlx::query_as::<_, CartRow>(
-        "SELECT product_id, qty, unit_price_paise FROM cart_items ORDER BY rowid",
+        "SELECT product_id, qty, unit_price_paise, batch_id, cost_price_paise FROM cart_items ORDER BY rowid",
     )
     .fetch_all(exec)
     .await?;
@@ -676,11 +981,69 @@ pub async fn init_db(db_path: &Path) -> Result<DbState, String> {
     })
 }
 
+/// Idempotent column guard (spec D20): check `SELECT name FROM pragma_table_info('<table>')` before
+/// each `ALTER TABLE ... ADD COLUMN`; skip columns that already exist.
+async fn ensure_columns(pool: &SqlitePool) -> Result<(), String> {
+    let wanted: [(&str, &str, &str); 8] = [
+        ("products", "image_path", "ALTER TABLE products ADD COLUMN image_path TEXT"),
+        ("products", "barcode", "ALTER TABLE products ADD COLUMN barcode TEXT"),
+        ("invoices", "invoice_no", "ALTER TABLE invoices ADD COLUMN invoice_no TEXT NOT NULL DEFAULT 'INV-0001'"),
+        ("invoice_items", "batch_id", "ALTER TABLE invoice_items ADD COLUMN batch_id TEXT REFERENCES product_batches(id)"),
+        ("invoice_items", "cost_price_paise", "ALTER TABLE invoice_items ADD COLUMN cost_price_paise INTEGER"),
+        ("cart_items", "batch_id", "ALTER TABLE cart_items ADD COLUMN batch_id TEXT"),
+        ("cart_items", "cost_price_paise", "ALTER TABLE cart_items ADD COLUMN cost_price_paise INTEGER"),
+        ("products", "updated_at", "ALTER TABLE products ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
+    ];
+    for (table, column, ddl) in wanted {
+        let names: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT name FROM pragma_table_info('{table}')"
+        ))
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        if !names.iter().any(|n| n == column) {
+            sqlx::query(ddl).execute(pool).await.map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Backfill initial `-B01` batch for existing products with stock and no batches.
+async fn backfill_initial_batches(pool: &SqlitePool) -> Result<(), String> {
+    let rows: Vec<(String, String, f64, i64)> = sqlx::query_as(
+        "SELECT p.id, p.sku, p.stock_qty, p.cost_paise FROM products p \
+         WHERE p.stock_qty > 0 AND NOT EXISTS (SELECT 1 FROM product_batches b WHERE b.product_id = p.id)",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let now = now_iso();
+    for (pid, sku, stock, cost) in rows {
+        sqlx::query(
+            "INSERT INTO product_batches (id, product_id, batch_code, cost_price_paise, qty_received, qty_remaining, expiry_date, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
+        )
+        .bind(new_id())
+        .bind(&pid)
+        .bind(generate_batch_code(&sku, 1))
+        .bind(cost)
+        .bind(stock)
+        .bind(stock)
+        .bind(&now)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub async fn run_migrations(pool: &SqlitePool) -> Result<(), String> {
     sqlx::migrate!("./migrations")
         .run(pool)
         .await
         .map_err(|e| e.to_string())?;
+    ensure_columns(pool).await?;
+    backfill_initial_batches(pool).await?;
     let version: Option<i64> = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
         .fetch_one(pool)
         .await
@@ -739,13 +1102,42 @@ async fn product_add_core(state: &DbState, p: NewProduct) -> PosResult<Product> 
     }
     let id = new_id();
     let now = now_iso();
+    // SKU: generated canonically when caller leaves it blank; explicit SKU kept.
+    let sku = if p.sku.trim().is_empty() {
+        let mut seq = match sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM products")
+            .fetch_one(&state.pool)
+            .await
+        {
+            Ok(c) => (c + 1) as u32,
+            Err(e) => return db_err(e),
+        };
+        loop {
+            let cand = generate_sku(&p.name, seq);
+            let exists: i64 = match sqlx::query_scalar(
+                "SELECT COUNT(*) FROM products WHERE sku = ?",
+            )
+            .bind(&cand)
+            .fetch_one(&state.pool)
+            .await
+            {
+                Ok(c) => c,
+                Err(e) => return db_err(e),
+            };
+            if exists == 0 {
+                break cand;
+            }
+            seq += 1;
+        }
+    } else {
+        p.sku.clone()
+    };
     let mut tx = match state.pool.begin().await {
         Ok(t) => t,
         Err(e) => return db_err(e),
     };
-    let inserted = sqlx::query("INSERT INTO products (id, name, sku, unit, unit_price_paise, mrp_paise, gst_rate_bps, stock_qty, low_threshold, cost_paise, updated_at, device_id) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM products) < ?")
-        .bind(&id).bind(&p.name).bind(&p.sku).bind(p.unit.as_str()).bind(p.unit_price_paise).bind(p.mrp_paise)
-        .bind(p.gst_rate_bps).bind(p.stock_qty).bind(p.low_threshold).bind(p.cost_paise).bind(&now).bind(DEVICE_ID)
+    let inserted = sqlx::query("INSERT INTO products (id, name, sku, unit, unit_price_paise, mrp_paise, gst_rate_bps, stock_qty, low_threshold, cost_paise, updated_at, device_id, barcode) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM products) < ?")
+        .bind(&id).bind(&p.name).bind(&sku).bind(p.unit.as_str()).bind(p.unit_price_paise).bind(p.mrp_paise)
+        .bind(p.gst_rate_bps).bind(p.stock_qty).bind(p.low_threshold).bind(p.cost_paise).bind(&now).bind(DEVICE_ID).bind(&p.barcode)
         .bind(MAX_PRODUCTS)
         .execute(&mut *tx).await;
     match inserted {
@@ -761,6 +1153,15 @@ async fn product_add_core(state: &DbState, p: NewProduct) -> PosResult<Product> 
     }
     if p.stock_qty > 0.0 {
         if let Err(e) = insert_ledger(&mut *tx, &id, p.stock_qty, "adjustment", None).await {
+            let _ = tx.rollback().await;
+            return db_err(e);
+        }
+        // Auto-create initial -B01 batch in the same transaction (spec §4.5).
+        let r = sqlx::query("INSERT INTO product_batches (id, product_id, batch_code, cost_price_paise, qty_received, qty_remaining, expiry_date, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)")
+            .bind(new_id()).bind(&id).bind(generate_batch_code(&sku, 1)).bind(p.cost_paise)
+            .bind(p.stock_qty).bind(p.stock_qty).bind(&now)
+            .execute(&mut *tx).await;
+        if let Err(e) = r {
             let _ = tx.rollback().await;
             return db_err(e);
         }
@@ -798,7 +1199,8 @@ async fn product_update_core(
     let merged = Product {
         id: row.id.clone(),
         name: patch.name.unwrap_or(row.name.clone()),
-        sku: patch.sku.unwrap_or(row.sku.clone()),
+        // SKU is immutable once set (spec §6.5): patch.sku silently ignored.
+        sku: row.sku.clone(),
         unit: patch.unit.unwrap_or_else(|| Unit::from_db(&row.unit)),
         unit_price_paise: patch.unit_price_paise.unwrap_or(row.unit_price_paise),
         mrp_paise: patch.mrp_paise.unwrap_or(row.mrp_paise),
@@ -806,6 +1208,10 @@ async fn product_update_core(
         stock_qty: patch.stock_qty.unwrap_or(row.stock_qty),
         low_threshold: patch.low_threshold.unwrap_or(row.low_threshold),
         cost_paise: patch.cost_paise.unwrap_or(row.cost_paise),
+        image_path: patch.image_path.clone().or_else(|| row.image_path.clone()),
+        barcode: patch.barcode.clone().or_else(|| row.barcode.clone()),
+        updated_at: now_iso(),
+        device_id: row.device_id.clone(),
     };
     if let Some(e) = validate_product_fields(
         merged.unit,
@@ -824,10 +1230,10 @@ async fn product_update_core(
         let _ = tx.rollback().await;
         return PosResult::err(PosApiErrorCode::InvalidQty, "stock delta must be finite");
     }
-    let res = sqlx::query("UPDATE products SET name=?, sku=?, unit=?, unit_price_paise=?, mrp_paise=?, gst_rate_bps=?, stock_qty=?, low_threshold=?, cost_paise=?, updated_at=? WHERE id=?")
+    let res = sqlx::query("UPDATE products SET name=?, sku=?, unit=?, unit_price_paise=?, mrp_paise=?, gst_rate_bps=?, stock_qty=?, low_threshold=?, cost_paise=?, barcode=?, image_path=?, updated_at=? WHERE id=?")
         .bind(&merged.name).bind(&merged.sku).bind(merged.unit.as_str()).bind(merged.unit_price_paise)
         .bind(merged.mrp_paise).bind(merged.gst_rate_bps).bind(merged.stock_qty).bind(merged.low_threshold)
-        .bind(merged.cost_paise).bind(now_iso()).bind(&id)
+        .bind(merged.cost_paise).bind(&merged.barcode).bind(&merged.image_path).bind(now_iso()).bind(&id)
         .execute(&mut *tx).await;
     if let Err(e) = res {
         let _ = tx.rollback().await;
@@ -882,6 +1288,36 @@ async fn stock_in_core(state: &DbState, product_id: String, qty: f64) -> PosResu
         );
     }
     if let Err(e) = insert_ledger(&mut *tx, &product_id, qty, "purchase", None).await {
+        let _ = tx.rollback().await;
+        return db_err(e);
+    }
+    // Restock creates the next batch (bounded by max_batches_per_product).
+    let batch_count: i64 = match sqlx::query_scalar(
+        "SELECT COUNT(*) FROM product_batches WHERE product_id = ?",
+    )
+    .bind(&product_id)
+    .fetch_one(&mut *tx)
+    .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = tx.rollback().await;
+            return db_err(e);
+        }
+    };
+    if batch_count >= MAX_BATCHES_PER_PRODUCT {
+        let _ = tx.rollback().await;
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            "Maximum batches per product reached (100)",
+        );
+    }
+    let r = sqlx::query("INSERT INTO product_batches (id, product_id, batch_code, cost_price_paise, qty_received, qty_remaining, expiry_date, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)")
+        .bind(new_id()).bind(&product_id)
+        .bind(generate_batch_code(&row.sku, (batch_count + 1) as u32))
+        .bind(row.cost_paise).bind(qty).bind(qty).bind(now_iso())
+        .execute(&mut *tx).await;
+    if let Err(e) = r {
         let _ = tx.rollback().await;
         return db_err(e);
     }
@@ -1317,6 +1753,7 @@ struct CheckoutLine {
     qty: f64,
     unit_price_paise: i64,
     gst_rate_bps: Option<i64>,
+    batch_id: Option<String>,
 }
 
 async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoice> {
@@ -1337,7 +1774,7 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
         Err(e) => return tx_err(e),
     };
     let lines = match sqlx::query_as::<_, CheckoutLine>(
-        "SELECT c.product_id AS product_id, c.qty AS qty, c.unit_price_paise AS unit_price_paise, p.gst_rate_bps AS gst_rate_bps FROM cart_items c LEFT JOIN products p ON p.id = c.product_id ORDER BY c.rowid",
+        "SELECT c.product_id AS product_id, c.qty AS qty, c.unit_price_paise AS unit_price_paise, p.gst_rate_bps AS gst_rate_bps, c.batch_id AS batch_id FROM cart_items c LEFT JOIN products p ON p.id = c.product_id ORDER BY c.rowid",
     ).fetch_all(&mut *tx).await {
         Ok(l) => l,
         Err(e) => { let _ = tx.rollback().await; return tx_err(e); }
@@ -1427,22 +1864,150 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
 
     let invoice_id = new_id();
     let created_at = now_iso();
-    let r = sqlx::query("INSERT INTO invoices (id, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(&invoice_id).bind(subtotal_paise).bind(gst_paise).bind(cgst_paise).bind(sgst_paise)
+    let invoice_count: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM invoices")
+        .fetch_one(&mut *tx)
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = tx.rollback().await;
+            return tx_err(e);
+        }
+    };
+    let invoice_no = format!("INV-{:04}", invoice_count + 1);
+    let r = sqlx::query("INSERT INTO invoices (id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(&invoice_id).bind(&invoice_no).bind(subtotal_paise).bind(gst_paise).bind(cgst_paise).bind(sgst_paise)
         .bind(total_paise).bind(round_off_paise).bind(discount_paise).bind(payment_mode.as_str())
         .bind(&input.customer_id).bind(&created_at).bind(DEVICE_ID).execute(&mut *tx).await;
     if let Err(e) = r {
         let _ = tx.rollback().await;
         return tx_err(e);
     }
+    // FEFO/FIFO batch deduction (spec §6.4): locked batch first if present,
+    // else expiry ASC NULLS LAST, created_at ASC across active batches.
+    #[derive(Debug, FromRow)]
+    struct BatchDeductRow {
+        id: String,
+        qty_remaining: f64,
+        cost_price_paise: i64,
+    }
+    let mut invoice_items: Vec<InvoiceItem> = Vec::new();
     for line in &lines {
-        let r = sqlx::query("INSERT INTO invoice_items (id, invoice_id, product_id, qty, unit_price_paise) VALUES (?, ?, ?, ?, ?)")
-            .bind(new_id()).bind(&invoice_id).bind(&line.product_id).bind(line.qty).bind(line.unit_price_paise)
-            .execute(&mut *tx).await;
-        if let Err(e) = r {
-            let _ = tx.rollback().await;
-            return tx_err(e);
+        let mut segments: Vec<InvoiceItem> = Vec::new();
+        let mut remaining = line.qty;
+        if let Some(locked_id) = &line.batch_id {
+            let batch = match sqlx::query_as::<_, BatchDeductRow>(
+                "SELECT id, qty_remaining, cost_price_paise FROM product_batches WHERE id = ? AND product_id = ?",
+            )
+            .bind(locked_id)
+            .bind(&line.product_id)
+            .fetch_optional(&mut *tx)
+            .await
+            {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = tx.rollback().await;
+                    return tx_err(e);
+                }
+            };
+            match batch {
+                Some(b) if b.qty_remaining + 1e-9 >= remaining => {
+                    let r = sqlx::query(
+                        "UPDATE product_batches SET qty_remaining = qty_remaining - ? WHERE id = ?",
+                    )
+                    .bind(remaining)
+                    .bind(&b.id)
+                    .execute(&mut *tx)
+                    .await;
+                    if let Err(e) = r {
+                        let _ = tx.rollback().await;
+                        return tx_err(e);
+                    }
+                    segments.push(InvoiceItem {
+                        product_id: line.product_id.clone(),
+                        qty: remaining,
+                        unit_price_paise: line.unit_price_paise,
+                        batch_id: Some(b.id.clone()),
+                        cost_price_paise: Some(b.cost_price_paise),
+                    });
+                    remaining = 0.0;
+                }
+                _ => {
+                    let _ = tx.rollback().await;
+                    return PosResult::err(
+                        PosApiErrorCode::InvalidAmount,
+                        "Locked batch has insufficient qtyRemaining",
+                    );
+                }
+            }
+        } else {
+            let batches = match sqlx::query_as::<_, BatchDeductRow>(
+                "SELECT id, qty_remaining, cost_price_paise FROM product_batches \
+                 WHERE product_id = ? AND qty_remaining > 0 \
+                 ORDER BY CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END, expiry_date ASC, created_at ASC, rowid ASC",
+            )
+            .bind(&line.product_id)
+            .fetch_all(&mut *tx)
+            .await
+            {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = tx.rollback().await;
+                    return tx_err(e);
+                }
+            };
+            for b in batches {
+                if remaining <= 0.0 {
+                    break;
+                }
+                let take = remaining.min(b.qty_remaining);
+                if take <= 0.0 {
+                    continue;
+                }
+                let r = sqlx::query(
+                    "UPDATE product_batches SET qty_remaining = qty_remaining - ? WHERE id = ?",
+                )
+                .bind(take)
+                .bind(&b.id)
+                .execute(&mut *tx)
+                .await;
+                if let Err(e) = r {
+                    let _ = tx.rollback().await;
+                    return tx_err(e);
+                }
+                segments.push(InvoiceItem {
+                    product_id: line.product_id.clone(),
+                    qty: take,
+                    unit_price_paise: line.unit_price_paise,
+                    batch_id: Some(b.id.clone()),
+                    cost_price_paise: Some(b.cost_price_paise),
+                });
+                remaining -= take;
+            }
+            if remaining > 0.0 {
+                // Oversell / untracked stock tolerance: unattributed segment.
+                segments.push(InvoiceItem {
+                    product_id: line.product_id.clone(),
+                    qty: remaining,
+                    unit_price_paise: line.unit_price_paise,
+                    batch_id: None,
+                    cost_price_paise: None,
+                });
+                remaining = 0.0;
+            }
         }
+        assert!(remaining.abs() < 1e-9, "FEFO deduction must cover line qty");
+        for seg in &segments {
+            let r = sqlx::query("INSERT INTO invoice_items (id, invoice_id, product_id, qty, unit_price_paise, batch_id, cost_price_paise) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                .bind(new_id()).bind(&invoice_id).bind(&seg.product_id).bind(seg.qty).bind(seg.unit_price_paise)
+                .bind(&seg.batch_id).bind(seg.cost_price_paise)
+                .execute(&mut *tx).await;
+            if let Err(e) = r {
+                let _ = tx.rollback().await;
+                return tx_err(e);
+            }
+        }
+        invoice_items.extend(segments);
         if let Err(e) = insert_ledger(
             &mut *tx,
             &line.product_id,
@@ -1515,17 +2080,10 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
     if let Err(e) = tx.commit().await {
         return tx_err(e);
     }
-    let items: Vec<CartItem> = lines
-        .iter()
-        .map(|l| CartItem {
-            product_id: l.product_id.clone(),
-            qty: l.qty,
-            unit_price_paise: l.unit_price_paise,
-        })
-        .collect();
     PosResult::ok(Invoice {
         id: invoice_id,
-        items,
+        invoice_no,
+        items: invoice_items,
         subtotal_paise,
         gst_paise,
         cgst_paise,
@@ -1654,6 +2212,469 @@ async fn insights_list_core(state: &DbState) -> PosResult<Vec<StockInsight>> {
         });
     }
     PosResult::ok(insights)
+}
+
+// ---------- b-03 cores: settings / batches / import / image / scan ----------
+
+#[derive(Debug, FromRow)]
+struct StoreSettingsRow {
+    id: String,
+    shop_name: String,
+    upi_id: Option<String>,
+    phone: Option<String>,
+    address: Option<String>,
+    gstin: Option<String>,
+    updated_at: String,
+}
+
+impl From<StoreSettingsRow> for StoreSettings {
+    fn from(r: StoreSettingsRow) -> Self {
+        Self {
+            id: r.id,
+            shop_name: r.shop_name,
+            upi_id: r.upi_id,
+            phone: r.phone,
+            address: r.address,
+            gstin: r.gstin,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+async fn fetch_store_settings<'e, E>(exec: E) -> Result<Option<StoreSettings>, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let row = sqlx::query_as::<_, StoreSettingsRow>(
+        "SELECT id, shop_name, upi_id, phone, address, gstin, updated_at FROM store_settings WHERE id = '1'",
+    )
+    .fetch_optional(exec)
+    .await?;
+    Ok(row.map(StoreSettings::from))
+}
+
+async fn store_settings_get_core(state: &DbState) -> PosResult<StoreSettings> {
+    match fetch_store_settings(&state.pool).await {
+        Ok(Some(s)) => PosResult::ok(s),
+        Ok(None) => {
+            let now = now_iso();
+            let r = sqlx::query(
+                "INSERT INTO store_settings (id, shop_name, upi_id, phone, address, gstin, updated_at) VALUES ('1', 'Hal-Khata', NULL, NULL, NULL, NULL, ?)",
+            )
+            .bind(&now)
+            .execute(&state.pool)
+            .await;
+            if let Err(e) = r {
+                return db_err(e);
+            }
+            match fetch_store_settings(&state.pool).await {
+                Ok(Some(s)) => PosResult::ok(s),
+                Ok(None) => PosResult::err(PosApiErrorCode::NotFound, "Store settings not found"),
+                Err(e) => db_err(e),
+            }
+        }
+        Err(e) => db_err(e),
+    }
+}
+
+async fn store_settings_update_core(
+    state: &DbState,
+    input: NewStoreSettings,
+) -> PosResult<StoreSettings> {
+    if let Some(name) = &input.shop_name {
+        if name.trim().is_empty() {
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "shopName must not be empty");
+        }
+    }
+    let current = match store_settings_get_core(state).await {
+        r if r.ok => r.value.unwrap(),
+        r => return r,
+    };
+    // Partial update: None keeps the stored value; empty string clears
+    // nullable fields (TS sends "" when a field is cleared in the sheet).
+    let nullable = |v: &Option<String>, cur: &Option<String>| -> Option<String> {
+        match v {
+            None => cur.clone(),
+            Some(s) if s.is_empty() => None,
+            Some(s) => Some(s.clone()),
+        }
+    };
+    let merged = StoreSettings {
+        id: current.id.clone(),
+        shop_name: input.shop_name.clone().unwrap_or_else(|| current.shop_name.clone()),
+        upi_id: nullable(&input.upi_id, &current.upi_id),
+        phone: nullable(&input.phone, &current.phone),
+        address: nullable(&input.address, &current.address),
+        gstin: nullable(&input.gstin, &current.gstin),
+        updated_at: now_iso(),
+    };
+    let r = sqlx::query(
+        "UPDATE store_settings SET shop_name=?, upi_id=?, phone=?, address=?, gstin=?, updated_at=? WHERE id='1'",
+    )
+    .bind(&merged.shop_name)
+    .bind(&merged.upi_id)
+    .bind(&merged.phone)
+    .bind(&merged.address)
+    .bind(&merged.gstin)
+    .bind(&merged.updated_at)
+    .execute(&state.pool)
+    .await;
+    match r {
+        Ok(_) => PosResult::ok(merged),
+        Err(e) => db_err(e),
+    }
+}
+
+fn parse_import_unit(s: &str) -> Option<Unit> {
+    match s.to_lowercase().as_str() {
+        "pcs" => Some(Unit::Pcs),
+        "kg" => Some(Unit::Kg),
+        "g" => Some(Unit::G),
+        "ltr" | "l" => Some(Unit::Ltr),
+        _ => None,
+    }
+}
+
+async fn bulk_import_products_core(
+    state: &DbState,
+    items: Vec<ImportProduct>,
+) -> PosResult<ImportResult> {
+    if items.len() > MAX_IMPORT_ROWS {
+        return PosResult::err(
+            PosApiErrorCode::MaxProducts,
+            "Maximum import rows reached (1000)",
+        );
+    }
+    // Row-level validation (spec §6.6): invalid rows reported, valid imported.
+    let mut errors: Vec<ImportRowResult> = Vec::new();
+    let mut valid_rows: Vec<(i64, ImportProduct)> = Vec::new();
+    let mut seen_barcodes: Vec<String> = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let row_err: Option<String> = if item.name.trim().is_empty() {
+            Some("name is required".to_string())
+        } else if !item.selling_price_rupees.is_finite() || item.selling_price_rupees < 0.0 {
+            Some("sellingPriceRupees must be finite and >= 0".to_string())
+        } else if !item.cost_price_rupees.is_finite() || item.cost_price_rupees < 0.0 {
+            Some("costPriceRupees must be finite and >= 0".to_string())
+        } else if !item.stock_qty.is_finite() || item.stock_qty < 0.0 {
+            Some("stockQty must be finite and >= 0".to_string())
+        } else if parse_import_unit(&item.unit).is_none() {
+            Some("unit must be one of pcs, kg, g, ltr".to_string())
+        } else if ![0, 5, 12, 18, 28].contains(&item.gst_rate_percent) {
+            Some("gstRatePercent must be one of 0, 5, 12, 18, 28".to_string())
+        } else if let Some(bc) = &item.barcode {
+            if seen_barcodes.iter().any(|b| b == bc) {
+                Some("duplicate barcode".to_string())
+            } else {
+                seen_barcodes.push(bc.clone());
+                None
+            }
+        } else {
+            None
+        };
+        match row_err {
+            Some(e) => errors.push(ImportRowResult {
+                index: idx as i64,
+                valid: false,
+                product: None,
+                error: Some(e),
+            }),
+            None => valid_rows.push((idx as i64, item.clone())),
+        }
+    }
+    // Duplicate barcode against DB: demote those valid rows to row errors.
+    if !valid_rows.is_empty() {
+        let mut kept: Vec<(i64, ImportProduct)> = Vec::new();
+        for (orig_index, item) in valid_rows {
+            let dup = if let Some(bc) = &item.barcode {
+                match sqlx::query_scalar::<_, i64>(
+                    "SELECT COUNT(*) FROM products WHERE barcode = ?",
+                )
+                .bind(bc)
+                .fetch_one(&state.pool)
+                .await
+                {
+                    Ok(c) => c > 0,
+                    Err(e) => return db_err(e),
+                }
+            } else {
+                false
+            };
+            if dup {
+                errors.push(ImportRowResult {
+                    index: orig_index,
+                    valid: false,
+                    product: None,
+                    error: Some("duplicate barcode".to_string()),
+                });
+            } else {
+                kept.push((orig_index, item));
+            }
+        }
+        valid_rows = kept;
+    }
+    let existing: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM products")
+        .fetch_one(&state.pool)
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => return db_err(e),
+    };
+    if existing + valid_rows.len() as i64 > MAX_PRODUCTS {
+        return PosResult::err(PosApiErrorCode::MaxProducts, "Maximum products reached");
+    }
+    errors.sort_by_key(|e| e.index);
+    if valid_rows.is_empty() {
+        return PosResult::ok(ImportResult {
+            imported: 0,
+            errors,
+        });
+    }
+    let mut tx = match state.pool.begin().await {
+        Ok(t) => t,
+        Err(e) => return db_err(e),
+    };
+    let now = now_iso();
+    let mut seq = (existing + 1) as u32;
+    let mut imported: i64 = 0;
+    for (_orig_index, item) in &valid_rows {
+        let unit = parse_import_unit(&item.unit).unwrap_or(Unit::Pcs);
+        // Unique generated SKU.
+        let sku = loop {
+            let cand = generate_sku(&item.name, seq);
+            seq += 1;
+            let exists: i64 = match sqlx::query_scalar(
+                "SELECT COUNT(*) FROM products WHERE sku = ?",
+            )
+            .bind(&cand)
+            .fetch_one(&mut *tx)
+            .await
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.rollback().await;
+                    return db_err(e);
+                }
+            };
+            if exists == 0 {
+                break cand;
+            }
+        };
+        let id = new_id();
+        let unit_price = (item.selling_price_rupees * 100.0).round() as i64;
+        let cost = (item.cost_price_rupees * 100.0).round() as i64;
+        let r = sqlx::query("INSERT INTO products (id, name, sku, unit, unit_price_paise, mrp_paise, gst_rate_bps, stock_qty, low_threshold, cost_paise, updated_at, device_id, barcode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(&id).bind(&item.name).bind(&sku).bind(unit.as_str())
+            .bind(unit_price).bind(unit_price).bind(item.gst_rate_percent * 100)
+            .bind(item.stock_qty).bind(0.0f64).bind(cost).bind(&now).bind(DEVICE_ID).bind(&item.barcode)
+            .execute(&mut *tx).await;
+        if let Err(e) = r {
+            let _ = tx.rollback().await;
+            return db_err(e);
+        }
+        if item.stock_qty > 0.0 {
+            if let Err(e) = insert_ledger(&mut *tx, &id, item.stock_qty, "adjustment", None).await {
+                let _ = tx.rollback().await;
+                return db_err(e);
+            }
+            // Bound guard (spec §6.2): a freshly imported product starts with
+            // zero batches, so the initial -B01 is always within the cap;
+            // the count check keeps the invariant explicit at this seam.
+            let batch_count: i64 = match sqlx::query_scalar(
+                "SELECT COUNT(*) FROM product_batches WHERE product_id = ?",
+            )
+            .bind(&id)
+            .fetch_one(&mut *tx)
+            .await
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.rollback().await;
+                    return db_err(e);
+                }
+            };
+            if batch_count >= MAX_BATCHES_PER_PRODUCT {
+                let _ = tx.rollback().await;
+                return PosResult::err(
+                    PosApiErrorCode::InvalidAmount,
+                    "Maximum batches per product reached (100)",
+                );
+            }
+            let r = sqlx::query("INSERT INTO product_batches (id, product_id, batch_code, cost_price_paise, qty_received, qty_remaining, expiry_date, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)")
+                .bind(new_id()).bind(&id).bind(generate_batch_code(&sku, 1)).bind(cost)
+                .bind(item.stock_qty).bind(item.stock_qty).bind(&now)
+                .execute(&mut *tx).await;
+            if let Err(e) = r {
+                let _ = tx.rollback().await;
+                return db_err(e);
+            }
+        }
+        imported += 1;
+    }
+    if tx.commit().await.is_err() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "db commit failed");
+    }
+    // Re-sort errors by original row index (DB-duplicate demotions appended late).
+    errors.sort_by_key(|e| e.index);
+    PosResult::ok(ImportResult { imported, errors })
+}
+
+async fn save_product_image_core(
+    state: &DbState,
+    image_dir: &Path,
+    product_id: &str,
+    base64_webp: &str,
+) -> PosResult<String> {
+    let bytes = match decode_base64(base64_webp) {
+        Ok(b) => b,
+        Err(()) => {
+            return PosResult::err(
+                PosApiErrorCode::InvalidAmount,
+                "base64Webp is not valid base64",
+            )
+        }
+    };
+    if bytes.is_empty() || bytes.len() > MAX_IMAGE_SIZE_BYTES {
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            "image must be between 1 and 500000 bytes",
+        );
+    }
+    match fetch_product_row(&state.pool, product_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return PosResult::err(PosApiErrorCode::NotFound, "Product not found"),
+        Err(e) => return db_err(e),
+    }
+    if let Err(e) = std::fs::create_dir_all(image_dir) {
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            format!("failed to create image dir: {e}"),
+        );
+    }
+    let file_name = format!("{product_id}.webp");
+    let dest = image_dir.join(&file_name);
+    if let Err(e) = std::fs::write(&dest, &bytes) {
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            format!("failed to write image: {e}"),
+        );
+    }
+    // Store the absolute path so the frontend can load it via the
+    // assetProtocol scope ($APPDATA/product_images/**) in tauri.conf.json.
+    let stored = dest.to_string_lossy().into_owned();
+    let r = sqlx::query("UPDATE products SET image_path = ?, updated_at = ? WHERE id = ?")
+        .bind(&stored)
+        .bind(now_iso())
+        .bind(product_id)
+        .execute(&state.pool)
+        .await;
+    match r {
+        Ok(_) => PosResult::ok(stored),
+        Err(e) => db_err(e),
+    }
+}
+
+async fn list_product_batches_core(
+    state: &DbState,
+    product_id: &str,
+) -> PosResult<Vec<ProductBatch>> {
+    match fetch_product_row(&state.pool, product_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return PosResult::err(PosApiErrorCode::NotFound, "Product not found"),
+        Err(e) => return db_err(e),
+    }
+    #[derive(Debug, FromRow)]
+    struct ProductBatchRow {
+        id: String,
+        product_id: String,
+        batch_code: String,
+        cost_price_paise: i64,
+        qty_received: f64,
+        qty_remaining: f64,
+        expiry_date: Option<String>,
+        created_at: String,
+    }
+    match sqlx::query_as::<_, ProductBatchRow>(
+        "SELECT id, product_id, batch_code, cost_price_paise, qty_received, qty_remaining, expiry_date, created_at FROM product_batches WHERE product_id = ? ORDER BY created_at, batch_code",
+    )
+    .bind(product_id)
+    .fetch_all(&state.pool)
+    .await
+    {
+        Ok(rows) => PosResult::ok(
+            rows.into_iter()
+                .map(|r| ProductBatch {
+                    id: r.id,
+                    product_id: r.product_id,
+                    batch_code: r.batch_code,
+                    cost_price_paise: r.cost_price_paise,
+                    qty_received: r.qty_received,
+                    qty_remaining: r.qty_remaining,
+                    expiry_date: r.expiry_date,
+                    created_at: r.created_at,
+                })
+                .collect(),
+        ),
+        Err(e) => db_err(e),
+    }
+}
+
+async fn resolve_scan_code_core(state: &DbState, code: &str) -> PosResult<ScanResult> {
+    let code = code.trim();
+    if code.is_empty() {
+        return PosResult::err(PosApiErrorCode::NotFound, "Scan code not found");
+    }
+    #[derive(Debug, FromRow)]
+    struct BatchHit {
+        batch_id: String,
+        product_id: String,
+        batch_code: String,
+        product_name: String,
+        sku: String,
+    }
+    match sqlx::query_as::<_, BatchHit>(
+        "SELECT b.id AS batch_id, b.product_id AS product_id, b.batch_code AS batch_code, p.name AS product_name, p.sku AS sku \
+         FROM product_batches b JOIN products p ON p.id = b.product_id WHERE b.batch_code = ?",
+    )
+    .bind(code)
+    .fetch_optional(&state.pool)
+    .await
+    {
+        Ok(Some(h)) => {
+            return PosResult::ok(ScanResult {
+                r#type: ScanResultType::Batch,
+                product_id: h.product_id,
+                product_name: h.product_name,
+                sku: h.sku,
+                batch_id: Some(h.batch_id),
+                batch_code: Some(h.batch_code),
+            })
+        }
+        Ok(None) => {}
+        Err(e) => return db_err(e),
+    }
+    match sqlx::query_as::<_, ProductRow>(
+        "SELECT * FROM products WHERE barcode = ? OR sku = ? ORDER BY rowid LIMIT 1",
+    )
+    .bind(code)
+    .bind(code)
+    .fetch_optional(&state.pool)
+    .await
+    {
+        Ok(Some(row)) => {
+            let p = Product::from(row);
+            PosResult::ok(ScanResult {
+                r#type: ScanResultType::Product,
+                product_id: p.id,
+                product_name: p.name,
+                sku: p.sku,
+                batch_id: None,
+                batch_code: None,
+            })
+        }
+        Ok(None) => PosResult::err(PosApiErrorCode::NotFound, "Scan code not found"),
+        Err(e) => db_err(e),
+    }
 }
 
 // ---------- thin #[tauri::command] wrappers ----------
@@ -1793,10 +2814,64 @@ async fn insights_list(app: tauri::AppHandle) -> Result<PosResult<Vec<StockInsig
     let state = app.state::<DbState>();
     Ok(insights_list_core(&state).await)
 }
+#[tauri::command]
+async fn store_settings_get(
+    app: tauri::AppHandle,
+) -> Result<PosResult<StoreSettings>, String> {
+    let state = app.state::<DbState>();
+    Ok(store_settings_get_core(&state).await)
+}
+#[tauri::command]
+async fn store_settings_update(
+    app: tauri::AppHandle,
+    input: NewStoreSettings,
+) -> Result<PosResult<StoreSettings>, String> {
+    let state = app.state::<DbState>();
+    Ok(store_settings_update_core(&state, input).await)
+}
+#[tauri::command]
+async fn bulk_import_products(
+    app: tauri::AppHandle,
+    items: Vec<ImportProduct>,
+) -> Result<PosResult<ImportResult>, String> {
+    let state = app.state::<DbState>();
+    Ok(bulk_import_products_core(&state, items).await)
+}
+#[tauri::command]
+async fn save_product_image(
+    app: tauri::AppHandle,
+    product_id: String,
+    base64_webp: String,
+) -> Result<PosResult<String>, String> {
+    let state = app.state::<DbState>();
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("product_images");
+    Ok(save_product_image_core(&state, &dir, &product_id, &base64_webp).await)
+}
+#[tauri::command]
+async fn list_product_batches(
+    app: tauri::AppHandle,
+    product_id: String,
+) -> Result<PosResult<Vec<ProductBatch>>, String> {
+    let state = app.state::<DbState>();
+    Ok(list_product_batches_core(&state, &product_id).await)
+}
+#[tauri::command]
+async fn resolve_scan_code(
+    app: tauri::AppHandle,
+    code: String,
+) -> Result<PosResult<ScanResult>, String> {
+    let state = app.state::<DbState>();
+    Ok(resolve_scan_code_core(&state, &code).await)
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_sharekit::init())
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -1832,7 +2907,13 @@ pub fn run() {
             held_bill_recall,
             held_bill_delete,
             checkout,
-            insights_list
+            insights_list,
+            store_settings_get,
+            store_settings_update,
+            bulk_import_products,
+            save_product_image,
+            list_product_batches,
+            resolve_scan_code
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -1868,6 +2949,7 @@ mod tests {
             stock_qty: stock,
             low_threshold: 1.0,
             cost_paise: price / 2,
+            barcode: None,
         }
     }
 
@@ -1895,7 +2977,7 @@ mod tests {
     fn migrations_apply_with_pragmas_and_version_cap() {
         run(async {
             let state = init_db(&temp_db("mig")).await.expect("init_db");
-            assert_eq!(MAX_MIGRATION_VERSION, 1);
+            assert_eq!(MAX_MIGRATION_VERSION, 2);
             let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
                 .fetch_one(&state.pool)
                 .await
@@ -1911,7 +2993,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(version <= MAX_MIGRATION_VERSION);
-            assert_eq!(version, 1);
+            assert_eq!(version, 2);
             let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != '_sqlx_migrations' ORDER BY name")
                 .fetch_all(&state.pool).await.unwrap();
             assert_eq!(
@@ -1923,10 +3005,284 @@ mod tests {
                     "invoice_items",
                     "invoices",
                     "khata_ledger",
+                    "product_batches",
                     "products",
-                    "stock_ledger"
+                    "stock_ledger",
+                    "store_settings"
                 ]
             );
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b03_canonical_sku_and_batch_codes() {
+        assert_eq!(generate_sku("Tata Salt 1kg", 1), "TS1K-0001");
+        assert_eq!(generate_sku("Colgate Toothpaste", 2), "CT-0002");
+        assert_eq!(generate_sku("Amul Butter 500g", 3), "AB500G-0003");
+        assert_eq!(generate_sku("Loose Rice", 5), "LR-0005");
+        assert_eq!(generate_sku("Colgate", 4), "COL-0004");
+        assert_eq!(generate_sku("Milk", 6), "MIL-0006");
+        assert_eq!(generate_sku("123", 7), "HK-0007");
+        assert_eq!(generate_sku("Coca-Cola 750ml", 8), "CC750L-0008");
+        assert_eq!(generate_batch_code("TS1K-0001", 1), "TS1K-0001-B01");
+        assert_eq!(generate_batch_code("TS1K-0001", 2), "TS1K-0001-B02");
+    }
+
+    #[test]
+    fn b03_settings_import_image_scan_and_fifo() {
+        run(async {
+            let state = init_db(&temp_db("b03")).await.expect("init_db");
+            // Settings: default row, update, empty shopName rejected.
+            let def = unwrap(store_settings_get_core(&state).await);
+            assert_eq!(def.id, "1");
+            assert_eq!(def.shop_name, "Hal-Khata");
+            assert_eq!(def.upi_id, None);
+            let upd = unwrap(
+                store_settings_update_core(
+                    &state,
+                    NewStoreSettings {
+                        shop_name: Some("My Kirana".into()),
+                        upi_id: Some("shop@okicici".into()),
+                        phone: None,
+                        address: None,
+                        gstin: None,
+                    },
+                )
+                .await,
+            );
+            assert_eq!(upd.shop_name, "My Kirana");
+            assert_eq!(upd.upi_id.as_deref(), Some("shop@okicici"));
+            assert_eq!(
+                errcode(
+                    &store_settings_update_core(
+                        &state,
+                        NewStoreSettings {
+                            shop_name: Some("".into()),
+                            upi_id: None,
+                            phone: None,
+                            address: None,
+                            gstin: None,
+                        },
+                    )
+                    .await
+                ),
+                PosApiErrorCode::InvalidAmount
+            );
+
+            // Blank SKU generated; B01 auto-created; rename preserves SKU.
+            let mut np = new_product("", 2800, 0, 10.0);
+            np.name = "Tata Salt 1kg".into();
+            np.cost_paise = 2400;
+            np.barcode = Some("890100100001".into());
+            let p = unwrap(product_add_core(&state, np).await);
+            assert_eq!(p.sku, "TS1K-0001");
+            assert_eq!(p.barcode.as_deref(), Some("890100100001"));
+            let batches = unwrap(list_product_batches_core(&state, &p.id).await);
+            assert_eq!(batches.len(), 1);
+            assert_eq!(batches[0].batch_code, "TS1K-0001-B01");
+            assert_eq!(batches[0].qty_remaining, 10.0);
+            let renamed = unwrap(
+                product_update_core(
+                    &state,
+                    p.id.clone(),
+                    ProductPatch {
+                        name: Some("Renamed Salt".into()),
+                        sku: Some("HACK-1".into()),
+                        ..Default::default()
+                    },
+                )
+                .await,
+            );
+            assert_eq!(renamed.sku, "TS1K-0001");
+
+            // Stock-in creates B02; checkout of 12 drains B01 then B02 (FIFO).
+            unwrap(stock_in_core(&state, p.id.clone(), 5.0).await);
+            let scanned = unwrap(resolve_scan_code_core(&state, "890100100001").await);
+            assert_eq!(scanned.r#type, ScanResultType::Product);
+            assert_eq!(scanned.product_id, p.id);
+            let scanned_batch = unwrap(resolve_scan_code_core(&state, "TS1K-0001-B02").await);
+            assert_eq!(scanned_batch.r#type, ScanResultType::Batch);
+            assert_eq!(scanned_batch.batch_code.as_deref(), Some("TS1K-0001-B02"));
+            assert_eq!(
+                errcode(&resolve_scan_code_core(&state, "NOPE-404").await),
+                PosApiErrorCode::NotFound
+            );
+            unwrap(cart_add_core(&state, p.id.clone(), 12.0).await);
+            let inv = unwrap(
+                checkout_core(
+                    &state,
+                    CheckoutInput {
+                        payment_mode: "cash".into(),
+                        discount_paise: None,
+                        round_off_paise: None,
+                        customer_id: None,
+                    },
+                )
+                .await,
+            );
+            assert_eq!(inv.invoice_no, "INV-0001");
+            assert_eq!(inv.items.len(), 2);
+            assert_eq!(inv.items[0].qty, 10.0);
+            assert_eq!(inv.items[1].qty, 2.0);
+            let after = unwrap(list_product_batches_core(&state, &p.id).await);
+            assert_eq!(after[0].qty_remaining, 0.0);
+            assert_eq!(after[1].qty_remaining, 3.0);
+
+            // Bulk import: valid + duplicate-barcode + bad-GST rows.
+            let imp = unwrap(
+                bulk_import_products_core(
+                    &state,
+                    vec![
+                        ImportProduct {
+                            name: "Imported Tea 250g".into(),
+                            selling_price_rupees: 28.5,
+                            cost_price_rupees: 24.0,
+                            stock_qty: 40.0,
+                            unit: "pcs".into(),
+                            gst_rate_percent: 5,
+                            barcode: Some("IMP-001".into()),
+                        },
+                        ImportProduct {
+                            name: "Dup Tea".into(),
+                            selling_price_rupees: 10.0,
+                            cost_price_rupees: 8.0,
+                            stock_qty: 1.0,
+                            unit: "pcs".into(),
+                            gst_rate_percent: 5,
+                            barcode: Some("IMP-001".into()),
+                        },
+                        ImportProduct {
+                            name: "Bad GST".into(),
+                            selling_price_rupees: 10.0,
+                            cost_price_rupees: 8.0,
+                            stock_qty: 1.0,
+                            unit: "pcs".into(),
+                            gst_rate_percent: 7,
+                            barcode: None,
+                        },
+                    ],
+                )
+                .await,
+            );
+            assert_eq!(imp.imported, 1);
+            assert_eq!(imp.errors.len(), 2);
+            assert_eq!(imp.errors[0].index, 1);
+            assert_eq!(imp.errors[1].index, 2);
+
+            // Image: valid base64 writes file + sets image_path; invalid rejected.
+            let dir = std::env::temp_dir().join(format!("hal-khata-img-{}", Uuid::new_v4()));
+            let stored = unwrap(save_product_image_core(&state, &dir, &p.id, "aGVsbG8=").await);
+            assert!(stored.ends_with(&format!("{}.webp", p.id)), "stored path: {stored}");
+            assert!(
+                stored.starts_with(&dir.to_string_lossy().into_owned()),
+                "stored path under image dir: {stored}"
+            );
+            assert!(dir.join(format!("{}.webp", p.id)).exists());
+            assert_eq!(
+                errcode(&save_product_image_core(&state, &dir, &p.id, "not-base64!!").await),
+                PosApiErrorCode::InvalidAmount
+            );
+            assert_eq!(
+                errcode(&save_product_image_core(&state, &dir, "missing", "aGVsbG8=").await),
+                PosApiErrorCode::NotFound
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+
+            // Migration idempotency: re-running on the same pool/file is safe.
+            run_migrations(&state.pool).await.expect("re-run migrations");
+            run_migrations(&state.pool).await.expect("re-run migrations again");
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b03_migration_rerun_on_same_file_is_idempotent() {
+        run(async {
+            let path = temp_db("b03-idem");
+            let s1 = init_db(&path).await.expect("init 1");
+            let mut np = new_product("IDEM-1", 100, 0, 3.0);
+            np.sku = "IDEM-1".into();
+            unwrap(product_add_core(&s1, np).await);
+            // Close WITHOUT deleting the file: reopen the same DB file.
+            let _ = s1.pool.close().await;
+            let s2 = init_db(&path).await.expect("init 2 on same file");
+            let products = unwrap(product_list_core(&s2).await);
+            assert_eq!(products.len(), 1);
+            let batches = unwrap(list_product_batches_core(&s2, &products[0].id).await);
+            assert_eq!(batches.len(), 1);
+            assert_eq!(batches[0].batch_code, "IDEM-1-B01");
+            cleanup(&s2).await;
+        });
+    }
+
+    #[test]
+    fn b03_overflow_bounds_and_batch_incrementing() {
+        run(async {
+            let state = init_db(&temp_db("b03-bounds")).await.expect("init_db");
+            // Product with no initial batch: stock_in increments -B01, -B02, -B03...
+            let mut np = new_product("BND-1", 100, 0, 0.0);
+            np.sku = "BND-1".into();
+            let p = unwrap(product_add_core(&state, np).await);
+            for _ in 0..3 {
+                unwrap(stock_in_core(&state, p.id.clone(), 1.0).await);
+            }
+            let batches = unwrap(list_product_batches_core(&state, &p.id).await);
+            assert_eq!(
+                batches.iter().map(|b| b.batch_code.as_str()).collect::<Vec<_>>(),
+                vec!["BND-1-B01", "BND-1-B02", "BND-1-B03"]
+            );
+            // Fill to MAX_BATCHES_PER_PRODUCT (100); the 101st stock_in fails typed.
+            for _ in 3..100 {
+                unwrap(stock_in_core(&state, p.id.clone(), 1.0).await);
+            }
+            let batches = unwrap(list_product_batches_core(&state, &p.id).await);
+            assert_eq!(batches.len() as i64, MAX_BATCHES_PER_PRODUCT);
+            // created_at has 1s resolution, so list order is by batch_code text.
+            assert!(batches.iter().any(|b| b.batch_code == "BND-1-B100"));
+            let over = stock_in_core(&state, p.id.clone(), 1.0).await;
+            assert_eq!(errcode(&over), PosApiErrorCode::InvalidAmount);
+            assert!(over.error.unwrap().message.contains("Maximum batches per product"));
+
+            // 1001 import rows -> typed max_products error, nothing imported.
+            let many: Vec<ImportProduct> = (0..1001)
+                .map(|i| ImportProduct {
+                    name: format!("Row {i}"),
+                    selling_price_rupees: 10.0,
+                    cost_price_rupees: 5.0,
+                    stock_qty: 1.0,
+                    unit: "pcs".into(),
+                    gst_rate_percent: 0,
+                    barcode: None,
+                })
+                .collect();
+            let imp = bulk_import_products_core(&state, many).await;
+            assert_eq!(errcode(&imp), PosApiErrorCode::MaxProducts);
+            let products = unwrap(product_list_core(&state).await);
+            assert_eq!(products.len(), 1);
+
+            // Bulk import creates exactly the initial -B01 batch per product.
+            let one = unwrap(
+                bulk_import_products_core(
+                    &state,
+                    vec![ImportProduct {
+                        name: "Bounded Import".into(),
+                        selling_price_rupees: 10.0,
+                        cost_price_rupees: 5.0,
+                        stock_qty: 7.0,
+                        unit: "pcs".into(),
+                        gst_rate_percent: 0,
+                        barcode: None,
+                    }],
+                )
+                .await,
+            );
+            assert_eq!(one.imported, 1);
+            let products = unwrap(product_list_core(&state).await);
+            let imported = products.iter().find(|x| x.name == "Bounded Import").unwrap();
+            let ib = unwrap(list_product_batches_core(&state, &imported.id).await);
+            assert_eq!(ib.len(), 1);
+            assert!(ib[0].batch_code.ends_with("-B01"));
             cleanup(&state).await;
         });
     }
@@ -2867,46 +4223,55 @@ mod tests {
             stock_qty: 1.5,
             low_threshold: 0.5,
             cost_paise: 50,
+            image_path: None,
+            barcode: None,
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            device_id: "local-device".into(),
         };
         assert_eq!(
             keys(&product),
             vec![
-                "costPaise",
-                "gstRateBps",
+                "barcode",
+                "cost_paise",
+                "device_id",
+                "gst_rate_bps",
                 "id",
-                "lowThreshold",
-                "mrpPaise",
+                "image_path",
+                "low_threshold",
+                "mrp_paise",
                 "name",
                 "sku",
-                "stockQty",
+                "stock_qty",
                 "unit",
-                "unitPricePaise"
+                "unit_price_paise",
+                "updated_at"
             ]
         );
         let pv = serde_json::to_value(&product).unwrap();
         assert_eq!(pv["unit"], "kg");
-        assert_eq!(pv["stockQty"], 1.5);
-        let np: NewProduct = serde_json::from_str(r#"{"name":"N","sku":"S","unit":"ltr","unitPricePaise":100,"mrpPaise":120,"gstRateBps":500,"stockQty":2.5,"lowThreshold":0.5,"costPaise":50}"#).unwrap();
+        assert_eq!(pv["stock_qty"], 1.5);
+        let np: NewProduct = serde_json::from_str(r#"{"name":"N","sku":"S","unit":"ltr","unit_price_paise":100,"mrp_paise":120,"gst_rate_bps":500,"stock_qty":2.5,"low_threshold":0.5,"cost_paise":50}"#).unwrap();
         assert_eq!(np.unit, Unit::Ltr);
         assert_eq!(
             keys(&np),
             vec![
-                "costPaise",
-                "gstRateBps",
-                "lowThreshold",
-                "mrpPaise",
+                "barcode",
+                "cost_paise",
+                "gst_rate_bps",
+                "low_threshold",
+                "mrp_paise",
                 "name",
                 "sku",
-                "stockQty",
+                "stock_qty",
                 "unit",
-                "unitPricePaise"
+                "unit_price_paise"
             ]
         );
         let patch_all_none = ProductPatch::default();
-        assert_eq!(keys(&patch_all_none).len(), 9);
-        assert!(wire(&patch_all_none).contains(r#""unitPricePaise":null"#));
+        assert_eq!(keys(&patch_all_none).len(), 11);
+        assert!(wire(&patch_all_none).contains(r#""unit_price_paise":null"#));
         let patch: ProductPatch =
-            serde_json::from_str(r#"{"unitPricePaise":900,"name":"X"}"#).unwrap();
+            serde_json::from_str(r#"{"unit_price_paise":900,"name":"X"}"#).unwrap();
         assert_eq!(patch.unit_price_paise, Some(900));
         assert_eq!(patch.mrp_paise, None);
         assert_eq!(patch.unit, None);
@@ -2916,8 +4281,10 @@ mod tests {
             product_id: "p1".into(),
             qty: 2.5,
             unit_price_paise: 4200,
+            batch_id: None,
+            cost_price_paise: None,
         };
-        assert_eq!(keys(&item), vec!["productId", "qty", "unitPricePaise"]);
+        assert_eq!(keys(&item), vec!["batch_id", "cost_price_paise", "product_id", "qty", "unit_price_paise"]);
         let held_none = HeldBill {
             id: "h1".into(),
             label: "T1".into(),
@@ -2935,7 +4302,7 @@ mod tests {
             vec!["createdAt", "customerId", "id", "items", "label"]
         );
         assert_eq!(
-            serde_json::to_value(&held_some).unwrap()["items"][0]["productId"],
+            serde_json::to_value(&held_some).unwrap()["items"][0]["product_id"],
             "p1"
         );
 
@@ -2974,7 +4341,14 @@ mod tests {
         // ---- Invoice (with/without customerId) ----
         let inv_none = Invoice {
             id: "i1".into(),
-            items: vec![item.clone()],
+            invoice_no: "INV-0001".into(),
+            items: vec![InvoiceItem {
+                product_id: item.product_id.clone(),
+                qty: item.qty,
+                unit_price_paise: item.unit_price_paise,
+                batch_id: None,
+                cost_price_paise: None,
+            }],
             subtotal_paise: 10500,
             gst_paise: 500,
             cgst_paise: 250,
@@ -2989,21 +4363,22 @@ mod tests {
         assert_eq!(
             keys(&inv_none),
             vec![
-                "cgstPaise",
-                "createdAt",
-                "discountPaise",
-                "gstPaise",
+                "cgst_paise",
+                "created_at",
+                "discount_paise",
+                "gst_paise",
                 "id",
+                "invoice_no",
                 "items",
-                "paymentMode",
-                "roundOffPaise",
-                "sgstPaise",
-                "subtotalPaise",
-                "totalPaise"
+                "payment_mode",
+                "round_off_paise",
+                "sgst_paise",
+                "subtotal_paise",
+                "total_paise"
             ]
         );
         assert_eq!(
-            serde_json::to_value(&inv_none).unwrap()["paymentMode"],
+            serde_json::to_value(&inv_none).unwrap()["payment_mode"],
             "cash"
         );
         let inv_some = Invoice {
@@ -3011,9 +4386,9 @@ mod tests {
             customer_id: Some("c1".into()),
             ..inv_none.clone()
         };
-        assert!(keys(&inv_some).contains(&"customerId".to_string()));
+        assert!(keys(&inv_some).contains(&"customer_id".to_string()));
         assert_eq!(
-            serde_json::to_value(&inv_some).unwrap()["paymentMode"],
+            serde_json::to_value(&inv_some).unwrap()["payment_mode"],
             "credit_khata"
         );
 

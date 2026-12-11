@@ -22,11 +22,10 @@ test("checkout cash shows 58mm receipt with CGST/SGST", async ({ page }) => {
 
 test("held-bill switching: hold then recall restores cart", async ({ page }) => {
   await addProduct(page, "Tata Salt", "Tata Salt 1kg");
-  await page.getByLabel(/Hold label/).fill("Table 4");
   await page.getByRole("button", { name: "Hold bill" }).click();
-  await expect(page.getByRole("button", { name: "Recall Table 4" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Recall Held 1" })).toBeVisible();
   await addProduct(page, "Sugar", "Sugar 1kg");
-  await page.getByRole("button", { name: "Recall Table 4" }).click();
+  await page.getByRole("button", { name: "Recall Held 1" }).click();
   await expect(page.getByText(/1 pcs • ₹28\.00/)).toBeVisible();
 });
 
@@ -87,12 +86,10 @@ test("UI shows inline feedback when recordPayment returns invalid_amount", async
 test("UI shows inline feedback when holdBill returns max_held_bills", async ({ page }) => {
   for (let i = 0; i < 3; i++) {
     await addProduct(page, "Tata Salt", "Tata Salt 1kg");
-    await page.getByLabel(/Hold label/).fill(`Queue ${i + 1}`);
     await page.getByRole("button", { name: "Hold bill" }).click();
-    await expect(page.getByRole("button", { name: `Recall Queue ${i + 1}` })).toBeVisible();
+    await expect(page.getByRole("button", { name: `Recall Held ${i + 1}` })).toBeVisible();
   }
   await addProduct(page, "Tata Salt", "Tata Salt 1kg");
-  await page.getByLabel(/Hold label/).fill("Queue 4");
   await page.getByRole("button", { name: "Hold bill" }).click();
   await expect(page.getByText(/Maximum held bills reached \(3\)/)).toBeVisible();
 });
@@ -118,10 +115,9 @@ test("tap targets >=44px, sticky checkout bar, and responsive layout across scre
   const checkoutBox = await expectMin44(page.getByRole("button", { name: "Checkout", exact: true }), "checkout CTA");
   expect(checkoutBox.y + checkoutBox.height).toBeLessThanOrEqual(viewportHeight);
 
-  await page.getByLabel(/Hold label/).fill("TapTarget");
   await page.getByRole("button", { name: "Hold bill" }).click();
-  await expectMin44(page.getByRole("button", { name: "Recall TapTarget" }), "held bill tab");
-  await page.getByRole("button", { name: "Recall TapTarget" }).click();
+  await expectMin44(page.getByRole("button", { name: "Recall Held 1" }), "held bill tab");
+  await page.getByRole("button", { name: "Recall Held 1" }).click();
 
   await page.getByRole("button", { name: "Checkout", exact: true }).click();
   await expectMin44(page.getByRole("button", { name: "Cash", exact: true }), "Cash selector");
@@ -163,7 +159,6 @@ test("Add/Edit Product UI flows create and rename a product", async ({ page }) =
   await page.goto("/inventory");
   await page.getByRole("button", { name: "Add product" }).click();
   await page.getByLabel(/Product name/).fill("UI Added Widget");
-  await page.getByLabel("SKU", { exact: true }).fill("UI-WIDGET-1");
   await page.getByLabel(/Selling price/).fill("10");
   await page.getByLabel(/MRP/).fill("12");
   await page.getByLabel(/Cost/).fill("6");

@@ -20,8 +20,15 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/product_images/**"]
+      }
     }
+  },
+  "plugins": {
+    "sharekit": {}
   },
   "bundle": {
     "active": true,
