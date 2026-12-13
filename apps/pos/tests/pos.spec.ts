@@ -148,6 +148,7 @@ test("UPI checkout with discount and round-off shows adjusted receipt total", as
   await page.getByRole("button", { name: "Checkout", exact: true }).click();
   await page.getByRole("button", { name: "UPI", exact: true }).click();
   await page.getByLabel(/Discount/).fill("3");
+  await page.getByRole("radio", { name: "Off / Manual" }).click();
   await page.getByLabel(/Round-off/).fill("0.50");
   await page.getByRole("button", { name: "Confirm checkout" }).click();
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();

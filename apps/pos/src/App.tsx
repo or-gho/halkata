@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { scan, cancel, Format } from "@tauri-apps/plugin-barcode-scanner";
 import { AppShell } from "@astryxdesign/core/AppShell";
 import { TopNav, TopNavHeading } from "@astryxdesign/core/TopNav";
-import { ReceiptText, Package, ChartColumn, NotebookPen, Settings, ScanBarcode, ArrowRight, CirclePause, QrCode, Camera, FileJson, MessageCircle, Check } from "lucide-react";
+import { ReceiptText, Package, ChartColumn, NotebookPen, History, CircleUserRound, ScanBarcode, CirclePause, QrCode, Camera, FileJson, MessageCircle, Check } from "lucide-react";
 import { Thumbnail } from "@astryxdesign/core/Thumbnail";
 import { FileInput } from "@astryxdesign/core/FileInput";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -16,7 +16,7 @@ import { HStack } from "@astryxdesign/core/HStack";
 import { Grid } from "@astryxdesign/core/Grid";
 import { appCacheDir, join } from "@tauri-apps/api/path";
 import { Popover } from "@astryxdesign/core/Popover";
-import { shareFile } from "@choochmeque/tauri-plugin-sharekit-api";
+import { shareFile, shareText } from "@choochmeque/tauri-plugin-sharekit-api";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { writeFile, BaseDirectory } from "@tauri-apps/plugin-fs";
 import { parseImportInput } from "./utils/importParser";
@@ -26,6 +26,8 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { BottomSheet } from "@astryxdesign/core/BottomSheet";
+import { Drawer } from "@astryxdesign/core/Drawer";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { Card } from "@astryxdesign/core/Card";
 import { Section } from "@astryxdesign/core/Section";
@@ -38,16 +40,20 @@ import {
   type StockInsight, type KhataEntry, type Unit, type PosApi, type Result,
   type StoreSettings, type ProductBatch, type ImportProduct, type ImportResult,
   type PrintResult, type PrinterInfo, type StoreSettingsHardware, type ScanVariantItem,
+  type RoundOffMode, type InsightsReport, type BackupArtifact, type GoogleDriveBackupInfo,
 } from "./services/posApi";
 
 // Bottom tab bar (b-03 D12/D13): 1-word labels, lucide icons, no truncation.
 const ROUTES = [
   { path: "/bill", label: "Bill", Icon: ReceiptText },
+  { path: "/history", label: "History", Icon: History },
   { path: "/inventory", label: "Stock", Icon: Package },
-  { path: "/insights", label: "Stats", Icon: ChartColumn },
   { path: "/customers", label: "Khata", Icon: NotebookPen },
 ] as const;
 type RoutePath = (typeof ROUTES)[number]["path"];
+// /insights is reachable from the Account drawer (Stats moved off bottom nav).
+type AnyRoute = RoutePath | "/insights";
+const ALL_PATHS: readonly AnyRoute[] = [...ROUTES.map((r) => r.path), "/insights"] as AnyRoute[];
 
 // Theme tokens (--size-element-*) set control height; stepper width needs
 // this single minWidth override to reach a 44px tap target (Decision D2).
@@ -60,9 +66,9 @@ function fmt(paise: number): string {
 function fmtSigned(paise: number): string {
   return `${paise < 0 ? "-" : ""}₹${(Math.abs(paise) / 100).toFixed(2)}`;
 }
-function routeFromPath(): RoutePath {
+function routeFromPath(): AnyRoute {
   const p = window.location.pathname;
-  return ROUTES.some((r) => r.path === p) ? (p as RoutePath) : "/bill";
+  return ALL_PATHS.some((r) => r === p) ? (p as AnyRoute) : "/bill";
 }
 function stockBadge(p: Product): { label: string; variant: "success" | "warning" | "error" } {
   if (p.stockQty <= 0) return { label: "Out", variant: "error" };
@@ -173,12 +179,14 @@ function Feedback({ message, isError }: { message: string; isError?: boolean }) 
 
 export function App() {
   const api = useMemo<PosApi>(() => getPosApi(), []);
-  const [route, setRoute] = useState<RoutePath>(() => routeFromPath());
+  const [route, setRoute] = useState<AnyRoute>(() => routeFromPath());
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
   const [insights, setInsights] = useState<StockInsight[]>([]);
+  const [insightsSummary, setInsightsSummary] = useState<InsightsReport | null>(null);
+  const [accountDrawerOpen, setAccountDrawerOpen] = useState(false);
   const [globalError, setGlobalError] = useState("");
   const [lastInvoice, setLastInvoice] = useState<Invoice | null>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -187,15 +195,16 @@ export function App() {
   const isMobile = useMediaQuery("(max-width: 47.99em)");
 
   const refresh = useCallback(async () => {
-    const [p, c, cartRes, held, ins, settings] = await Promise.all([
+    const [p, c, cartRes, held, ins, settings, summary] = await Promise.all([
       api.listProducts(), api.listCustomers(), api.listCart(), api.listHeldBills(), api.listInsights(),
-      api.getStoreSettings(),
+      api.getStoreSettings(), api.getInsightsSummary(),
     ]);
     if (p.ok) setProducts(p.value); else setGlobalError(p.error.message);
     if (c.ok) setCustomers(c.value);
     if (cartRes.ok) setCart(cartRes.value);
     if (held.ok) setHeldBills(held.value);
     if (ins.ok) setInsights(ins.value);
+    if (summary.ok) setInsightsSummary(summary.value);
     if (settings.ok) setStoreSettings(settings.value);
   }, [api]);
 
@@ -226,7 +235,7 @@ export function App() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const navigate = useCallback((path: RoutePath) => (e?: { preventDefault?: () => void }) => {
+  const navigate = useCallback((path: AnyRoute) => (e?: { preventDefault?: () => void }) => {
     e?.preventDefault?.();
     window.history.pushState(null, "", path);
     setRoute(path);
@@ -245,12 +254,12 @@ export function App() {
           heading={<TopNavHeading heading={shopName} />}
           endContent={
             <Button
-              label="Store settings"
+              label="Account"
               isIconOnly
               size="lg"
               variant="ghost"
-              icon={<Settings size={22} />}
-              onClick={() => setSettingsOpen(true)}
+              icon={<CircleUserRound />}
+              onClick={() => setAccountDrawerOpen(true)}
             />
           }
         />
@@ -276,10 +285,14 @@ export function App() {
                     label={r.label}
                     size="lg"
                     variant={route === r.path ? "primary" : "ghost"}
-                    icon={<r.Icon size={20} />}
                     width="100%"
                     onClick={() => navigate(r.path)()}
-                  />
+                  >
+                    <VStack gap={0} align="center">
+                      <r.Icon />
+                      <Text type="supporting">{r.label}</Text>
+                    </VStack>
+                  </Button>
                 ))}
               </Grid>
             </VStack>
@@ -294,16 +307,19 @@ export function App() {
                 refresh={refresh} lastInvoice={lastInvoice} storeSettings={storeSettings}
                 onCheckout={() => setCheckoutOpen(true)}
                 onNewBill={() => setLastInvoice(null)}
-                settingsOpen={settingsOpen} checkoutOpen={checkoutOpen} isMobile={isMobile} />
+                settingsOpen={settingsOpen || accountDrawerOpen} checkoutOpen={checkoutOpen} isMobile={isMobile} />
+            )}
+            {route === "/history" && (
+              <HistoryScreen api={api} products={products} customers={customers} storeSettings={storeSettings} />
             )}
             {route === "/inventory" && (
               <InventoryScreen api={api} products={products} refresh={refresh} isMobile={isMobile} />
             )}
             {route === "/insights" && (
-              <InsightsScreen products={products} insights={insights} />
+              <InsightsScreen products={products} insights={insights} summary={insightsSummary} />
             )}
             {route === "/customers" && (
-              <CustomersScreen api={api} customers={customers} refresh={refresh} />
+              <CustomersScreen api={api} customers={customers} refresh={refresh} isMobile={isMobile} />
             )}
           </VStack>
         </LayoutContent>
@@ -319,6 +335,16 @@ export function App() {
         isOpen={settingsOpen} onOpenChange={setSettingsOpen}
         onSaved={() => void refresh()} isMobile={isMobile}
       />
+      {accountDrawerOpen && (
+        <AccountDrawer
+          api={api} settings={storeSettings} summary={insightsSummary}
+          isOpen={accountDrawerOpen}
+          onOpenChange={setAccountDrawerOpen}
+          onOpenSettings={() => { setAccountDrawerOpen(false); setSettingsOpen(true); }}
+          onOpenInsights={() => { setAccountDrawerOpen(false); navigate("/insights")(); }}
+          onSaved={() => void refresh()}
+        />
+      )}
     </AppShell>
   );
 }
@@ -410,9 +436,9 @@ function Receipt({ invoice, products, storeSettings, onNewBill }: {
         )}
         <HStack gap={2} wrap="wrap">
           <Button label="Share on WhatsApp" variant="secondary" size="lg"
-            icon={<MessageCircle size={20} />} onClick={() => void shareOnWhatsApp()} />
+            icon={<MessageCircle />} onClick={() => void shareOnWhatsApp()} />
           {onNewBill && (
-            <Button label="New Bill" variant="primary" size="lg" icon={<Check size={20} />} onClick={onNewBill} />
+            <Button label="New Bill" variant="primary" size="lg" icon={<Check />} onClick={onNewBill} />
           )}
         </HStack>
       </VStack>
@@ -435,6 +461,7 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
   });
   const [printers, setPrinters] = useState<readonly PrinterInfo[]>([]);
   const [scannerTestValue, setScannerTestValue] = useState("");
+  const [roundOffMode, setRoundOffMode] = useState<RoundOffMode>("customer");
   const { error, notice, setError, run } = useAction();
 
   // Rules of Hooks: unconditional, top-level call; `enabled` gates the listener.
@@ -451,6 +478,7 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
       setAddress(settings.address ?? "");
       setGstin(settings.gstin ?? "");
       setHardware(settings.hardware);
+      setRoundOffMode(settings.roundOffMode ?? "customer");
       setError("");
     }
   }, [isOpen, settings, setError]);
@@ -477,6 +505,20 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
         <TextInput label="Phone" value={phone} onChange={(v) => setPhone(v)} />
         <TextInput label="Address" value={address} onChange={(v) => setAddress(v)} />
         <TextInput label="GSTIN" value={gstin} onChange={(v) => setGstin(v)} />
+        <Selector label="Rounding mode" options={[
+          { value: "customer", label: "Customer-Favored" },
+          { value: "shop", label: "Shop-Favored" },
+          { value: "off", label: "Off / Manual" },
+        ]} value={roundOffMode} onChange={(v) => setRoundOffMode((v as RoundOffMode | null) ?? "customer")} />
+        {settings?.hardware.printerType !== "none" && settings?.hardware.printerAddress && (
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Badge label={`Saved Printer: ${settings.hardware.printerName || settings.hardware.printerAddress}`} variant="success" />
+            <Button label="Clear saved printer" size="lg" variant="secondary" onClick={async () => {
+              const res = await run(() => api.updateStoreSettings({ clearPrinter: true }), "Saved printer cleared");
+              if (res?.ok) onSaved();
+            }} />
+          </HStack>
+        )}
         <Section>
           <VStack gap={3}>
             <Heading level={2}>Counter Hardware</Heading>
@@ -542,7 +584,7 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
         </Section>
         <Button label="Save settings" variant="primary" size="lg" onClick={async () => {
           const res = await run(() => api.updateStoreSettings({
-            shopName, upiId: upiId.trim(), phone: phone.trim(), address: address.trim(), gstin: gstin.trim(), hardware,
+            shopName, upiId: upiId.trim(), phone: phone.trim(), address: address.trim(), gstin: gstin.trim(), hardware, roundOffMode,
           }), "Settings saved");
           if (res?.ok) { onSaved(); onOpenChange(false); }
         }} />
@@ -562,6 +604,8 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
   const [isScanning, setIsScanning] = useState(false);
   const [variantModalOpenState, setVariantModalOpen] = useState(false);
   const [variantProducts, setVariantProducts] = useState<readonly ScanVariantItem[]>([]);
+  const [fractionalItem, setFractionalItem] = useState<CartItem | null>(null);
+  const [fractionalQty, setFractionalQty] = useState("");
   const { error, notice, setError, run } = useAction();
   const searchRef = useRef<HTMLInputElement | null>(null);
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
@@ -720,9 +764,7 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
                 onChange={(v) => { setQuery(v); setSearchDismissed(false); }} ref={searchRef} />
             </Popover>
             <Button label="Scan barcode" variant="ghost" size="lg" isIconOnly
-              icon={<ScanBarcode size={20} />} onClick={() => { void startMobileScan(); }} />
-            <Button label="Charge" variant="primary" size="lg" isDisabled={cart.length === 0}
-              icon={<ArrowRight size={20} />} onClick={onCheckout} />
+              icon={<ScanBarcode />} onClick={() => { void startMobileScan(); }} />
           </HStack>
         </VStack>
       </Section>
@@ -733,17 +775,28 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
           <List hasDividers>
             {cart.map((item) => {
               const p = productById.get(item.productId);
+              const overStock = p !== undefined && item.qty > p.stockQty;
+              const isFractional = p?.unit === "kg" || p?.unit === "ltr";
               return (
                 <ListItem key={item.productId}
                   label={p?.name ?? item.productId}
                   description={`${item.qty} ${p?.unit ?? ""} • ${fmt(lineGrossPaise(item))}`}
                   endContent={
-                    <HStack gap={1} vAlign="center">
-                      <Button label={`Decrease quantity of ${p?.name ?? item.productId}`} size="lg" style={TAP_WIDTH} onClick={() => void changeQty(item, -1)}>−</Button>
-                      <Text type="label" hasTabularNumbers>{String(item.qty)}</Text>
-                      <Button label={`Increase quantity of ${p?.name ?? item.productId}`} size="lg" style={TAP_WIDTH} onClick={() => void changeQty(item, 1)}>+</Button>
-                      <Button label={`Remove ${p?.name ?? item.productId}`} size="lg" variant="destructive" onClick={async () => { await run(() => api.removeCartItem(item.productId)); await refresh(); }}>Remove</Button>
-                    </HStack>
+                    <VStack gap={1} align="end">
+                      {overStock && (
+                        <Badge label={p.stockQty <= 0 ? "0 in stock" : `Only ${p.stockQty} left`} variant={p.stockQty <= 0 ? "error" : "warning"} />
+                      )}
+                      <HStack gap={1} vAlign="center">
+                        <Button label={`Decrease quantity of ${p?.name ?? item.productId}`} size="lg" style={TAP_WIDTH} onClick={() => void changeQty(item, -1)}>−</Button>
+                        {isFractional ? (
+                          <Button label={`Edit quantity of ${p?.name ?? item.productId}`} size="lg" style={TAP_WIDTH} onClick={() => { setFractionalItem(item); setFractionalQty(String(item.qty)); }}>{String(item.qty)}</Button>
+                        ) : (
+                          <Text type="label" hasTabularNumbers>{String(item.qty)}</Text>
+                        )}
+                        <Button label={`Increase quantity of ${p?.name ?? item.productId}`} size="lg" style={TAP_WIDTH} onClick={() => void changeQty(item, 1)}>+</Button>
+                        <Button label={`Remove ${p?.name ?? item.productId}`} size="lg" variant="destructive" onClick={async () => { await run(() => api.removeCartItem(item.productId)); await refresh(); }}>Remove</Button>
+                      </HStack>
+                    </VStack>
                   } />
               );
             })}
@@ -758,12 +811,12 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
             <Button label="Active bill" size="lg" variant="primary">Active</Button>
             {heldBills.map((b) => (
               <Button key={b.id} label={`Switch to held bill ${b.label}`} size="lg" variant="secondary"
-                icon={<CirclePause size={18} />}
+                icon={<CirclePause />}
                 onClick={async () => { await run(() => api.recallHeldBill(b.id), "Bill recalled"); await refresh(); }}>
                 {`Held ${b.label}`}
               </Button>
             ))}
-            <Button label="Hold bill" size="lg" variant="ghost" icon={<CirclePause size={18} />}
+            <Button label="Hold bill" size="lg" variant="ghost" icon={<CirclePause />}
               onClick={async () => {
                 const res = await run(() => api.holdBill(nextHoldLabel()), "Bill held");
                 if (res?.ok) await refresh();
@@ -794,6 +847,19 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
           <Button label="Cancel Scan" variant="secondary" size="lg" onClick={() => { void stopMobileScan(); }} />
         </VStack>
       )}
+      <BottomSheet isOpen={fractionalItem !== null} onOpenChange={(o) => { if (!o) setFractionalItem(null); }} label="Edit quantity" padding={4}>
+        <VStack gap={3}>
+          <Heading level={2}>Edit quantity</Heading>
+          <TextInput label="Quantity" inputMode="decimal" value={fractionalQty} onChange={setFractionalQty} />
+          <Text type="body" color="secondary">Fractional quantities like 0.25, 0.5, 1.25 are supported for kg/ltr items.</Text>
+          <Button label="Save quantity" variant="primary" size="lg" onClick={async () => {
+            if (!fractionalItem) return;
+            const qty = Number(fractionalQty);
+            const res = await run(() => api.updateCartItem(fractionalItem.productId, qty));
+            if (res?.ok) { setFractionalItem(null); await refresh(); }
+          }} />
+        </VStack>
+      </BottomSheet>
       <BottomSheet isOpen={variantModalOpenState} onOpenChange={setVariantModalOpen}
         label="Select Variant" padding={4}>
         <VStack gap={2}>
@@ -824,15 +890,19 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [discount, setDiscount] = useState("");
   const [roundOff, setRoundOff] = useState("");
+  const [roundOffMode, setRoundOffMode] = useState<RoundOffMode>("customer");
   const { error, setError, run } = useAction();
+  useEffect(() => {
+    if (isOpen) setRoundOffMode(storeSettings?.roundOffMode ?? "customer");
+  }, [isOpen, storeSettings]);
   const discountPaise = discount.trim() === "" ? 0 : parseRupeesToPaise(discount);
   const roundOffPaise = roundOff.trim() === "" ? 0 : parseRupeesToPaise(roundOff);
-  const totals = previewInvoiceTotals(cart, products, Number.isSafeInteger(discountPaise) ? discountPaise : 0, Number.isSafeInteger(roundOffPaise) ? roundOffPaise : 0);
+  const totals = previewInvoiceTotals(cart, products, Number.isSafeInteger(discountPaise) ? discountPaise : 0, Number.isSafeInteger(roundOffPaise) ? roundOffPaise : 0, roundOffMode);
 
   const confirm = async () => {
     setError("");
     const res = await run(() => api.checkout({
-      paymentMode: mode, discountPaise, roundOffPaise,
+      paymentMode: mode, discountPaise, roundOffPaise: roundOffMode === "off" ? roundOffPaise : 0, roundOffMode,
       ...(customerId ? { customerId } : {}),
     }));
     if (res?.ok) {
@@ -909,7 +979,14 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
           options={customers.map((c) => ({ value: c.id, label: `${c.name} — ${fmt(c.creditBalancePaise)}` }))}
           value={customerId ?? undefined} onChange={(v) => setCustomerId(v)} />
         <TextInput label="Discount (₹)" value={discount} inputMode="decimal" onChange={(v) => setDiscount(v)} />
-        <TextInput label="Round-off (₹)" value={roundOff} inputMode="decimal" onChange={(v) => setRoundOff(v)} />
+        <SegmentedControl label="Rounding mode" size="lg" value={roundOffMode} onChange={(v) => setRoundOffMode(v as RoundOffMode)}>
+          <SegmentedControlItem value="customer" label="Customer-Favored" />
+          <SegmentedControlItem value="shop" label="Shop-Favored" />
+          <SegmentedControlItem value="off" label="Off / Manual" />
+        </SegmentedControl>
+        {roundOffMode === "off" && (
+          <TextInput label="Round-off (₹)" value={roundOff} inputMode="decimal" onChange={(v) => setRoundOff(v)} />
+        )}
         <Text type="body" hasTabularNumbers display="block">{`Subtotal ${fmt(totals.subtotalPaise)}`}</Text>
         <Text type="body" hasTabularNumbers display="block">{`CGST ${fmt(totals.cgstPaise)} • SGST ${fmt(totals.sgstPaise)}`}</Text>
         <Text type="body" hasTabularNumbers display="block">{`Discount ${fmt(totals.discountPaise)}`}</Text>
@@ -1012,16 +1089,20 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
   const validImportRows: ImportProduct[] = validEntries.map((r) => r.product as ImportProduct);
 
   return (
-    <VStack gap={4}>
+    <VStack gap={4} style={{ paddingTop: "var(--spacing-4)" }}>
       <Heading level={1}>Inventory</Heading>
       <Feedback message={error} isError />
       <Feedback message={notice} />
-      <TextInput label="Search inventory" placeholder="Search name or SKU" value={query} onChange={(v) => setQuery(v)} />
-      <HStack gap={2} wrap="wrap">
-        <Button label="Add product" variant="primary" size="lg" onClick={openAdd}>+ Add</Button>
-        <Button label="Import JSON" variant="secondary" size="lg" icon={<FileJson size={20} />}
-          onClick={() => { setImportResult(null); setError(""); setImportOpen(true); }} />
-      </HStack>
+      <Section>
+        <VStack gap={3} padding={2}>
+          <TextInput label="Search inventory" placeholder="Search name or SKU" value={query} onChange={(v) => setQuery(v)} />
+          <HStack gap={2} wrap="wrap">
+            <Button label="Add product" variant="primary" size="lg" onClick={openAdd}>+ Add</Button>
+            <Button label="Import JSON" variant="secondary" size="lg" icon={<FileJson />}
+              onClick={() => { setImportResult(null); setError(""); setImportOpen(true); }} />
+          </HStack>
+        </VStack>
+      </Section>
       {isMobile ? (
         <List hasDividers>
           {filtered.map((p) => {
@@ -1069,8 +1150,8 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
           <TextInput label="Product name" value={form.name} onChange={(v) => setForm({ ...form, name: v })} />
           <TextInput label="SKU" value={previewSku} onChange={() => undefined} isReadOnly />
           <HStack gap={2} vAlign="center">
-            <Camera size={22} />
-            <FileInput label="Product photo" accept="image/*" maxSize={5000000}
+            <Camera />
+            <FileInput label="Product photo" accept="image/*" maxSize={5242880}
               value={photoFile}
               onChange={async (files) => {
                 const f = Array.isArray(files) ? files[0] ?? null : files;
@@ -1123,10 +1204,10 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
                 src={productImageSrc(detailsProduct) ?? (photoDataUrl && editing?.id === detailsProduct.id ? photoDataUrl : undefined)}
                 alt={`${detailsProduct.name} photo`} label={detailsProduct.name}
                 style={{ width: "6rem", height: "6rem" }} />
-              <Badge label={detailsProduct.sku} variant="neutral" />
+              <Badge label={detailsProduct.sku} />
               <Text type="code" hasTabularNumbers display="block">{detailsProduct.sku}</Text>
               <Button label={`QR Label ${detailsProduct.sku}`} variant="secondary" size="lg"
-                icon={<QrCode size={20} />} onClick={() => setQrCodeText(detailsProduct.sku)}>QR Label</Button>
+                icon={<QrCode />} onClick={() => setQrCodeText(detailsProduct.sku)}>QR Label</Button>
               <Collapsible trigger={<Text type="label" weight="bold">More details</Text>} defaultIsOpen={false}>
                 <VStack gap={1}>
                   <Text type="body" hasTabularNumbers display="block">{`Cost ${fmt(detailsProduct.costPaise)}`}</Text>
@@ -1144,7 +1225,7 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
                   <ListItem key={b.id} label={b.batchCode}
                     description={<Text type="supporting" hasTabularNumbers>{`${b.qtyRemaining} / ${b.qtyReceived} remaining • Expires ${b.expiryDate ?? "—"}`}</Text>}
                     endContent={
-                      <Button label={`Batch QR ${b.batchCode}`} size="lg" isIconOnly icon={<QrCode size={20} />}
+                      <Button label={`Batch QR ${b.batchCode}`} size="lg" isIconOnly icon={<QrCode />}
                         onClick={() => setQrCodeText(b.batchCode)} />
                     } />
                 ))}
@@ -1217,7 +1298,7 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
   );
 }
 
-function InsightsScreen({ products, insights }: { products: Product[]; insights: StockInsight[] }) {
+function InsightsScreen({ products, insights, summary }: { products: Product[]; insights: StockInsight[]; summary?: InsightsReport | null }) {
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const fast = [...insights].sort((a, b) => b.revenuePaise - a.revenuePaise).slice(0, 5);
   const dead = [...products]
@@ -1231,6 +1312,7 @@ function InsightsScreen({ products, insights }: { products: Product[]; insights:
   return (
     <VStack gap={4}>
       <Heading level={1}>Insights</Heading>
+      <DiscountImpactCard summary={summary ?? null} />
       <Section>
         <VStack gap={2}>
           <Heading level={2}>Fast Movers</Heading>
@@ -1273,8 +1355,8 @@ function InsightsScreen({ products, insights }: { products: Product[]; insights:
   );
 }
 
-function CustomersScreen({ api, customers, refresh }: {
-  api: PosApi; customers: Customer[]; refresh: () => Promise<void>;
+function CustomersScreen({ api, customers, refresh, isMobile }: {
+  api: PosApi; customers: Customer[]; refresh: () => Promise<void>; isMobile?: boolean;
 }) {
   const [payCustomer, setPayCustomer] = useState<Customer | null>(null);
   const [amount, setAmount] = useState("");
@@ -1294,20 +1376,39 @@ function CustomersScreen({ api, customers, refresh }: {
       <Heading level={1}>Customers — Khata</Heading>
       <Feedback message={error} isError />
       <Feedback message={notice} />
-      <List hasDividers>
-        {customers.map((c) => (
-          <ListItem key={c.id} label={c.name}
-            description={`${c.phone} • Balance ${fmt(c.creditBalancePaise)}`}
-            endContent={
-              <VStack gap={1} align="end">
-                {c.creditBalancePaise > 0 && <Badge label="Due" variant="error" />}
-                {c.creditBalancePaise < 0 && <Badge label="Advance" variant="success" />}
-                <Button label={`Record payment for ${c.name}`} size="lg" onClick={() => { setPayCustomer(c); setAmount(""); setNote(""); setError(""); }}>Record payment</Button>
-                <Button label={`View khata for ${c.name}`} size="lg" onClick={() => void viewKhata(c)}>Khata</Button>
+      {isMobile ? (
+        <VStack gap={2}>
+          {customers.map((c) => (
+            <Card key={c.id} padding={3}>
+              <VStack gap={2}>
+                <Text type="large" weight="bold" display="block">{c.name}</Text>
+                <Text type="body" hasTabularNumbers display="block">{`${c.phone} • Balance ${fmt(c.creditBalancePaise)}`}</Text>
+                <HStack gap={2} wrap="wrap" vAlign="center">
+                  {c.creditBalancePaise > 0 && <Badge label="Due" variant="error" />}
+                  {c.creditBalancePaise < 0 && <Badge label="Advance" variant="success" />}
+                  <Button label={`Record payment for ${c.name}`} size="lg" onClick={() => { setPayCustomer(c); setAmount(""); setNote(""); setError(""); }}>Record payment</Button>
+                  <Button label={`View khata for ${c.name}`} size="lg" onClick={() => void viewKhata(c)}>Khata</Button>
+                </HStack>
               </VStack>
-            } />
-        ))}
-      </List>
+            </Card>
+          ))}
+        </VStack>
+      ) : (
+        <List hasDividers>
+          {customers.map((c) => (
+            <ListItem key={c.id} label={c.name}
+              description={`${c.phone} • Balance ${fmt(c.creditBalancePaise)}`}
+              endContent={
+                <VStack gap={1} align="end">
+                  {c.creditBalancePaise > 0 && <Badge label="Due" variant="error" />}
+                  {c.creditBalancePaise < 0 && <Badge label="Advance" variant="success" />}
+                  <Button label={`Record payment for ${c.name}`} size="lg" onClick={() => { setPayCustomer(c); setAmount(""); setNote(""); setError(""); }}>Record payment</Button>
+                  <Button label={`View khata for ${c.name}`} size="lg" onClick={() => void viewKhata(c)}>Khata</Button>
+                </VStack>
+              } />
+          ))}
+        </List>
+      )}
       {khataCustomer && (
         <Section>
           <VStack gap={2}>
@@ -1335,5 +1436,232 @@ function CustomersScreen({ api, customers, refresh }: {
         </VStack>
       </BottomSheet>
     </VStack>
+  );
+}
+
+function DiscountImpactCard({ summary }: { summary: InsightsReport | null }) {
+  if (!summary) return null;
+  const pct = (summary.discount_rate_bps / 100).toFixed(1);
+  return (
+    <Section>
+      <VStack gap={2}>
+        <Heading level={2}>Discount Impact</Heading>
+        <Text type="body" hasTabularNumbers display="block">{`Expected Revenue ${fmt(summary.expected_revenue_paise)}`}</Text>
+        <Text type="body" hasTabularNumbers display="block">{`Actual Collected Revenue ${fmt(summary.collected_revenue_paise)}`}</Text>
+        <Text type="body" hasTabularNumbers display="block">{`Total Discount Given -${fmt(summary.total_discount_paise)} (${pct}%)`}</Text>
+        <Text type="body" hasTabularNumbers display="block">{`Net Margin After Discounts ${fmt(summary.net_margin_after_discount_paise)}`}</Text>
+      </VStack>
+    </Section>
+  );
+}
+
+function HistoryScreen({ api, products, customers, storeSettings }: {
+  api: PosApi; products: Product[]; customers: Customer[]; storeSettings?: StoreSettings | null;
+}) {
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [query, setQuery] = useState("");
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const { error, notice, setError, setNotice, run } = useAction();
+  const load = useCallback(async () => {
+    const res = await api.listInvoices();
+    if (res.ok) setInvoices(res.value); else setError(res.error.message);
+  }, [api, setError]);
+  useEffect(() => { void load(); }, [load]);
+  const customerName = (id?: string) => customers.find((c) => c.id === id)?.name ?? "";
+  const shareInvoiceOnWhatsApp = async (inv: Invoice) => {
+    const text = buildReceiptText(inv, products, storeSettings?.shopName ?? "Hal-Khata");
+    try {
+      await shareText(text, { mimeType: "text/plain" });
+      setNotice("Invoice summary shared");
+      return;
+    } catch { /* mock/web fallback below */ }
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice("Invoice summary copied");
+    } catch {
+      setError("Share unavailable");
+    }
+  };
+  const filtered = invoices.filter((inv) => {
+    const q = query.trim().toLowerCase();
+    if (q === "") return true;
+    return inv.invoiceNo.toLowerCase().includes(q) || customerName(inv.customerId).toLowerCase().includes(q) || inv.id.toLowerCase().includes(q);
+  });
+  return (
+    <VStack gap={4}>
+      <Heading level={1}>History</Heading>
+      <Feedback message={error} isError />
+      <Feedback message={notice} />
+      <TextInput label="Search history" placeholder="Invoice number or customer" value={query} onChange={setQuery} />
+      {filtered.length === 0 && <Text type="body" color="secondary">No invoices yet.</Text>}
+      <List hasDividers>
+        {filtered.map((inv) => (
+          <ListItem key={inv.id} label={`${inv.invoiceNo} • ${fmt(inv.totalPaise)}`}
+            description={`${inv.createdAt} • ${customerName(inv.customerId) || "Walk-in"} • ${inv.paymentMode}`}
+            endContent={
+              <HStack gap={1} wrap="wrap">
+                <Button label={`View ${inv.invoiceNo}`} size="lg" variant="secondary" onClick={() => setExpandedId(expandedId === inv.id ? null : inv.id)}>View</Button>
+                <Button label={`Reprint Receipt ${inv.invoiceNo}`} size="lg" onClick={async () => { await run(() => api.printReceipt(inv.id), "Receipt sent to printer"); }}>Reprint Receipt</Button>
+              </HStack>
+            } />
+        ))}
+      </List>
+      {expandedId && (() => {
+        const inv = invoices.find((i) => i.id === expandedId);
+        if (!inv) return null;
+        return (
+          <VStack gap={2}>
+            <Receipt invoice={inv} products={products} storeSettings={storeSettings} />
+            <Button label={`Share on WhatsApp ${inv.invoiceNo}`} size="lg" variant="secondary" icon={<MessageCircle />}
+              onClick={() => void shareInvoiceOnWhatsApp(inv)}>Share on WhatsApp</Button>
+          </VStack>
+        );
+      })()}
+    </VStack>
+  );
+}
+
+function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSettings, onOpenInsights, onSaved }: {
+  api: PosApi; settings: StoreSettings | null; summary: InsightsReport | null;
+  isOpen: boolean; onOpenChange: (open: boolean) => void;
+  onOpenSettings: () => void; onOpenInsights: () => void; onSaved: () => void;
+}) {
+  const { error, notice, setError, setNotice, run } = useAction();
+  const envAll = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+  const isAndroidClient = typeof navigator !== "undefined" && /android/i.test(navigator.userAgent);
+  const envClientId = isAndroidClient
+    ? (envAll.VITE_GOOGLE_ANDROID_CLIENT_ID || envAll.VITE_GOOGLE_DESKTOP_CLIENT_ID || "")
+    : (envAll.VITE_GOOGLE_DESKTOP_CLIENT_ID || envAll.VITE_GOOGLE_ANDROID_CLIENT_ID || "");
+  const [clientId, setClientId] = useState(envClientId);
+  const [backupPath, setBackupPath] = useState("");
+  const [lastBackup, setLastBackup] = useState<BackupArtifact | null>(null);
+  const [driveBackups, setDriveBackups] = useState<readonly GoogleDriveBackupInfo[]>([]);
+  const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  useEffect(() => {
+    if (!isOpen) return;
+    if (envClientId) setClientId((cur) => cur || envClientId);
+    setError(""); setNotice("");
+    void api.googleDriveListBackups().then((r) => { if (r.ok) setDriveBackups(r.value); });
+  }, [isOpen, api, envClientId, setError, setNotice]);
+  const printerConfigured = !!settings && settings.hardware.printerType !== "none" && settings.hardware.printerAddress.trim() !== "";
+  const refreshDriveList = async () => {
+    const r = await api.googleDriveListBackups();
+    if (r.ok) setDriveBackups(r.value); else setError(r.error.message);
+  };
+  const tryShareReport = async (path: string, fileName: string) => {
+    if (!path.startsWith("/")) return;
+    try { await shareFile(`file://${path}`, { mimeType: "text/csv", title: fileName }); } catch { /* mock/web: notice already shown */ }
+  };
+  return (
+    <Drawer isOpen={isOpen} onOpenChange={onOpenChange} label="Account" padding={4} side="end">
+      <VStack gap={4}>
+        <Heading level={2}>Account</Heading>
+        <Feedback message={error} isError />
+        <Feedback message={notice} />
+        <Section>
+          <VStack gap={3}>
+            <Heading level={3}>Google Drive Sync</Heading>
+            {settings?.googleEmail ? (
+              <Text type="body" display="block">{`Google Account: ${settings.googleEmail}`}</Text>
+            ) : (
+              <Text type="body" color="secondary">Google Drive not connected</Text>
+            )}
+            <Text type="body" hasTabularNumbers display="block">
+              {settings?.lastDriveBackupAt ? `Last Drive backup ${settings.lastDriveBackupAt} (${settings.lastDriveBackupSizeBytes ?? 0} bytes)` : "No Drive backup yet"}
+            </Text>
+            <TextInput label="Google Client ID" value={clientId} onChange={setClientId} placeholder="Google Desktop/Android Client ID" />
+            <HStack gap={2} wrap="wrap">
+              <Button label="Connect Google Drive" size="lg" variant="secondary" onClick={async () => {
+                const res = await run(() => api.googleDriveConnect(clientId), "Google Drive connected");
+                if (res?.ok) { onSaved(); await refreshDriveList(); }
+              }} />
+              <Button label="Disconnect Google Drive" size="lg" variant="ghost" onClick={async () => {
+                const res = await run(() => api.googleDriveDisconnect(), "Google Drive disconnected");
+                if (res?.ok) onSaved();
+              }} />
+            </HStack>
+            <Button label="Backup to Google Drive Now" size="lg" variant="primary" onClick={async () => {
+              const res = await run(() => api.googleDriveBackupNow(), "Google Drive backup created");
+              if (res?.ok) { setNotice(`Google Drive backup created: ${res.value.fileName}`); onSaved(); await refreshDriveList(); }
+            }} />
+            <Button label="Restore from Google Drive" size="lg" variant="secondary" onClick={async () => {
+              let backups = driveBackups;
+              if (backups.length === 0) { const lr = await api.googleDriveListBackups(); if (lr.ok) { backups = lr.value; setDriveBackups(lr.value); } }
+              const fileId = backups[0]?.fileId ?? backups[0]?.file_id ?? "";
+              const res = await run(() => api.googleDriveRestore(fileId), "Restored from Google Drive");
+              if (res?.ok) onSaved();
+            }} />
+            {driveBackups.length > 0 && (
+              <List hasDividers header={<Heading level={3}>Drive Backups</Heading>}>
+                {driveBackups.map((b) => (
+                  <ListItem key={b.fileId} label={b.fileName} description={`${b.createdAt} • ${b.sizeBytes} bytes`} />
+                ))}
+              </List>
+            )}
+          </VStack>
+        </Section>
+        <Section>
+          <VStack gap={3}>
+            <Heading level={3}>Offline Backup</Heading>
+            <TextInput label="Backup file path" value={backupPath} onChange={setBackupPath} placeholder="Export a backup first" />
+            <HStack gap={2} wrap="wrap">
+              <Button label="Export backup" size="lg" variant="primary" onClick={async () => {
+                const res = await run(() => api.exportBackupFile(), "Backup exported");
+                if (res?.ok) { setLastBackup(res.value); setBackupPath(res.value.path); setNotice(`Backup exported: ${res.value.path}`); }
+              }} />
+              <Button label="Preview backup" size="lg" variant="secondary" onClick={async () => {
+                if (!backupPath) { setError("Export a backup first"); return; }
+                const res = await run(() => api.previewBackupFile(backupPath));
+                if (res?.ok) setNotice(`Backup preview valid: ${res.value.invoiceCount} invoices, ${res.value.productCount} products`);
+              }} />
+              <Button label="Restore backup" size="lg" variant="secondary" onClick={async () => {
+                if (!backupPath) { setError("Export a backup first"); return; }
+                const res = await run(() => api.restoreBackupFile(backupPath), "Backup restored");
+                if (res?.ok) { setNotice(`Backup restored: ${res.value.invoiceCount} invoices`); onSaved(); }
+              }} />
+            </HStack>
+            {lastBackup && <Text type="body" hasTabularNumbers display="block">{`SHA-256 ${lastBackup.sha256}`}</Text>}
+          </VStack>
+        </Section>
+        <Section>
+          <VStack gap={3}>
+            <Heading level={3}>Insights</Heading>
+            <DiscountImpactCard summary={summary} />
+            <Button label="View Insights" size="lg" variant="secondary" onClick={onOpenInsights}>View Insights</Button>
+          </VStack>
+        </Section>
+        <Section>
+          <VStack gap={3}>
+            <Heading level={3}>Store Settings</Heading>
+            {printerConfigured && settings && (
+              <HStack gap={2} vAlign="center" wrap="wrap">
+                <Badge label={`Saved Printer: ${settings.hardware.printerName || settings.hardware.printerAddress}`} variant="success" />
+                <Button label="Clear saved printer" size="lg" variant="secondary" onClick={async () => {
+                  const res = await run(() => api.updateStoreSettings({ clearPrinter: true }), "Saved printer cleared");
+                  if (res?.ok) onSaved();
+                }} />
+              </HStack>
+            )}
+            <Button label="Open Store Settings" size="lg" variant="primary" onClick={onOpenSettings}>Store Settings</Button>
+          </VStack>
+        </Section>
+        <Section>
+          <VStack gap={3}>
+            <Heading level={3}>CA Reports</Heading>
+            <TextInput label="Report month (YYYY-MM)" value={reportMonth} onChange={setReportMonth} placeholder="YYYY-MM" />
+            <HStack gap={2} wrap="wrap">
+              <Button label="Export GST Report" size="lg" variant="secondary" onClick={async () => {
+                const res = await run(() => api.exportGstReportCsv(reportMonth));
+                if (res?.ok) { setNotice(`GST report exported: ${res.value.path}`); void tryShareReport(res.value.path, res.value.fileName); }
+              }} />
+              <Button label="Export Khata Statement" size="lg" variant="secondary" onClick={async () => {
+                const res = await run(() => api.exportKhataStatementCsv());
+                if (res?.ok) { setNotice(`Khata statement exported: ${res.value.path}`); void tryShareReport(res.value.path, res.value.fileName); }
+              }} />
+            </HStack>
+          </VStack>
+        </Section>
+      </VStack>
+    </Drawer>
   );
 }

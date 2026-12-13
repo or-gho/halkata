@@ -1,0 +1,10 @@
+- **Verdict:** `PASS`
+- **Reviewed:** `.agent/plan/b-05-spec.md` (Pass-3 revision), `.agent/plan/b-05-scout.md`, `.agent/plan/b-05-goldfish.md`, `apps/pos/AGENTS.md`, `.agent/skill/pos-ui-astryx/SKILL.md`, `~/.agents/skills/audit/SKILL.md`, `~/.agents/skills/plan/SKILL.md`
+- **Comprehension:**
+  - All Pass-1 and Pass-2 blocking defects are resolved: `D17` and `Section 4.1` now restrict `assert`s to internal postconditions and return typed `Err(InvalidAmount / NotFound)` on untrusted inputs (`archive_path`, missing core tables, `year_month`, `customer_id`, empty `clientId`).
+  - `Section 3.1`–`3.2` align Rust and TypeScript contracts across `CheckoutInput.round_off_mode`, `InsightsReport`, `exportKhataStatementCsv(customerId?)`, `google_drive_*` (`GoogleDriveStatus`, `GoogleDriveBackupInfo`, `RestoreResult`), `DbState.pool` `RwLock` swap, and `MAX_BACKUP_*` bounds.
+  - Astryx Stone theme, token-based styling, `>= 44px` bottom-nav tap targets, and all `justfile` / `astryx doctor` / Android target verification gates remain intact.
+- **Blocking Defects:** `None`
+- **Non-Blocking Notes:**
+  - In `Section 3.2` L255–263, move `interface InsightsReport` outside `interface PosApi` and type its numeric `*_paise` / `discount_rate_bps` fields as `number` (not `i64`) in TypeScript; in `Section 3.3` L333, fall back to `store_settings.round_off_mode` when `CheckoutInput.round_off_mode` is `None`.
+  - In `Section 4.3` L378–379, enforce `MAX_BACKUP_*` via `take(MAX + 1)` returning `InvalidAmount` if `len > MAX`, and update `.agent/skill/pos-ui-astryx/SKILL.md` L4 (`theme-y2k` → `theme-stone`) when convenient.

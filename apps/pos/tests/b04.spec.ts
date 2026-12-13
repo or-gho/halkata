@@ -85,7 +85,8 @@ async function resetPage(page: Page) {
 test.beforeEach(async ({ page }) => { await resetPage(page); });
 
 test("settings: Counter Hardware card, printer list, Save & Test Print, auto-print toggle", async ({ page }) => {
-  await page.getByRole("button", { name: "Store settings" }).click();
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Open Store Settings" }).click();
   await expect(page.getByRole("heading", { name: "Counter Hardware" })).toBeVisible();
   await page.getByRole("button", { name: "Scan / Refresh Printers" }).click();
   await expect(page.getByText(/RPP02N \(Mock\)/).first()).toBeVisible();
@@ -98,7 +99,8 @@ test("settings: Counter Hardware card, printer list, Save & Test Print, auto-pri
 
 test("settings: desktop HID scanner test captures rapid burst (desktop only)", async ({ page }) => {
   const width = page.viewportSize()?.width ?? 1280;
-  await page.getByRole("button", { name: "Store settings" }).click();
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Open Store Settings" }).click();
   await expect(page.getByText(/Desktop Scanner Test/)).toBeVisible();
   if (width > 600) {
     await page.evaluate(() => {
@@ -116,7 +118,8 @@ test("settings: desktop HID scanner test captures rapid burst (desktop only)", a
 test("settings: HID burst over 128 chars is discarded (bounded buffer)", async ({ page }) => {
   const width = page.viewportSize()?.width ?? 1280;
   test.skip(width <= 600, "desktop HID only");
-  await page.getByRole("button", { name: "Store settings" }).click();
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Open Store Settings" }).click();
   await expect(page.getByText(/Desktop Scanner Test/)).toBeVisible();
   await page.evaluate(() => {
     const fire = (key: string) =>
@@ -174,7 +177,8 @@ test("desktop HID burst on BillScreen adds to cart; ignored while Settings/Check
   await fireBurst(page, "890100100001");
   await expect(page.getByText(/1 pcs • ₹28\.00/)).toBeVisible();
   // Settings open: BillScreen HID gated off; Settings' own scanner test captures instead.
-  await page.getByRole("button", { name: "Store settings" }).click();
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Open Store Settings" }).click();
   await expect(page.getByRole("heading", { name: "Counter Hardware" })).toBeVisible();
   await fireBurst(page, "SKU-001");
   await expect(page.getByText(/Last scan OK: SKU-001/)).toBeVisible();

@@ -139,6 +139,7 @@ test("roundOff: ₹0.50 accepted with signed display, ₹1.00 rejected", async (
   await page.getByLabel(/Search products/).fill("Tata Salt");
   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+  await page.getByRole("radio", { name: "Off / Manual" }).click();
   await page.getByLabel(/Round-off/).fill("1");
   await page.getByRole("button", { name: "Confirm checkout" }).click();
   await expect(page.getByText(/roundOffPaise must be between -99 and 99/)).toBeVisible();
@@ -154,6 +155,7 @@ test("negative round-off -0.50 shows signed Round-off -₹0.50 in sheet and rece
   await page.getByLabel(/Search products/).fill("Tata Salt");
   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+  await page.getByRole("radio", { name: "Off / Manual" }).click();
   await page.getByLabel(/Round-off/).fill("-0.50");
   await expect(page.getByText(/Round-off -₹0\.50/)).toBeVisible();
   await page.getByRole("button", { name: "Confirm checkout" }).click();
@@ -230,7 +232,7 @@ test("Cancel buttons on Add Product and Bulk Import sheets", async ({ page }) =>
 });
 
 test("bottom nav: 4 tabs equal flex widths, labels never truncated", async ({ page }) => {
-  const labels = ["Bill", "Stock", "Stats", "Khata"];
+  const labels = ["Bill", "History", "Stock", "Khata"];
   const boxes = [];
   for (const label of labels) {
     const btn = page.getByRole("button", { name: label, exact: true });

@@ -177,6 +177,8 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
     id: "1", shopName: "Hal-Khata", upiId: "shop@okicici", phone: null,
     address: null, gstin: null, updatedAt: "2026-01-01T00:00:00Z",
     hardware: { printerType: "usb", printerName: "USB Printer (Mock)", printerAddress: "/dev/ttyUSB0", paperWidth: 80, autoPrint: true },
+    roundOffMode: "customer", round_off_mode: "customer",
+    googleEmail: null, googleRefreshToken: null, googleClientId: null, lastDriveBackupAt: null, lastDriveBackupSizeBytes: null,
   });
   const importRes = results[21];
   expect(importRes.ok && importRes.value).toEqual({ imported: 1, errors: [] });

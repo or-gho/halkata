@@ -162,7 +162,7 @@ test("MockPosApi: bulk import row errors, settings bounds, image bounds", async 
   const badImage = await api.saveProductImage("p-2", "not-base64!!");
   expect(badImage.ok).toBe(false);
   if (!badImage.ok) expect(badImage.error.code).toBe("invalid_amount");
-  const huge = await api.saveProductImage("p-2", "A".repeat(666668));
+  const huge = await api.saveProductImage("p-2", "A".repeat(6990508));
   expect(huge.ok).toBe(false);
   if (!huge.ok) expect(huge.error.code).toBe("invalid_amount");
   const missingProduct = await api.saveProductImage("missing-id", "aGVsbG8=");
@@ -227,7 +227,8 @@ async function addProduct(page: Page, search: string, name: string) {
 }
 
 test("store settings sheet: live UPI badge, save updates top bar", async ({ page }) => {
-  await page.getByRole("button", { name: "Store settings" }).click();
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Open Store Settings" }).click();
   await expect(page.getByRole("heading", { name: "Store Settings" })).toBeVisible();
   await expect(page.getByText("UPI QR needs setup")).toBeVisible();
   await page.getByLabel(/Shop name/).fill("My Kirana");
@@ -246,7 +247,8 @@ test("UPI checkout: prompt without UPI ID, dynamic QR with am=<total> after setu
   await page.keyboard.press("Escape");
 
   // Configure UPI ID via Store Settings.
-  await page.getByRole("button", { name: "Store settings" }).click();
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Open Store Settings" }).click();
   await page.getByLabel(/UPI ID/).fill("shop@okicici");
   await page.getByRole("button", { name: "Save settings" }).click();
 

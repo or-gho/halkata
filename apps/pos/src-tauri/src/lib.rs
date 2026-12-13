@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
+use sha2::{Digest, Sha256};
+use std::io::{Read as IoRead, Write as IoWrite};
 use uuid::Uuid;
 
 pub mod escpos;
@@ -13,17 +15,28 @@ pub mod printer;
 pub const MAX_HELD_BILLS: i64 = 3;
 pub const MAX_CART_ITEMS: i64 = 200;
 pub const MAX_PRODUCTS: i64 = 10000;
-pub const MAX_MIGRATION_VERSION: i64 = 4;
+pub const MAX_MIGRATION_VERSION: i64 = 5;
+pub const MAX_BACKUP_ARCHIVE_BYTES: usize = 52_428_800;
+pub const MAX_BACKUP_DECOMPRESSED_BYTES: usize = 134_217_728;
 pub const MAX_BATCHES_PER_PRODUCT: i64 = 100;
 pub const MAX_IMPORT_ROWS: usize = 1000;
-pub const MAX_IMAGE_SIZE_BYTES: usize = 500_000;
+pub const MAX_IMAGE_SIZE_BYTES: usize = 5_242_880;
 pub const GST_RATES_BPS: [i64; 5] = [0, 500, 1200, 1800, 2800];
 const DEVICE_ID: &str = "local-device";
 
 #[derive(Clone)]
 pub struct DbState {
-    pub pool: SqlitePool,
+    pub pool: std::sync::Arc<tokio::sync::RwLock<SqlitePool>>,
     pub db_path: PathBuf,
+}
+
+impl DbState {
+    /// Owned snapshot of the current pool (clone is cheap). Restore swaps the
+    /// pool under the write lock; readers blocked on `read()` then see the
+    /// fresh pool, never a closed one.
+    pub async fn pool_snapshot(&self) -> SqlitePool {
+        self.pool.read().await.clone()
+    }
 }
 
 // ---------- IPC types ----------
@@ -301,6 +314,8 @@ pub struct CheckoutInput {
     #[serde(default)]
     pub round_off_paise: Option<i64>,
     #[serde(default)]
+    pub round_off_mode: Option<String>, // "customer" | "shop" | "off"
+    #[serde(default)]
     pub customer_id: Option<String>,
 }
 
@@ -324,6 +339,18 @@ pub struct StoreSettings {
     pub printer_address: String,
     pub paper_width_mm: i64,       // 58 or 80
     pub auto_print: bool,
+    #[serde(default)]
+    pub round_off_mode: String, // "customer" | "shop" | "off"
+    #[serde(default)]
+    pub google_email: Option<String>,
+    #[serde(default)]
+    pub google_refresh_token: Option<String>,
+    #[serde(default)]
+    pub google_client_id: Option<String>,
+    #[serde(default)]
+    pub last_drive_backup_at: Option<String>,
+    #[serde(default)]
+    pub last_drive_backup_size_bytes: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,6 +366,88 @@ pub struct NewStoreSettings {
     pub printer_address: Option<String>,
     pub paper_width_mm: Option<i64>,
     pub auto_print: Option<bool>,
+    #[serde(default)]
+    pub round_off_mode: Option<String>, // "customer" | "shop" | "off"
+    #[serde(default)]
+    pub google_email: Option<String>,
+    #[serde(default)]
+    pub google_refresh_token: Option<String>,
+    #[serde(default)]
+    pub google_client_id: Option<String>,
+    #[serde(default)]
+    pub clear_printer: Option<bool>, // clear printer settings to defaults
+    #[serde(default)]
+    pub clear_google_account: Option<bool>, // clear Google OAuth tokens
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct BackupArtifact {
+    pub path: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct BackupPreview {
+    pub valid: bool,
+    pub magic_ok: bool,
+    pub sha256_ok: bool,
+    pub invoice_count: u32,
+    pub product_count: u32,
+    pub shop_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct RestoreResult {
+    pub restored: bool,
+    pub invoice_count: u32,
+    pub product_count: u32,
+    pub settings_restored: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ReportArtifact {
+    pub path: String,
+    pub file_name: String,
+    pub mime_type: String,
+    pub record_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct GoogleDriveStatus {
+    pub connected: bool,
+    pub email: Option<String>,
+    pub last_backup_at: Option<String>,
+    pub last_backup_size_bytes: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct GoogleDriveBackupInfo {
+    pub file_id: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct BackupEnvelope {
+    pub magic: String,
+    pub schema_version: i64,
+    pub shop_name: String,
+    pub created_at: String,
+    pub invoice_count: u32,
+    pub product_count: u32,
+    pub sha256: String,
+    pub sqlite_gzip_b64: String,
 }
 
 // camelCase fields so the wire matches TS 1:1 (no mapper needed).
@@ -1040,7 +1149,7 @@ pub async fn init_db(db_path: &Path) -> Result<DbState, String> {
         );
     }
     Ok(DbState {
-        pool,
+        pool: std::sync::Arc::new(tokio::sync::RwLock::new(pool)),
         db_path: db_path.to_path_buf(),
     })
 }
@@ -1048,7 +1157,7 @@ pub async fn init_db(db_path: &Path) -> Result<DbState, String> {
 /// Idempotent column guard (spec D20): check `SELECT name FROM pragma_table_info('<table>')` before
 /// each `ALTER TABLE ... ADD COLUMN`; skip columns that already exist.
 async fn ensure_columns(pool: &SqlitePool) -> Result<(), String> {
-    let wanted: [(&str, &str, &str); 8] = [
+    let wanted: [(&str, &str, &str); 14] = [
         ("products", "image_path", "ALTER TABLE products ADD COLUMN image_path TEXT"),
         ("products", "barcode", "ALTER TABLE products ADD COLUMN barcode TEXT"),
         ("invoices", "invoice_no", "ALTER TABLE invoices ADD COLUMN invoice_no TEXT NOT NULL DEFAULT 'INV-0001'"),
@@ -1057,6 +1166,12 @@ async fn ensure_columns(pool: &SqlitePool) -> Result<(), String> {
         ("cart_items", "batch_id", "ALTER TABLE cart_items ADD COLUMN batch_id TEXT"),
         ("cart_items", "cost_price_paise", "ALTER TABLE cart_items ADD COLUMN cost_price_paise INTEGER"),
         ("products", "updated_at", "ALTER TABLE products ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
+        ("store_settings", "round_off_mode", "ALTER TABLE store_settings ADD COLUMN round_off_mode TEXT NOT NULL DEFAULT 'customer'"),
+        ("store_settings", "google_email", "ALTER TABLE store_settings ADD COLUMN google_email TEXT"),
+        ("store_settings", "google_refresh_token", "ALTER TABLE store_settings ADD COLUMN google_refresh_token TEXT"),
+        ("store_settings", "last_drive_backup_at", "ALTER TABLE store_settings ADD COLUMN last_drive_backup_at TEXT"),
+        ("store_settings", "last_drive_backup_size_bytes", "ALTER TABLE store_settings ADD COLUMN last_drive_backup_size_bytes INTEGER"),
+        ("store_settings", "google_client_id", "ALTER TABLE store_settings ADD COLUMN google_client_id TEXT"),
     ];
     for (table, column, ddl) in wanted {
         let names: Vec<String> = sqlx::query_scalar(&format!(
@@ -1129,7 +1244,7 @@ pub async fn backup_database(state: &DbState, dest_path: &str) -> Result<(), Pos
     }
     sqlx::query("VACUUM INTO ?")
         .bind(dest_path)
-        .execute(&state.pool)
+        .execute(&state.pool_snapshot().await)
         .await
         .map_err(|e| {
             err_code(
@@ -1137,6 +1252,7 @@ pub async fn backup_database(state: &DbState, dest_path: &str) -> Result<(), Pos
                 &format!("backup failed: {e}"),
             )
         })?;
+    assert!(Path::new(dest_path).exists(), "backup_database VACUUM INTO must create dest file");
     Ok(())
 }
 
@@ -1144,7 +1260,7 @@ pub async fn backup_database(state: &DbState, dest_path: &str) -> Result<(), Pos
 
 async fn product_list_core(state: &DbState) -> PosResult<Vec<Product>> {
     match sqlx::query_as::<_, ProductRow>("SELECT * FROM products ORDER BY rowid")
-        .fetch_all(&state.pool)
+        .fetch_all(&state.pool_snapshot().await)
         .await
     {
         Ok(rows) => PosResult::ok(rows.into_iter().map(Product::from).collect()),
@@ -1175,7 +1291,7 @@ async fn product_add_core(state: &DbState, p: NewProduct) -> PosResult<Product> 
     // SKU: generated canonically when caller leaves it blank; explicit SKU kept.
     let sku = if p.sku.trim().is_empty() {
         let mut seq = match sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM products")
-            .fetch_one(&state.pool)
+            .fetch_one(&state.pool_snapshot().await)
             .await
         {
             Ok(c) => (c + 1) as u32,
@@ -1187,7 +1303,7 @@ async fn product_add_core(state: &DbState, p: NewProduct) -> PosResult<Product> 
                 "SELECT COUNT(*) FROM products WHERE sku = ?",
             )
             .bind(&cand)
-            .fetch_one(&state.pool)
+            .fetch_one(&state.pool_snapshot().await)
             .await
             {
                 Ok(c) => c,
@@ -1201,7 +1317,7 @@ async fn product_add_core(state: &DbState, p: NewProduct) -> PosResult<Product> 
     } else {
         p.sku.clone()
     };
-    let mut tx = match state.pool.begin().await {
+    let mut tx = match state.pool_snapshot().await.begin().await {
         Ok(t) => t,
         Err(e) => return db_err(e),
     };
@@ -1239,7 +1355,7 @@ async fn product_add_core(state: &DbState, p: NewProduct) -> PosResult<Product> 
     if tx.commit().await.is_err() {
         return PosResult::err(PosApiErrorCode::InvalidAmount, "db commit failed");
     }
-    match fetch_product_row(&state.pool, &id).await {
+    match fetch_product_row(&state.pool_snapshot().await, &id).await {
         Ok(Some(row)) => PosResult::ok(Product::from(row)),
         Ok(None) => PosResult::err(PosApiErrorCode::NotFound, "Product not found"),
         Err(e) => db_err(e),
@@ -1251,7 +1367,7 @@ async fn product_update_core(
     id: String,
     patch: ProductPatch,
 ) -> PosResult<Product> {
-    let mut tx = match state.pool.begin().await {
+    let mut tx = match state.pool_snapshot().await.begin().await {
         Ok(t) => t,
         Err(e) => return db_err(e),
     };
@@ -1326,7 +1442,7 @@ async fn product_update_core(
 }
 
 async fn product_get_core(state: &DbState, id: String) -> PosResult<Option<Product>> {
-    match fetch_product_row(&state.pool, &id).await {
+    match fetch_product_row(&state.pool_snapshot().await, &id).await {
         Ok(Some(row)) => PosResult::ok(Some(Product::from(row))),
         Ok(None) => PosResult::ok(None),
         Err(e) => db_err(e),
@@ -1334,7 +1450,7 @@ async fn product_get_core(state: &DbState, id: String) -> PosResult<Option<Produ
 }
 
 async fn stock_in_core(state: &DbState, product_id: String, qty: f64) -> PosResult<Product> {
-    let mut tx = match state.pool.begin().await {
+    let mut tx = match state.pool_snapshot().await.begin().await {
         Ok(t) => t,
         Err(e) => return db_err(e),
     };
@@ -1412,7 +1528,7 @@ async fn stock_in_core(state: &DbState, product_id: String, qty: f64) -> PosResu
     if tx.commit().await.is_err() {
         return PosResult::err(PosApiErrorCode::InvalidAmount, "db commit failed");
     }
-    match fetch_product_row(&state.pool, &product_id).await {
+    match fetch_product_row(&state.pool_snapshot().await, &product_id).await {
         Ok(Some(r)) => PosResult::ok(Product::from(r)),
         Ok(None) => PosResult::err(PosApiErrorCode::NotFound, "Product not found"),
         Err(e) => db_err(e),
@@ -1421,7 +1537,7 @@ async fn stock_in_core(state: &DbState, product_id: String, qty: f64) -> PosResu
 
 async fn customer_list_core(state: &DbState) -> PosResult<Vec<Customer>> {
     match sqlx::query_as::<_, CustomerRow>("SELECT * FROM customers ORDER BY rowid")
-        .fetch_all(&state.pool)
+        .fetch_all(&state.pool_snapshot().await)
         .await
     {
         Ok(rows) => PosResult::ok(rows.into_iter().map(Customer::from).collect()),
@@ -1444,7 +1560,7 @@ async fn payment_record_core(
     let exists: Option<i64> =
         match sqlx::query_scalar("SELECT COUNT(*) FROM customers WHERE id = ?")
             .bind(&customer_id)
-            .fetch_one(&state.pool)
+            .fetch_one(&state.pool_snapshot().await)
             .await
         {
             Ok(c) => Some(c),
@@ -1461,7 +1577,7 @@ async fn payment_record_core(
         note: note.unwrap_or_default(),
         created_at: now_iso(),
     };
-    let mut tx = match state.pool.begin().await {
+    let mut tx = match state.pool_snapshot().await.begin().await {
         Ok(t) => t,
         Err(e) => return db_err(e),
     };
@@ -1487,7 +1603,7 @@ async fn payment_record_core(
 async fn khata_list_core(state: &DbState, customer_id: String) -> PosResult<Vec<KhataEntry>> {
     let count: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM customers WHERE id = ?")
         .bind(&customer_id)
-        .fetch_one(&state.pool)
+        .fetch_one(&state.pool_snapshot().await)
         .await
     {
         Ok(c) => c,
@@ -1500,7 +1616,7 @@ async fn khata_list_core(state: &DbState, customer_id: String) -> PosResult<Vec<
         "SELECT * FROM khata_ledger WHERE customer_id = ? ORDER BY rowid",
     )
     .bind(&customer_id)
-    .fetch_all(&state.pool)
+    .fetch_all(&state.pool_snapshot().await)
     .await
     {
         Ok(rows) => PosResult::ok(rows.into_iter().map(KhataEntry::from).collect()),
@@ -1509,14 +1625,14 @@ async fn khata_list_core(state: &DbState, customer_id: String) -> PosResult<Vec<
 }
 
 async fn cart_list_core(state: &DbState) -> PosResult<Vec<CartItem>> {
-    match fetch_cart(&state.pool).await {
+    match fetch_cart(&state.pool_snapshot().await).await {
         Ok(items) => PosResult::ok(items),
         Err(e) => db_err(e),
     }
 }
 
 async fn cart_add_core(state: &DbState, product_id: String, qty: f64, batch_id: Option<String>) -> PosResult<Vec<CartItem>> {
-    let mut tx = match state.pool.begin_with("BEGIN IMMEDIATE").await {
+    let mut tx = match state.pool_snapshot().await.begin_with("BEGIN IMMEDIATE").await {
         Ok(t) => t,
         Err(e) => return db_err(e),
     };
@@ -1607,7 +1723,7 @@ async fn cart_add_core(state: &DbState, product_id: String, qty: f64, batch_id: 
     if tx.commit().await.is_err() {
         return PosResult::err(PosApiErrorCode::InvalidAmount, "db commit failed");
     }
-    match fetch_cart(&state.pool).await {
+    match fetch_cart(&state.pool_snapshot().await).await {
         Ok(items) => PosResult::ok(items),
         Err(e) => db_err(e),
     }
@@ -1618,7 +1734,7 @@ async fn cart_update_core(
     product_id: String,
     qty: f64,
 ) -> PosResult<Vec<CartItem>> {
-    let row = match fetch_product_row(&state.pool, &product_id).await {
+    let row = match fetch_product_row(&state.pool_snapshot().await, &product_id).await {
         Ok(Some(r)) => r,
         Ok(None) => return PosResult::err(PosApiErrorCode::NotFound, "Product not found"),
         Err(e) => return db_err(e),
@@ -1631,13 +1747,13 @@ async fn cart_update_core(
             .bind(qty)
             .bind(row.unit_price_paise)
             .bind(&product_id)
-            .execute(&state.pool)
+            .execute(&state.pool_snapshot().await)
             .await;
     match res {
         Ok(r) if r.rows_affected() == 0 => {
             PosResult::err(PosApiErrorCode::NotFound, "Cart item not found")
         }
-        Ok(_) => match fetch_cart(&state.pool).await {
+        Ok(_) => match fetch_cart(&state.pool_snapshot().await).await {
             Ok(items) => PosResult::ok(items),
             Err(e) => db_err(e),
         },
@@ -1648,13 +1764,13 @@ async fn cart_update_core(
 async fn cart_remove_core(state: &DbState, product_id: String) -> PosResult<Vec<CartItem>> {
     match sqlx::query("DELETE FROM cart_items WHERE product_id = ?")
         .bind(&product_id)
-        .execute(&state.pool)
+        .execute(&state.pool_snapshot().await)
         .await
     {
         Ok(r) if r.rows_affected() == 0 => {
             PosResult::err(PosApiErrorCode::NotFound, "Cart item not found")
         }
-        Ok(_) => match fetch_cart(&state.pool).await {
+        Ok(_) => match fetch_cart(&state.pool_snapshot().await).await {
             Ok(items) => PosResult::ok(items),
             Err(e) => db_err(e),
         },
@@ -1664,7 +1780,7 @@ async fn cart_remove_core(state: &DbState, product_id: String) -> PosResult<Vec<
 
 async fn cart_clear_core(state: &DbState) -> PosResult<()> {
     match sqlx::query("DELETE FROM cart_items")
-        .execute(&state.pool)
+        .execute(&state.pool_snapshot().await)
         .await
     {
         Ok(_) => PosResult::ok(()),
@@ -1674,7 +1790,7 @@ async fn cart_clear_core(state: &DbState) -> PosResult<()> {
 
 async fn held_bill_list_core(state: &DbState) -> PosResult<Vec<HeldBill>> {
     match sqlx::query_as::<_, HeldRow>("SELECT * FROM held_bills ORDER BY rowid")
-        .fetch_all(&state.pool)
+        .fetch_all(&state.pool_snapshot().await)
         .await
     {
         Ok(rows) => {
@@ -1696,7 +1812,7 @@ async fn held_bill_hold_core(
     label: String,
     customer_id: Option<String>,
 ) -> PosResult<HeldBill> {
-    let mut tx = match state.pool.begin_with("BEGIN IMMEDIATE").await {
+    let mut tx = match state.pool_snapshot().await.begin_with("BEGIN IMMEDIATE").await {
         Ok(t) => t,
         Err(e) => return db_err(e),
     };
@@ -1783,7 +1899,7 @@ async fn held_bill_hold_core(
 async fn held_bill_recall_core(state: &DbState, id: String) -> PosResult<HeldBill> {
     let row = match sqlx::query_as::<_, HeldRow>("SELECT * FROM held_bills WHERE id = ?")
         .bind(&id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(&state.pool_snapshot().await)
         .await
     {
         Ok(r) => r,
@@ -1796,7 +1912,7 @@ async fn held_bill_recall_core(state: &DbState, id: String) -> PosResult<HeldBil
         Ok(b) => b,
         Err(e) => return from_err(e),
     };
-    let mut tx = match state.pool.begin().await {
+    let mut tx = match state.pool_snapshot().await.begin().await {
         Ok(t) => t,
         Err(e) => return db_err(e),
     };
@@ -1832,7 +1948,7 @@ async fn held_bill_recall_core(state: &DbState, id: String) -> PosResult<HeldBil
 async fn held_bill_delete_core(state: &DbState, id: String) -> PosResult<()> {
     match sqlx::query("DELETE FROM held_bills WHERE id = ?")
         .bind(&id)
-        .execute(&state.pool)
+        .execute(&state.pool_snapshot().await)
         .await
     {
         Ok(r) if r.rows_affected() == 0 => {
@@ -1872,7 +1988,7 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
         Ok(m) => m,
         Err(e) => return from_err(e),
     };
-    let mut tx = match state.pool.begin_with("BEGIN IMMEDIATE").await {
+    let mut tx = match state.pool_snapshot().await.begin_with("BEGIN IMMEDIATE").await {
         Ok(t) => t,
         Err(e) => return tx_err(e),
     };
@@ -1961,6 +2077,35 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
             "discountPaise exceeds subtotal",
         );
     }
+    // b-05 smart round-off: explicit mode wins; an explicit manual
+    // round_off_paise with no mode stays manual (pre-b05 callers); otherwise
+    // fall back to persisted store_settings.round_off_mode (default customer).
+    let resolved_round_off_mode: String = if let Some(m) = &input.round_off_mode {
+        if !matches!(m.as_str(), "customer" | "shop" | "off") {
+            let _ = tx.rollback().await;
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "round_off_mode must be one of customer, shop, off");
+        }
+        m.clone()
+    } else if input.round_off_paise.is_some() {
+        "off".to_string()
+    } else {
+        match fetch_store_settings(&mut *tx).await {
+            Ok(Some(s)) => s.round_off_mode,
+            Ok(None) => "off".to_string(),
+            Err(e) => { let _ = tx.rollback().await; return tx_err(e); }
+        }
+    };
+    let net_before_round_paise = subtotal_paise - discount_paise;
+    let rem = net_before_round_paise.rem_euclid(100);
+    let round_off_paise = match resolved_round_off_mode.as_str() {
+        "customer" => if rem == 0 { 0 } else { -rem },
+        "shop" => if rem == 0 { 0 } else { 100 - rem },
+        "off" => round_off_paise,
+        _ => {
+            let _ = tx.rollback().await;
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "round_off_mode must be one of customer, shop, off");
+        }
+    };
     // Formula: total = subtotal - discount + roundOff, where subtotal is
     // tax-inclusive (gst_paise is extracted from it, never added on top).
     // Checked arithmetic first: overflow (None) or a negative total both
@@ -2239,6 +2384,45 @@ struct InsightAcc {
     last_sold_at: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct InsightsReport {
+    pub items: Vec<StockInsight>,
+    pub expected_revenue_paise: i64,
+    pub collected_revenue_paise: i64,
+    pub total_discount_paise: i64,
+    pub discount_rate_bps: i64,
+    pub net_margin_after_discount_paise: i64,
+}
+
+pub async fn insights_summary_core(state: &DbState) -> PosResult<InsightsReport> {
+    let items = match insights_list_core(state).await {
+        r if r.ok => r.value.unwrap(),
+        r => return PosResult { ok: false, value: None, error: r.error },
+    };
+    let pool = state.pool_snapshot().await;
+    let (expected, collected, discount): (i64, i64, i64) = match sqlx::query_as(
+        "SELECT COALESCE(SUM(subtotal_paise),0), COALESCE(SUM(total_paise),0), COALESCE(SUM(discount_paise),0) FROM invoices",
+    )
+    .fetch_one(&pool)
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return db_err(e),
+    };
+    let gross_margin: i64 = items.iter().map(|i| i.gross_margin_paise).sum();
+    let discount_rate_bps = if expected > 0 { discount.saturating_mul(10_000) / expected } else { 0 };
+    let net_margin_after_discount_paise = gross_margin.checked_sub(discount).unwrap_or(0);
+    PosResult::ok(InsightsReport {
+        items,
+        expected_revenue_paise: expected,
+        collected_revenue_paise: collected,
+        total_discount_paise: discount,
+        discount_rate_bps,
+        net_margin_after_discount_paise,
+    })
+}
+
 async fn insights_list_core(state: &DbState) -> PosResult<Vec<StockInsight>> {
     let cutoff = format_iso(now_secs() - 30 * 86_400);
     let rows = match sqlx::query_as::<_, InsightLineRow>(
@@ -2249,7 +2433,7 @@ async fn insights_list_core(state: &DbState) -> PosResult<Vec<StockInsight>> {
          LEFT JOIN invoices inv ON inv.id = ii.invoice_id \
          ORDER BY p.rowid, ii.rowid",
     )
-    .fetch_all(&state.pool)
+    .fetch_all(&state.pool_snapshot().await)
     .await
     {
         Ok(rows) => rows,
@@ -2353,6 +2537,12 @@ struct StoreSettingsRow {
     printer_address: String,
     paper_width_mm: i64,
     auto_print: i64,
+    round_off_mode: Option<String>,
+    google_email: Option<String>,
+    google_refresh_token: Option<String>,
+    google_client_id: Option<String>,
+    last_drive_backup_at: Option<String>,
+    last_drive_backup_size_bytes: Option<i64>,
 }
 
 impl From<StoreSettingsRow> for StoreSettings {
@@ -2370,6 +2560,12 @@ impl From<StoreSettingsRow> for StoreSettings {
             printer_address: r.printer_address,
             paper_width_mm: r.paper_width_mm,
             auto_print: r.auto_print != 0,
+            round_off_mode: r.round_off_mode.unwrap_or_else(|| "customer".to_string()),
+            google_email: r.google_email,
+            google_refresh_token: r.google_refresh_token,
+            google_client_id: r.google_client_id,
+            last_drive_backup_at: r.last_drive_backup_at,
+            last_drive_backup_size_bytes: r.last_drive_backup_size_bytes,
         }
     }
 }
@@ -2379,7 +2575,7 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let row = sqlx::query_as::<_, StoreSettingsRow>(
-        "SELECT id, shop_name, upi_id, phone, address, gstin, updated_at, printer_type, printer_name, printer_address, paper_width_mm, auto_print FROM store_settings WHERE id = '1'",
+        "SELECT id, shop_name, upi_id, phone, address, gstin, updated_at, printer_type, printer_name, printer_address, paper_width_mm, auto_print, round_off_mode, google_email, google_refresh_token, google_client_id, last_drive_backup_at, last_drive_backup_size_bytes FROM store_settings WHERE id = '1'",
     )
     .fetch_optional(exec)
     .await?;
@@ -2387,7 +2583,7 @@ where
 }
 
 async fn store_settings_get_core(state: &DbState) -> PosResult<StoreSettings> {
-    match fetch_store_settings(&state.pool).await {
+    match fetch_store_settings(&state.pool_snapshot().await).await {
         Ok(Some(s)) => PosResult::ok(s),
         Ok(None) => {
             let now = now_iso();
@@ -2395,12 +2591,12 @@ async fn store_settings_get_core(state: &DbState) -> PosResult<StoreSettings> {
                 "INSERT INTO store_settings (id, shop_name, upi_id, phone, address, gstin, updated_at) VALUES ('1', 'Hal-Khata', NULL, NULL, NULL, NULL, ?)",
             )
             .bind(&now)
-            .execute(&state.pool)
+            .execute(&state.pool_snapshot().await)
             .await;
             if let Err(e) = r {
                 return db_err(e);
             }
-            match fetch_store_settings(&state.pool).await {
+            match fetch_store_settings(&state.pool_snapshot().await).await {
                 Ok(Some(s)) => PosResult::ok(s),
                 Ok(None) => PosResult::err(PosApiErrorCode::NotFound, "Store settings not found"),
                 Err(e) => db_err(e),
@@ -2427,6 +2623,11 @@ async fn store_settings_update_core(
     if let Some(pw) = input.paper_width_mm {
         if pw != 58 && pw != 80 {
             return PosResult::err(PosApiErrorCode::InvalidAmount, "paper_width_mm must be 58 or 80");
+        }
+    }
+    if let Some(rom) = &input.round_off_mode {
+        if !matches!(rom.as_str(), "customer" | "shop" | "off") {
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "round_off_mode must be one of customer, shop, off");
         }
     }
     if let Some(addr) = &input.printer_address {
@@ -2460,10 +2661,41 @@ async fn store_settings_update_core(
         printer_address: input.printer_address.clone().unwrap_or_else(|| current.printer_address.clone()),
         paper_width_mm: input.paper_width_mm.unwrap_or(current.paper_width_mm),
         auto_print: input.auto_print.unwrap_or(current.auto_print),
+        round_off_mode: input.round_off_mode.clone().unwrap_or_else(|| current.round_off_mode.clone()),
+        google_email: match &input.google_email {
+            Some(s) if s.is_empty() => None,
+            Some(s) => Some(s.clone()),
+            None => current.google_email.clone(),
+        },
+        google_refresh_token: match &input.google_refresh_token {
+            Some(s) if s.is_empty() => None,
+            Some(s) => Some(s.clone()),
+            None => current.google_refresh_token.clone(),
+        },
+        google_client_id: match &input.google_client_id {
+            Some(s) if s.is_empty() => None,
+            Some(s) => Some(s.clone()),
+            None => current.google_client_id.clone(),
+        },
+        last_drive_backup_at: current.last_drive_backup_at.clone(),
+        last_drive_backup_size_bytes: current.last_drive_backup_size_bytes,
     };
-    let auto_print_int = if input.auto_print.unwrap_or(current.auto_print) { 1 } else { 0 };
+    let mut merged = merged;
+    if input.clear_printer.unwrap_or(false) {
+        merged.printer_type = "none".to_string();
+        merged.printer_name = String::new();
+        merged.printer_address = String::new();
+        merged.paper_width_mm = 58;
+        merged.auto_print = false;
+    }
+    if input.clear_google_account.unwrap_or(false) {
+        merged.google_email = None;
+        merged.google_refresh_token = None;
+        merged.google_client_id = None;
+    }
+    let auto_print_int = if merged.auto_print { 1 } else { 0 };
     let r = sqlx::query(
-        "UPDATE store_settings SET shop_name=?, upi_id=?, phone=?, address=?, gstin=?, updated_at=?, printer_type=?, printer_name=?, printer_address=?, paper_width_mm=?, auto_print=? WHERE id='1'",
+        "UPDATE store_settings SET shop_name=?, upi_id=?, phone=?, address=?, gstin=?, updated_at=?, printer_type=?, printer_name=?, printer_address=?, paper_width_mm=?, auto_print=?, round_off_mode=?, google_email=?, google_refresh_token=?, google_client_id=? WHERE id='1'",
     )
     .bind(&merged.shop_name)
     .bind(&merged.upi_id)
@@ -2476,7 +2708,11 @@ async fn store_settings_update_core(
     .bind(&merged.printer_address)
     .bind(merged.paper_width_mm)
     .bind(auto_print_int)
-    .execute(&state.pool)
+    .bind(&merged.round_off_mode)
+    .bind(&merged.google_email)
+    .bind(&merged.google_refresh_token)
+    .bind(&merged.google_client_id)
+    .execute(&state.pool_snapshot().await)
     .await;
     match r {
         Ok(_) => PosResult::ok(merged),
@@ -2536,7 +2772,7 @@ async fn bulk_import_products_core(
     // b-03.1 D6/B1: barcodes are non-unique — no duplicate-barcode check
     // (within batch or against DB). Empty barcodes normalize to NULL on insert.
     let existing: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM products")
-        .fetch_one(&state.pool)
+        .fetch_one(&state.pool_snapshot().await)
         .await
     {
         Ok(c) => c,
@@ -2552,7 +2788,7 @@ async fn bulk_import_products_core(
             errors,
         });
     }
-    let mut tx = match state.pool.begin().await {
+    let mut tx = match state.pool_snapshot().await.begin().await {
         Ok(t) => t,
         Err(e) => return db_err(e),
     };
@@ -2659,10 +2895,10 @@ async fn save_product_image_core(
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_SIZE_BYTES {
         return PosResult::err(
             PosApiErrorCode::InvalidAmount,
-            "image must be between 1 and 500000 bytes",
+            "image must be between 1 and 5242880 bytes",
         );
     }
-    match fetch_product_row(&state.pool, product_id).await {
+    match fetch_product_row(&state.pool_snapshot().await, product_id).await {
         Ok(Some(_)) => {}
         Ok(None) => return PosResult::err(PosApiErrorCode::NotFound, "Product not found"),
         Err(e) => return db_err(e),
@@ -2688,7 +2924,7 @@ async fn save_product_image_core(
         .bind(&stored)
         .bind(now_iso())
         .bind(product_id)
-        .execute(&state.pool)
+        .execute(&state.pool_snapshot().await)
         .await;
     match r {
         Ok(_) => PosResult::ok(stored),
@@ -2700,7 +2936,7 @@ async fn list_product_batches_core(
     state: &DbState,
     product_id: &str,
 ) -> PosResult<Vec<ProductBatch>> {
-    match fetch_product_row(&state.pool, product_id).await {
+    match fetch_product_row(&state.pool_snapshot().await, product_id).await {
         Ok(Some(_)) => {}
         Ok(None) => return PosResult::err(PosApiErrorCode::NotFound, "Product not found"),
         Err(e) => return db_err(e),
@@ -2720,7 +2956,7 @@ async fn list_product_batches_core(
         "SELECT id, product_id, batch_code, cost_price_paise, qty_received, qty_remaining, expiry_date, created_at FROM product_batches WHERE product_id = ? ORDER BY created_at, batch_code",
     )
     .bind(product_id)
-    .fetch_all(&state.pool)
+    .fetch_all(&state.pool_snapshot().await)
     .await
     {
         Ok(rows) => PosResult::ok(
@@ -2760,7 +2996,7 @@ async fn resolve_scan_code_core(state: &DbState, code: &str) -> PosResult<ScanRe
          FROM product_batches b JOIN products p ON p.id = b.product_id WHERE b.batch_code = ?",
     )
     .bind(code)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&state.pool_snapshot().await)
     .await
     {
         Ok(Some(h)) => {
@@ -2778,7 +3014,7 @@ async fn resolve_scan_code_core(state: &DbState, code: &str) -> PosResult<ScanRe
     // 2. sku exact match -> ScanResolution::Product
     match sqlx::query_as::<_, ProductRow>("SELECT * FROM products WHERE sku = ? ORDER BY rowid LIMIT 1")
         .bind(code)
-        .fetch_optional(&state.pool)
+        .fetch_optional(&state.pool_snapshot().await)
         .await
     {
         Ok(Some(row)) => {
@@ -2797,7 +3033,7 @@ async fn resolve_scan_code_core(state: &DbState, code: &str) -> PosResult<ScanRe
     // 3. barcode matches: 0 -> NotFound, 1 -> Product, 2+ -> Variant (each item carries unit)
     let rows = match sqlx::query_as::<_, ProductRow>("SELECT * FROM products WHERE barcode = ? ORDER BY rowid")
         .bind(code)
-        .fetch_all(&state.pool)
+        .fetch_all(&state.pool_snapshot().await)
         .await
     {
         Ok(r) => r,
@@ -2885,13 +3121,13 @@ async fn print_receipt_core(state: &DbState, invoice_id: &str) -> PosResult<Prin
         cost_price_paise: Option<i64>,
     }
     let inv_row = match sqlx::query_as::<_, InvRow>("SELECT id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at FROM invoices WHERE id = ?")
-        .bind(invoice_id).fetch_optional(&state.pool).await {
+        .bind(invoice_id).fetch_optional(&state.pool_snapshot().await).await {
         Ok(Some(r)) => r,
         Ok(None) => return PosResult::err(PosApiErrorCode::NotFound, "Invoice not found"),
         Err(e) => return db_err(e),
     };
     let item_rows = match sqlx::query_as::<_, ItemRow>("SELECT product_id, qty, unit_price_paise, batch_id, cost_price_paise FROM invoice_items WHERE invoice_id = ? ORDER BY rowid")
-        .bind(invoice_id).fetch_all(&state.pool).await {
+        .bind(invoice_id).fetch_all(&state.pool_snapshot().await).await {
         Ok(r) => r,
         Err(e) => return db_err(e),
     };
@@ -2931,6 +3167,946 @@ async fn print_test_receipt_core(state: &DbState) -> PosResult<PrintResult> {
     let width = escpos::PaperWidth::from_mm(settings.paper_width_mm);
     let bytes = escpos::format_test_receipt(width, &settings.shop_name);
     write_bytes_to_printer(&settings, &bytes)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { ALPHABET[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { ALPHABET[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+fn encode_base64url_no_pad(bytes: &[u8]) -> String {
+    encode_base64(bytes).replace('+', "-").replace('/', "_").trim_end_matches('=').to_string()
+}
+
+fn gzip_compress(bytes: &[u8]) -> Result<Vec<u8>, PosApiError> {
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(bytes).map_err(|e| err_code(PosApiErrorCode::InvalidAmount, &format!("gzip failed: {e}")))?;
+    enc.finish().map_err(|e| err_code(PosApiErrorCode::InvalidAmount, &format!("gzip failed: {e}")))
+}
+
+fn gzip_decompress_bounded(bytes: &[u8], max: usize) -> Result<Vec<u8>, PosApiError> {
+    use flate2::read::GzDecoder;
+    let mut dec = GzDecoder::new(bytes).take((max as u64) + 1);
+    let mut out = Vec::new();
+    dec.read_to_end(&mut out).map_err(|e| err_code(PosApiErrorCode::InvalidAmount, &format!("gunzip failed: {e}")))?;
+    if out.len() > max {
+        return Err(err_code(PosApiErrorCode::InvalidAmount, "backup decompressed size exceeds limit"));
+    }
+    Ok(out)
+}
+
+fn read_bounded(path: &Path, max: usize) -> PosResult<Vec<u8>> {
+    let mut f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, format!("backup file not readable: {e}")),
+    };
+    let mut buf = Vec::new();
+    match std::io::Read::by_ref(&mut f).take((max as u64) + 1).read_to_end(&mut buf) {
+        Ok(_) => {}
+        Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, format!("backup file not readable: {e}")),
+    }
+    if buf.len() > max {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "backup archive exceeds size limit");
+    }
+    PosResult::ok(buf)
+}
+
+fn read_backup_archive(archive_path: &str) -> PosResult<(BackupEnvelope, Vec<u8>)> {
+    if archive_path.trim().is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "backup archive path is empty");
+    }
+    let outer = match read_bounded(Path::new(archive_path), MAX_BACKUP_ARCHIVE_BYTES) {
+        r if r.ok => r.value.unwrap(),
+        r => return PosResult { ok: false, value: None, error: r.error },
+    };
+    let json_bytes = if outer.len() >= 2 && outer[0] == 0x1f && outer[1] == 0x8b {
+        match gzip_decompress_bounded(&outer, MAX_BACKUP_DECOMPRESSED_BYTES) {
+            Ok(v) => v,
+            Err(e) => return from_err(e),
+        }
+    } else {
+        outer
+    };
+    let envelope: BackupEnvelope = match serde_json::from_slice(&json_bytes) {
+        Ok(v) => v,
+        Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("backup envelope invalid: {e}")),
+    };
+    if envelope.magic != "HALKHATA_BACKUP_V1" {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "backup magic mismatch");
+    }
+    let gz = match decode_base64(&envelope.sqlite_gzip_b64) {
+        Ok(v) => v,
+        Err(_) => return PosResult::err(PosApiErrorCode::InvalidAmount, "backup payload is not valid base64"),
+    };
+    let raw = match gzip_decompress_bounded(&gz, MAX_BACKUP_DECOMPRESSED_BYTES) {
+        Ok(v) => v,
+        Err(e) => return from_err(e),
+    };
+    if sha256_hex(&raw) != envelope.sha256.to_lowercase() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "backup SHA-256 mismatch");
+    }
+    PosResult::ok((envelope, raw))
+}
+
+async fn backup_counts(pool: &SqlitePool) -> PosResult<(u32, u32)> {
+    let inv: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM invoices").fetch_one(pool).await {
+        Ok(v) => v, Err(e) => return db_err(e),
+    };
+    let prod: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM products").fetch_one(pool).await {
+        Ok(v) => v, Err(e) => return db_err(e),
+    };
+    PosResult::ok((inv.max(0) as u32, prod.max(0) as u32))
+}
+
+async fn open_pool_for_path(path: &Path) -> Result<SqlitePool, String> {
+    let path_str = path.to_string_lossy();
+    let is_memory = path_str.is_empty() || path_str == ":memory:" || path_str.contains("mode=memory");
+    let mut opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
+        .map_err(|e| e.to_string())?
+        .create_if_missing(true)
+        .foreign_keys(true);
+    if !is_memory {
+        opts = opts.journal_mode(SqliteJournalMode::Wal);
+    }
+    let pool = if is_memory {
+        sqlx::pool::PoolOptions::<sqlx::Sqlite>::new().max_connections(1).connect_with(opts).await
+    } else {
+        SqlitePool::connect_with(opts).await
+    }.map_err(|e| e.to_string())?;
+    Ok(pool)
+}
+
+pub async fn export_backup_file(state: &DbState, dest_dir: &str) -> PosResult<BackupArtifact> {
+    if dest_dir.trim().is_empty() || Path::new(dest_dir) == state.db_path.as_path() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Invalid backup destination path");
+    }
+    if let Err(e) = std::fs::create_dir_all(dest_dir) {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("backup dir create failed: {e}"));
+    }
+    let vacuum_path = Path::new(dest_dir).join(format!(".vacuum-{}.db", Uuid::new_v4()));
+    let pool = state.pool_snapshot().await;
+    if let Err(e) = sqlx::query("VACUUM INTO ?").bind(vacuum_path.to_string_lossy().to_string()).execute(&pool).await {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("backup failed: {e}"));
+    }
+    assert!(vacuum_path.exists(), "vacuum backup must exist");
+    let raw = match std::fs::read(&vacuum_path) {
+        Ok(v) => v,
+        Err(e) => { let _ = std::fs::remove_file(&vacuum_path); return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("backup read failed: {e}")); }
+    };
+    let _ = std::fs::remove_file(&vacuum_path);
+    let (invoice_count, product_count) = match backup_counts(&pool).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    let shop_name = match store_settings_get_core(state).await { r if r.ok => r.value.unwrap().shop_name, _ => "Hal-Khata".to_string() };
+    let created_at = now_iso();
+    let digest = sha256_hex(&raw);
+    let gz = match gzip_compress(&raw) { Ok(v) => v, Err(e) => return from_err(e) };
+    let envelope = BackupEnvelope {
+        magic: "HALKHATA_BACKUP_V1".to_string(),
+        schema_version: MAX_MIGRATION_VERSION,
+        shop_name,
+        created_at: created_at.clone(),
+        invoice_count,
+        product_count,
+        sha256: digest.clone(),
+        sqlite_gzip_b64: encode_base64(&gz),
+    };
+    let digits: String = created_at.chars().filter(|c| c.is_ascii_digit()).collect();
+    let stamp = if digits.len() >= 12 { &digits[..12] } else { "197001010000" };
+    let file_name = format!("hal-khata-backup-{}.halkhata.gz", stamp);
+    let dest_path = Path::new(dest_dir).join(&file_name);
+    let tmp_path = Path::new(dest_dir).join(format!(".{file_name}.tmp-{}", Uuid::new_v4()));
+    let json_bytes = match serde_json::to_vec(&envelope) { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("backup envelope failed: {e}")) };
+    if let Err(e) = std::fs::write(&tmp_path, &json_bytes).and_then(|_| std::fs::rename(&tmp_path, &dest_path)) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("backup write failed: {e}"));
+    }
+    assert!(dest_path.exists(), "exported backup file must exist");
+    let size_bytes = std::fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(json_bytes.len() as u64);
+    PosResult::ok(BackupArtifact {
+        path: dest_path.to_string_lossy().to_string(),
+        file_name,
+        size_bytes,
+        sha256: digest,
+        created_at,
+    })
+}
+
+pub async fn preview_backup_file(_state: &DbState, archive_path: &str) -> PosResult<BackupPreview> {
+    let (envelope, _raw) = match read_backup_archive(archive_path) { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    PosResult::ok(BackupPreview {
+        valid: true,
+        magic_ok: envelope.magic == "HALKHATA_BACKUP_V1",
+        sha256_ok: true,
+        invoice_count: envelope.invoice_count,
+        product_count: envelope.product_count,
+        shop_name: Some(envelope.shop_name),
+    })
+}
+
+pub async fn restore_backup_file(state: &DbState, archive_path: &str) -> PosResult<RestoreResult> {
+    let (_envelope, raw) = match read_backup_archive(archive_path) { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    let path_str = state.db_path.to_string_lossy().to_string();
+    let is_memory = path_str.is_empty() || path_str == ":memory:" || path_str.contains("mode=memory");
+    // Stage in the same parent directory as the live DB for file-backed
+    // restores so the final std::fs::rename is atomic on one filesystem.
+    // In-memory DBs stage in temp_dir; that backing file is intentionally
+    // kept alive for the lifetime of the swapped-in pool.
+    let staging_path = if is_memory {
+        std::env::temp_dir().join(format!("hal-khata-restore-{}.db", Uuid::new_v4()))
+    } else {
+        let parent = state.db_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+        parent.join(format!(".hal-khata-restore-{}.db.tmp", Uuid::new_v4()))
+    };
+    let pre_restore_path = PathBuf::from(format!("{}.pre-restore", state.db_path.display()));
+    let cleanup_temp = |p: &Path| {
+        let _ = std::fs::remove_file(p);
+        let _ = std::fs::remove_file(format!("{}-wal", p.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", p.display()));
+    };
+    if let Err(e) = std::fs::write(&staging_path, &raw) {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("restore temp write failed: {e}"));
+    }
+    let temp_pool = match open_pool_for_path(&staging_path).await {
+        Ok(v) => v,
+        Err(e) => { cleanup_temp(&staging_path); return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("restore open failed: {e}")); }
+    };
+    let integrity: String = match sqlx::query_scalar("PRAGMA integrity_check").fetch_one(&temp_pool).await {
+        Ok(v) => v,
+        Err(e) => { temp_pool.close().await; cleanup_temp(&staging_path); return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("integrity check failed: {e}")); }
+    };
+    if integrity != "ok" {
+        temp_pool.close().await; cleanup_temp(&staging_path);
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "backup integrity_check failed");
+    }
+    let tables: Vec<String> = match sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table'").fetch_all(&temp_pool).await {
+        Ok(v) => v,
+        Err(e) => { temp_pool.close().await; cleanup_temp(&staging_path); return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("restore verify failed: {e}")); }
+    };
+    for required in ["products", "invoices", "customers", "store_settings"] {
+        if !tables.iter().any(|t| t == required) {
+            temp_pool.close().await; cleanup_temp(&staging_path);
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "backup missing core tables");
+        }
+    }
+    let (invoice_count, product_count) = match backup_counts(&temp_pool).await { r if r.ok => r.value.unwrap(), r => { temp_pool.close().await; cleanup_temp(&staging_path); return PosResult { ok: false, value: None, error: r.error }; } };
+    let settings_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM store_settings").fetch_one(&temp_pool).await.unwrap_or(0);
+    temp_pool.close().await;
+    cleanup_temp(&PathBuf::from(format!("{}-wal", staging_path.display())));
+    // Atomic live swap under the write lock (spec D18).
+    if is_memory {
+        let new_pool = match open_pool_for_path(&staging_path).await {
+            Ok(v) => v,
+            Err(e) => { cleanup_temp(&staging_path); return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("restore pool reopen failed: {e}")); }
+        };
+        if let Err(e) = run_migrations(&new_pool).await { let _ = new_pool.close().await; cleanup_temp(&staging_path); return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("restore migrations failed: {e}")); }
+        {
+            let mut guard = state.pool.write().await;
+            let old = guard.clone();
+            *guard = new_pool;
+            drop(guard);
+            old.close().await;
+        }
+        // staging_path backing file intentionally retained: the swapped-in
+        // pool owns it for the rest of this DbState's lifetime (tests'
+        // cleanup() removes DB files for file-backed DBs).
+    } else {
+        let mut guard = state.pool.write().await;
+        let old = guard.clone();
+        old.close().await;
+        let _ = std::fs::remove_file(format!("{}-wal", state.db_path.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", state.db_path.display()));
+        let _ = std::fs::remove_file(&pre_restore_path);
+        let had_live = state.db_path.exists();
+        if had_live {
+            if let Err(e) = std::fs::rename(&state.db_path, &pre_restore_path) {
+                return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("restore pre-backup failed: {e}"));
+            }
+        }
+        if let Err(e) = std::fs::rename(&staging_path, &state.db_path) {
+            if had_live { let _ = std::fs::rename(&pre_restore_path, &state.db_path); }
+            return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("restore replace failed: {e}"));
+        }
+        let _ = std::fs::remove_file(format!("{}-wal", state.db_path.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", state.db_path.display()));
+        let new_pool_result = match open_pool_for_path(&state.db_path).await {
+            Ok(pool) => match run_migrations(&pool).await {
+                Ok(()) => Ok(pool),
+                Err(e) => { let _ = pool.close().await; Err(e) }
+            },
+            Err(e) => Err(e),
+        };
+        match new_pool_result {
+            Ok(new_pool) => {
+                *guard = new_pool;
+                drop(guard);
+                let _ = std::fs::remove_file(&pre_restore_path);
+            }
+            Err(e) => {
+                // Roll back to the pre-restore DB and reopen it under the lock.
+                let _ = std::fs::remove_file(&state.db_path);
+                let _ = std::fs::remove_file(format!("{}-wal", state.db_path.display()));
+                let _ = std::fs::remove_file(format!("{}-shm", state.db_path.display()));
+                if had_live { let _ = std::fs::rename(&pre_restore_path, &state.db_path); }
+                if let Ok(pool) = open_pool_for_path(&state.db_path).await {
+                    let _ = run_migrations(&pool).await;
+                    *guard = pool;
+                }
+                drop(guard);
+                return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("restore reopen/migrations failed: {e}"));
+            }
+        }
+        cleanup_temp(&staging_path);
+    }
+    let check_pool = state.pool_snapshot().await;
+    assert!(sqlx::query("SELECT 1").execute(&check_pool).await.is_ok(), "restored pool must answer SELECT 1");
+    PosResult::ok(RestoreResult {
+        restored: true,
+        invoice_count,
+        product_count,
+        settings_restored: settings_count > 0,
+    })
+}
+
+fn fmt_rupees(paise: i64) -> String {
+    let sign = if paise < 0 { "-" } else { "" };
+    let a = paise.unsigned_abs();
+    format!("{sign}{}.{:02}", a / 100, a % 100)
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
+    }
+}
+
+fn csv_row(fields: &[String]) -> String {
+    fields.iter().map(|f| csv_escape(f)).collect::<Vec<_>>().join(",")
+}
+
+fn validate_year_month(ym: &str) -> bool {
+    let b = ym.as_bytes();
+    b.len() == 7 && b[4] == b'-' && b.iter().enumerate().all(|(i, c)| i == 4 || c.is_ascii_digit())
+        && matches!(&ym[5..7], "01"|"02"|"03"|"04"|"05"|"06"|"07"|"08"|"09"|"10"|"11"|"12")
+}
+
+fn write_report_file(dest_dir: &str, file_name: &str, contents: &str) -> PosResult<String> {
+    if dest_dir.trim().is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "report destination is empty");
+    }
+    if let Err(e) = std::fs::create_dir_all(dest_dir) {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("report dir create failed: {e}"));
+    }
+    let dest = Path::new(dest_dir).join(file_name);
+    let tmp = Path::new(dest_dir).join(format!(".{file_name}.tmp-{}", Uuid::new_v4()));
+    if let Err(e) = std::fs::write(&tmp, contents).and_then(|_| std::fs::rename(&tmp, &dest)) {
+        let _ = std::fs::remove_file(&tmp);
+        return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("report write failed: {e}"));
+    }
+    PosResult::ok(dest.to_string_lossy().to_string())
+}
+
+pub async fn export_gst_report_csv(state: &DbState, year_month: &str, dest_dir: &str) -> PosResult<ReportArtifact> {
+    if !validate_year_month(year_month) {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "year_month must be YYYY-MM");
+    }
+    if dest_dir.trim().is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "report destination is empty");
+    }
+    let pool = state.pool_snapshot().await;
+    let gstin = match fetch_store_settings(&pool).await { Ok(Some(s)) => s.gstin.unwrap_or_default(), _ => String::new() };
+    #[derive(Debug, FromRow)]
+    struct GstRow { invoice_no: Option<String>, created_at: String, customer_name: Option<String>, subtotal_paise: i64, gst_paise: i64, cgst_paise: i64, sgst_paise: i64, total_paise: i64 }
+    let rows = match sqlx::query_as::<_, GstRow>(
+        "SELECT i.invoice_no AS invoice_no, i.created_at AS created_at, c.name AS customer_name, i.subtotal_paise AS subtotal_paise, i.gst_paise AS gst_paise, i.cgst_paise AS cgst_paise, i.sgst_paise AS sgst_paise, i.total_paise AS total_paise \
+         FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id \
+         WHERE strftime('%Y-%m', i.created_at) = ? ORDER BY i.created_at ASC, i.rowid ASC",
+    ).bind(year_month).fetch_all(&pool).await {
+        Ok(v) => v, Err(e) => return db_err(e),
+    };
+    let mut lines: Vec<String> = vec![csv_row(&["Invoice No".into(), "Date".into(), "Customer".into(), "GSTIN".into(), "Taxable Value".into(), "CGST".into(), "SGST".into(), "Total".into()])];
+    for r in &rows {
+        lines.push(csv_row(&[
+            r.invoice_no.clone().unwrap_or_default(),
+            r.created_at.clone(),
+            r.customer_name.clone().unwrap_or_default(),
+            gstin.clone(),
+            fmt_rupees(r.subtotal_paise - r.gst_paise),
+            fmt_rupees(r.cgst_paise),
+            fmt_rupees(r.sgst_paise),
+            fmt_rupees(r.total_paise),
+        ]));
+    }
+    lines.push(String::new());
+    lines.push(csv_row(&["GST Slab".into(), "Taxable Value".into(), "CGST".into(), "SGST".into(), "Total GST".into()]));
+    #[derive(Debug, FromRow)]
+    struct SlabRow { gst_rate_bps: i64, qty: f64, unit_price_paise: i64 }
+    let slab_rows = match sqlx::query_as::<_, SlabRow>(
+        "SELECT p.gst_rate_bps AS gst_rate_bps, ii.qty AS qty, ii.unit_price_paise AS unit_price_paise \
+         FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id JOIN products p ON p.id = ii.product_id \
+         WHERE strftime('%Y-%m', i.created_at) = ? ORDER BY ii.rowid ASC",
+    ).bind(year_month).fetch_all(&pool).await {
+        Ok(v) => v, Err(e) => return db_err(e),
+    };
+    for bps in GST_RATES_BPS {
+        let mut taxable: i64 = 0;
+        let mut gst: i64 = 0;
+        for r in slab_rows.iter().filter(|r| r.gst_rate_bps == bps) {
+            let gross = match line_gross_paise(r.unit_price_paise, r.qty) { Ok(v) => v, Err(e) => return from_err(e) };
+            let g = line_gst_paise(gross, bps);
+            taxable += gross - g;
+            gst += g;
+        }
+        let cgst = gst.div_euclid(2);
+        lines.push(csv_row(&[format!("{}%", bps / 100), fmt_rupees(taxable), fmt_rupees(cgst), fmt_rupees(gst - cgst), fmt_rupees(gst)]));
+    }
+    let file_name = format!("gst-report-{year_month}.csv");
+    let path = match write_report_file(dest_dir, &file_name, &lines.join("\n")) { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    let artifact = ReportArtifact { path: path.clone(), file_name, mime_type: "text/csv".to_string(), record_count: rows.len() as u32 };
+    assert!(Path::new(&artifact.path).exists(), "gst report must exist");
+    PosResult::ok(artifact)
+}
+
+pub async fn export_khata_statement_csv(state: &DbState, customer_id: Option<&str>, dest_dir: &str) -> PosResult<ReportArtifact> {
+    if dest_dir.trim().is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "report destination is empty");
+    }
+    let pool = state.pool_snapshot().await;
+    if let Some(cid) = customer_id {
+        let n: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM customers WHERE id = ?").bind(cid).fetch_one(&pool).await {
+            Ok(v) => v, Err(e) => return db_err(e),
+        };
+        if n == 0 {
+            return PosResult::err(PosApiErrorCode::NotFound, "Customer not found");
+        }
+    }
+    #[derive(Debug, FromRow)]
+    struct KhataRow2 { created_at: String, customer_name: String, phone: String, kind: String, note: String, amount_paise: i64, customer_id: String }
+    let rows = match sqlx::query_as::<_, KhataRow2>(
+        "SELECT k.created_at AS created_at, c.name AS customer_name, c.phone AS phone, k.kind AS kind, k.note AS note, k.amount_paise AS amount_paise, k.customer_id AS customer_id \
+         FROM khata_ledger k JOIN customers c ON c.id = k.customer_id \
+         WHERE (? IS NULL OR k.customer_id = ?) ORDER BY k.created_at ASC, k.rowid ASC",
+    ).bind(customer_id).bind(customer_id).fetch_all(&pool).await {
+        Ok(v) => v, Err(e) => return db_err(e),
+    };
+    let mut lines: Vec<String> = vec![csv_row(&["Date".into(), "Customer".into(), "Phone".into(), "Type".into(), "Reference".into(), "Debit".into(), "Credit".into(), "Running Balance".into()])];
+    let mut balances: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    for r in &rows {
+        let bal = balances.entry(r.customer_id.clone()).or_insert(0);
+        let (debit, credit) = if r.kind == "payment" {
+            *bal -= r.amount_paise;
+            (fmt_rupees(0), fmt_rupees(r.amount_paise))
+        } else {
+            *bal += r.amount_paise;
+            (fmt_rupees(r.amount_paise), fmt_rupees(0))
+        };
+        lines.push(csv_row(&[
+            r.created_at.clone(), r.customer_name.clone(), r.phone.clone(), r.kind.clone(), r.note.clone(),
+            debit, credit, fmt_rupees(*bal),
+        ]));
+    }
+    let file_name = match customer_id {
+        Some(cid) => format!("khata-statement-{cid}.csv"),
+        None => "khata-statement.csv".to_string(),
+    };
+    let path = match write_report_file(dest_dir, &file_name, &lines.join("\n")) { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    let artifact = ReportArtifact { path: path.clone(), file_name, mime_type: "text/csv".to_string(), record_count: rows.len() as u32 };
+    assert!(Path::new(&artifact.path).exists(), "khata statement must exist");
+    PosResult::ok(artifact)
+}
+
+#[allow(dead_code)]
+fn google_client_id_from_env() -> Option<String> {
+    for k in ["GOOGLE_CLIENT_ID", "VITE_GOOGLE_DESKTOP_CLIENT_ID", "VITE_GOOGLE_ANDROID_CLIENT_ID"] {
+        if let Ok(v) = std::env::var(k) {
+            if !v.trim().is_empty() { return Some(v); }
+        }
+    }
+    None
+}
+
+fn percent_encode_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn percent_decode_component(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("00");
+            if let Ok(v) = u8::from_str_radix(hex, 16) { out.push(v); i += 3; continue; }
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn oauth_pkce_pair() -> (String, String) {
+    let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let mut h = Sha256::new();
+    h.update(verifier.as_bytes());
+    (verifier.clone(), encode_base64url_no_pad(&h.finalize()))
+}
+
+fn open_system_browser(url: &str) {
+    #[cfg(not(target_os = "android"))]
+    {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = std::process::Command::new(opener).arg(url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+    }
+    #[cfg(target_os = "android")]
+    { let _ = url; }
+}
+
+#[derive(Debug, Clone)]
+struct PendingOAuth {
+    client_id: String,
+    verifier: String,
+    redirect_uri: String,
+}
+
+fn pending_oauth_slot() -> &'static std::sync::Mutex<Option<PendingOAuth>> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<Option<PendingOAuth>>> = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+async fn exchange_oauth_code(state: &DbState, client_id: &str, code: &str, verifier: &str, redirect_uri: &str, token_url: &str, userinfo_url: &str) -> PosResult<GoogleDriveStatus> {
+    let client = reqwest::Client::new();
+    let resp = client.post(token_url)
+        .form(&[("code", code), ("client_id", client_id), ("code_verifier", verifier), ("redirect_uri", redirect_uri), ("grant_type", "authorization_code")])
+        .send().await;
+    let resp = match resp { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google token exchange failed: {e}")) };
+    if !resp.status().is_success() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google token exchange failed");
+    }
+    let body: serde_json::Value = match resp.json().await { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google token exchange failed: {e}")) };
+    let access_token = match body.get("access_token").and_then(|v| v.as_str()) {
+        Some(v) if !v.is_empty() => v.to_string(),
+        _ => return PosResult::err(PosApiErrorCode::InvalidAmount, "Google token exchange failed"),
+    };
+    let existing = match store_settings_get_core(state).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    let refresh_token = body.get("refresh_token").and_then(|v| v.as_str()).map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| existing.google_refresh_token.clone())
+        .filter(|s| !s.trim().is_empty());
+    let refresh_token = match refresh_token {
+        Some(v) => v,
+        None => return PosResult::err(PosApiErrorCode::InvalidAmount, "Google token exchange returned no refresh token"),
+    };
+    let user_resp = client.get(userinfo_url).bearer_auth(&access_token).send().await;
+    let user_resp = match user_resp { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google userinfo failed: {e}")) };
+    if !user_resp.status().is_success() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google userinfo failed");
+    }
+    let user_body: serde_json::Value = match user_resp.json().await { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google userinfo failed: {e}")) };
+    let email = user_body.get("email").and_then(|v| v.as_str()).map(|s| s.to_string())
+        .or_else(|| user_body.get("sub").and_then(|v| v.as_str()).map(|s| s.to_string()));
+    let input = NewStoreSettings {
+        shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
+        printer_type: None, printer_name: None, printer_address: None,
+        paper_width_mm: None, auto_print: None, round_off_mode: None,
+        google_email: email.clone(), google_refresh_token: Some(refresh_token),
+        google_client_id: Some(client_id.to_string()),
+        clear_printer: None, clear_google_account: None,
+    };
+    match store_settings_update_core(state, input).await {
+        r if r.ok => {
+            let saved = r.value.unwrap();
+            PosResult::ok(GoogleDriveStatus {
+                connected: true,
+                email: saved.google_email,
+                last_backup_at: saved.last_drive_backup_at,
+                last_backup_size_bytes: saved.last_drive_backup_size_bytes,
+            })
+        }
+        r => PosResult { ok: false, value: None, error: r.error },
+    }
+}
+
+pub async fn google_drive_connect_with_endpoints(state: &DbState, client_id: &str, auth_base: &str, token_url: &str, userinfo_url: &str, bind_addr: &str) -> PosResult<GoogleDriveStatus> {
+    if client_id.trim().is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive Client ID not configured");
+    }
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (verifier, challenge) = oauth_pkce_pair();
+    let state_nonce = Uuid::new_v4().simple().to_string();
+    let listener = match tokio::net::TcpListener::bind(bind_addr).await {
+        Ok(v) => v,
+        Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google OAuth loopback bind failed: {e}")),
+    };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let redirect_uri = format!("http://127.0.0.1:{port}/oauth/callback");
+    if let Ok(mut slot) = pending_oauth_slot().lock() {
+        *slot = Some(PendingOAuth { client_id: client_id.to_string(), verifier: verifier.clone(), redirect_uri: redirect_uri.clone() });
+    }
+    let auth_url = format!(
+        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&code_challenge={}&code_challenge_method=S256&state={}",
+        auth_base,
+        percent_encode_component(client_id),
+        percent_encode_component(&redirect_uri),
+        percent_encode_component("https://www.googleapis.com/auth/drive.appdata"),
+        percent_encode_component(&challenge),
+        percent_encode_component(&state_nonce),
+    );
+    if let Ok(file) = std::env::var("HALKHATA_OAUTH_URL_FILE") {
+        if !file.is_empty() { let _ = std::fs::write(&file, &auth_url); }
+    }
+    open_system_browser(&auth_url);
+    let accepted = tokio::time::timeout(std::time::Duration::from_secs(120), listener.accept()).await;
+    let (mut stream, _peer) = match accepted {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(e)) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google OAuth loopback accept failed: {e}")),
+        Err(_) => return PosResult::err(PosApiErrorCode::InvalidAmount, "Google OAuth timed out waiting for browser callback"),
+    };
+    let mut buf = vec![0u8; 8192];
+    let n = match stream.read(&mut buf).await {
+        Ok(v) => v,
+        Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google OAuth callback read failed: {e}")),
+    };
+    let request = String::from_utf8_lossy(&buf[..n]).to_string();
+    let request_path = request.split_whitespace().nth(1).unwrap_or("").to_string();
+    let query = request_path.split('?').nth(1).unwrap_or("");
+    let mut code = String::new();
+    let mut callback_state = String::new();
+    let mut oauth_error = String::new();
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            match k {
+                "code" => code = percent_decode_component(v),
+                "state" => callback_state = percent_decode_component(v),
+                "error" => oauth_error = percent_decode_component(v),
+                _ => {}
+            }
+        }
+    }
+    let confirmation = if !oauth_error.is_empty() || code.is_empty() || callback_state != state_nonce {
+        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body>Google Drive connection failed. You can close this tab.</body></html>"
+    } else {
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body>Google Drive connected. You can close this tab and return to Hal-Khata.</body></html>"
+    };
+    let _ = stream.write_all(confirmation.as_bytes()).await;
+    let _ = stream.flush().await;
+    if !oauth_error.is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google OAuth failed: {oauth_error}"));
+    }
+    if callback_state != state_nonce {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google OAuth state mismatch");
+    }
+    if code.is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google OAuth callback missing code");
+    }
+    exchange_oauth_code(state, client_id, &code, &verifier, &redirect_uri, token_url, userinfo_url).await
+}
+
+pub async fn google_drive_complete_code(state: &DbState, code: &str, client_id: Option<&str>, code_verifier: Option<&str>, redirect_uri: Option<&str>) -> PosResult<GoogleDriveStatus> {
+    if code.trim().is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google OAuth code is empty");
+    }
+    let pending = pending_oauth_slot().lock().ok().and_then(|mut slot| slot.take());
+    let settings = match store_settings_get_core(state).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    let resolved_client = client_id.map(|s| s.to_string()).filter(|s| !s.trim().is_empty())
+        .or_else(|| pending.as_ref().map(|p| p.client_id.clone()))
+        .or_else(|| settings.google_client_id.clone())
+        .or_else(google_client_id_from_env);
+    let resolved_client = match resolved_client {
+        Some(v) if !v.trim().is_empty() => v,
+        _ => return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive Client ID not configured"),
+    };
+    let resolved_verifier = code_verifier.map(|s| s.to_string()).filter(|s| !s.trim().is_empty())
+        .or_else(|| pending.as_ref().map(|p| p.verifier.clone()));
+    let resolved_verifier = match resolved_verifier {
+        Some(v) => v,
+        None => return PosResult::err(PosApiErrorCode::InvalidAmount, "Google OAuth verifier not available"),
+    };
+    let resolved_redirect = redirect_uri.map(|s| s.to_string()).filter(|s| !s.trim().is_empty())
+        .or_else(|| pending.as_ref().map(|p| p.redirect_uri.clone()))
+        .unwrap_or_else(|| "com.halkhata.pos:/oauth2redirect".to_string());
+    exchange_oauth_code(state, &resolved_client, code, &resolved_verifier, &resolved_redirect, "https://oauth2.googleapis.com/token", "https://openidconnect.googleapis.com/v1/userinfo").await
+}
+
+pub async fn google_drive_connect(state: &DbState, client_id: &str) -> PosResult<GoogleDriveStatus> {
+    if client_id.trim().is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive Client ID not configured");
+    }
+    // Persist the frontend-supplied client ID so later token refreshes do
+    // not depend on process env vars.
+    let persist = NewStoreSettings {
+        shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
+        printer_type: None, printer_name: None, printer_address: None,
+        paper_width_mm: None, auto_print: None, round_off_mode: None,
+        google_email: None, google_refresh_token: None,
+        google_client_id: Some(client_id.to_string()),
+        clear_printer: None, clear_google_account: None,
+    };
+    match store_settings_update_core(state, persist).await {
+        r if r.ok => {}
+        r => return PosResult { ok: false, value: None, error: r.error },
+    }
+    #[cfg(target_os = "android")]
+    {
+        let (verifier, challenge) = oauth_pkce_pair();
+        let redirect_uri = "com.halkhata.pos:/oauth2redirect";
+        if let Ok(mut slot) = pending_oauth_slot().lock() {
+            *slot = Some(PendingOAuth { client_id: client_id.to_string(), verifier: verifier.clone(), redirect_uri: redirect_uri.to_string() });
+        }
+        let auth_url = format!(
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&code_challenge={}&code_challenge_method=S256",
+            percent_encode_component(client_id),
+            percent_encode_component(redirect_uri),
+            percent_encode_component("https://www.googleapis.com/auth/drive.appdata"),
+            percent_encode_component(&challenge),
+        );
+        if let Ok(file) = std::env::var("HALKHATA_OAUTH_URL_FILE") {
+            if !file.is_empty() { let _ = std::fs::write(&file, &auth_url); }
+        }
+        let settings = match store_settings_get_core(state).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+        PosResult::ok(GoogleDriveStatus {
+            connected: settings.google_refresh_token.is_some(),
+            email: settings.google_email.clone(),
+            last_backup_at: settings.last_drive_backup_at.clone(),
+            last_backup_size_bytes: settings.last_drive_backup_size_bytes,
+        })
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        google_drive_connect_with_endpoints(state, client_id, "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token", "https://openidconnect.googleapis.com/v1/userinfo", "127.0.0.1:0").await
+    }
+}
+
+pub async fn google_drive_disconnect(state: &DbState) -> PosResult<()> {
+    let input = NewStoreSettings {
+        shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
+        printer_type: None, printer_name: None, printer_address: None,
+        paper_width_mm: None, auto_print: None, round_off_mode: None,
+        google_email: None, google_refresh_token: None, google_client_id: None,
+        clear_printer: None, clear_google_account: Some(true),
+    };
+    match store_settings_update_core(state, input).await {
+        r if r.ok => PosResult::ok(()),
+        r => PosResult { ok: false, value: None, error: r.error },
+    }
+}
+
+async fn google_access_token_with_endpoints(state: &DbState, token_url: &str) -> PosResult<String> {
+    let settings = match store_settings_get_core(state).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    let refresh = match &settings.google_refresh_token {
+        Some(v) if !v.trim().is_empty() => v.clone(),
+        _ => return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive not connected"),
+    };
+    let client_id = settings.google_client_id.clone().filter(|v| !v.trim().is_empty())
+        .or_else(google_client_id_from_env);
+    let client_id = match client_id {
+        Some(v) => v,
+        None => return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive Client ID not configured"),
+    };
+    let client = reqwest::Client::new();
+    let resp = client.post(token_url)
+        .form(&[("refresh_token", refresh.as_str()), ("client_id", client_id.as_str()), ("grant_type", "refresh_token")])
+        .send().await;
+    let resp = match resp { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google token refresh failed: {e}")) };
+    if !resp.status().is_success() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google token refresh failed");
+    }
+    let body: serde_json::Value = match resp.json().await { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google token refresh failed: {e}")) };
+    match body.get("access_token").and_then(|v| v.as_str()) {
+        Some(t) => PosResult::ok(t.to_string()),
+        None => PosResult::err(PosApiErrorCode::InvalidAmount, "Google token refresh failed"),
+    }
+}
+
+pub async fn google_access_token(state: &DbState) -> PosResult<String> {
+    google_access_token_with_endpoints(state, "https://oauth2.googleapis.com/token").await
+}
+
+async fn google_drive_backup_now_with_endpoints(state: &DbState, cache_dir: &str, token_url: &str, upload_url: &str) -> PosResult<GoogleDriveBackupInfo> {
+    let settings = match store_settings_get_core(state).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    if settings.google_refresh_token.as_deref().map(|v| v.trim().is_empty()).unwrap_or(true) {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive not connected");
+    }
+    let token = match google_access_token_with_endpoints(state, token_url).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    let artifact = match export_backup_file(state, cache_dir).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    let bytes = match std::fs::read(&artifact.path) { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("backup read failed: {e}")) };
+    let boundary = format!("hal-khata-{}", Uuid::new_v4().simple());
+    let metadata = serde_json::json!({"name": artifact.file_name, "parents": ["appDataFolder"]}).to_string();
+    let mut body: Vec<u8> = Vec::new();
+    body.extend_from_slice(format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n").as_bytes());
+    body.extend_from_slice(format!("--{boundary}\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
+    body.extend_from_slice(&bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let client = reqwest::Client::new();
+    let resp = client.post(upload_url)
+        .bearer_auth(&token)
+        .header("Content-Type", format!("multipart/related; boundary={boundary}"))
+        .body(body)
+        .send().await;
+    let resp = match resp { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google Drive upload failed: {e}")) };
+    if !resp.status().is_success() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive upload failed");
+    }
+    let info_json: serde_json::Value = match resp.json().await { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google Drive upload failed: {e}")) };
+    let file_id = info_json.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if file_id.is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive upload failed");
+    }
+    let now = now_iso();
+    let pool = state.pool_snapshot().await;
+    let _ = sqlx::query("UPDATE store_settings SET last_drive_backup_at=?, last_drive_backup_size_bytes=? WHERE id='1'")
+        .bind(&now).bind(artifact.size_bytes as i64).execute(&pool).await;
+    PosResult::ok(GoogleDriveBackupInfo {
+        file_id,
+        file_name: artifact.file_name.clone(),
+        size_bytes: artifact.size_bytes,
+        created_at: now,
+    })
+}
+
+pub async fn google_drive_backup_now(state: &DbState, cache_dir: &str) -> PosResult<GoogleDriveBackupInfo> {
+    google_drive_backup_now_with_endpoints(state, cache_dir, "https://oauth2.googleapis.com/token", "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart").await
+}
+
+async fn google_drive_list_backups_with_endpoints(state: &DbState, token_url: &str, list_url: &str) -> PosResult<Vec<GoogleDriveBackupInfo>> {
+    let settings = match store_settings_get_core(state).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    if settings.google_refresh_token.as_deref().map(|v| v.trim().is_empty()).unwrap_or(true) {
+        return PosResult::ok(Vec::new());
+    }
+    let token = match google_access_token_with_endpoints(state, token_url).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    let client = reqwest::Client::new();
+    let resp = client.get(list_url)
+        .bearer_auth(&token)
+        .query(&[("q", "'appDataFolder' in parents and trashed = false"), ("fields", "files(id,name,size,createdTime)"), ("orderBy", "createdTime desc")])
+        .send().await;
+    let resp = match resp { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google Drive list failed: {e}")) };
+    if !resp.status().is_success() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive list failed");
+    }
+    let body: serde_json::Value = match resp.json().await { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google Drive list failed: {e}")) };
+    let mut out = Vec::new();
+    if let Some(files) = body.get("files").and_then(|v| v.as_array()) {
+        for f in files {
+            let size: u64 = f.get("size").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()).or_else(|| f.get("size").and_then(|v| v.as_u64())).unwrap_or(0);
+            out.push(GoogleDriveBackupInfo {
+                file_id: f.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                file_name: f.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                size_bytes: size,
+                created_at: f.get("createdTime").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            });
+        }
+    }
+    PosResult::ok(out)
+}
+
+pub async fn google_drive_list_backups(state: &DbState) -> PosResult<Vec<GoogleDriveBackupInfo>> {
+    google_drive_list_backups_with_endpoints(state, "https://oauth2.googleapis.com/token", "https://www.googleapis.com/drive/v3/files").await
+}
+
+async fn google_drive_restore_with_endpoints(state: &DbState, file_id: &str, cache_dir: &str, token_url: &str, download_base: &str) -> PosResult<RestoreResult> {
+    let settings = match store_settings_get_core(state).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    if settings.google_refresh_token.as_deref().map(|v| v.trim().is_empty()).unwrap_or(true) {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive not connected");
+    }
+    if file_id.trim().is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive file id is empty");
+    }
+    let token = match google_access_token_with_endpoints(state, token_url).await { r if r.ok => r.value.unwrap(), r => return PosResult { ok: false, value: None, error: r.error } };
+    let client = reqwest::Client::new();
+    let resp = client.get(format!("{download_base}/{file_id}"))
+        .bearer_auth(&token)
+        .query(&[("alt", "media")])
+        .send().await;
+    let mut resp = match resp { Ok(v) => v, Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google Drive download failed: {e}")) };
+    if !resp.status().is_success() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Google Drive download failed");
+    }
+    // Bounded chunked download: never accumulate more than MAX+1 bytes.
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                bytes.extend_from_slice(&chunk);
+                if bytes.len() > MAX_BACKUP_ARCHIVE_BYTES {
+                    return PosResult::err(PosApiErrorCode::InvalidAmount, "backup archive exceeds size limit");
+                }
+            }
+            Ok(None) => break,
+            Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("Google Drive download failed: {e}")),
+        }
+    }
+    if let Err(e) = std::fs::create_dir_all(cache_dir) {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("backup dir create failed: {e}"));
+    }
+    let dest = Path::new(cache_dir).join(format!("hal-khata-drive-restore-{}.halkhata.gz", Uuid::new_v4().simple()));
+    let dest_str = dest.to_string_lossy().to_string();
+    if let Err(e) = std::fs::write(&dest, &bytes) {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, &format!("backup write failed: {e}"));
+    }
+    let result = restore_backup_file(state, &dest_str).await;
+    let _ = std::fs::remove_file(&dest);
+    result
+}
+
+pub async fn google_drive_restore(state: &DbState, file_id: &str, cache_dir: &str) -> PosResult<RestoreResult> {
+    google_drive_restore_with_endpoints(state, file_id, cache_dir, "https://oauth2.googleapis.com/token", "https://www.googleapis.com/drive/v3/files").await
+}
+
+pub async fn invoice_list_core(state: &DbState) -> PosResult<Vec<Invoice>> {
+    let pool = state.pool_snapshot().await;
+    let ids: Vec<String> = match sqlx::query_scalar("SELECT id FROM invoices ORDER BY created_at DESC, rowid DESC").fetch_all(&pool).await {
+        Ok(v) => v,
+        Err(e) => return db_err(e),
+    };
+    let mut out = Vec::new();
+    for id in ids {
+        match invoice_get_core(state, id).await {
+            r if r.ok => out.push(r.value.unwrap()),
+            r => return PosResult { ok: false, value: None, error: r.error },
+        }
+    }
+    PosResult::ok(out)
+}
+pub async fn invoice_get_core(state: &DbState, id: String) -> PosResult<Invoice> {
+    let pool = state.pool_snapshot().await;
+    #[derive(Debug, FromRow)]
+    struct InvRow { id: String, invoice_no: Option<String>, subtotal_paise: i64, gst_paise: i64, cgst_paise: i64, sgst_paise: i64, total_paise: i64, round_off_paise: i64, discount_paise: i64, payment_mode: String, customer_id: Option<String>, created_at: String }
+    let row = match sqlx::query_as::<_, InvRow>("SELECT id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at FROM invoices WHERE id = ?").bind(&id).fetch_optional(&pool).await {
+        Ok(Some(r)) => r,
+        Ok(None) => return PosResult::err(PosApiErrorCode::NotFound, "Invoice not found"),
+        Err(e) => return db_err(e),
+    };
+    #[derive(Debug, FromRow)]
+    struct ItemRow { product_id: String, qty: f64, unit_price_paise: i64, batch_id: Option<String>, cost_price_paise: Option<i64> }
+    let items = match sqlx::query_as::<_, ItemRow>("SELECT product_id, qty, unit_price_paise, batch_id, cost_price_paise FROM invoice_items WHERE invoice_id = ? ORDER BY rowid").bind(&id).fetch_all(&pool).await {
+        Ok(v) => v.into_iter().map(|r| InvoiceItem { product_id: r.product_id, qty: r.qty, unit_price_paise: r.unit_price_paise, batch_id: r.batch_id, cost_price_paise: r.cost_price_paise }).collect(),
+        Err(e) => return db_err(e),
+    };
+    let pm = match parse_payment_mode(&row.payment_mode) { Ok(m) => m, Err(e) => return from_err(e) };
+    PosResult::ok(Invoice { id: row.id, invoice_no: row.invoice_no.unwrap_or_else(|| "INV-0001".to_string()), items, subtotal_paise: row.subtotal_paise, gst_paise: row.gst_paise, cgst_paise: row.cgst_paise, sgst_paise: row.sgst_paise, total_paise: row.total_paise, round_off_paise: row.round_off_paise, discount_paise: row.discount_paise, payment_mode: pm, customer_id: row.customer_id, created_at: row.created_at })
 }
 
 // ---------- thin #[tauri::command] wrappers ----------
@@ -3177,6 +4353,63 @@ async fn resolve_scan_code(
     Ok(resolve_scan_code_core(&state, &code).await)
 }
 
+#[tauri::command]
+async fn export_backup_file_cmd(app: tauri::AppHandle, dest_dir: String) -> Result<PosResult<BackupArtifact>, String> {
+    let state = app.state::<DbState>(); Ok(export_backup_file(&state, &dest_dir).await)
+}
+#[tauri::command]
+async fn preview_backup_file_cmd(app: tauri::AppHandle, archive_path: String) -> Result<PosResult<BackupPreview>, String> {
+    let state = app.state::<DbState>(); Ok(preview_backup_file(&state, &archive_path).await)
+}
+#[tauri::command]
+async fn restore_backup_file_cmd(app: tauri::AppHandle, archive_path: String) -> Result<PosResult<RestoreResult>, String> {
+    let state = app.state::<DbState>(); Ok(restore_backup_file(&state, &archive_path).await)
+}
+#[tauri::command]
+async fn export_gst_report_csv_cmd(app: tauri::AppHandle, year_month: String, dest_dir: String) -> Result<PosResult<ReportArtifact>, String> {
+    let state = app.state::<DbState>(); Ok(export_gst_report_csv(&state, &year_month, &dest_dir).await)
+}
+#[tauri::command]
+async fn export_khata_statement_csv_cmd(app: tauri::AppHandle, customer_id: Option<String>, dest_dir: String) -> Result<PosResult<ReportArtifact>, String> {
+    let state = app.state::<DbState>(); Ok(export_khata_statement_csv(&state, customer_id.as_deref(), &dest_dir).await)
+}
+#[tauri::command]
+async fn google_drive_connect_cmd(app: tauri::AppHandle, client_id: String) -> Result<PosResult<GoogleDriveStatus>, String> {
+    let state = app.state::<DbState>(); Ok(google_drive_connect(&state, &client_id).await)
+}
+#[tauri::command]
+async fn google_drive_complete_code_cmd(app: tauri::AppHandle, code: String, client_id: Option<String>, code_verifier: Option<String>, redirect_uri: Option<String>) -> Result<PosResult<GoogleDriveStatus>, String> {
+    let state = app.state::<DbState>(); Ok(google_drive_complete_code(&state, &code, client_id.as_deref(), code_verifier.as_deref(), redirect_uri.as_deref()).await)
+}
+#[tauri::command]
+async fn google_drive_disconnect_cmd(app: tauri::AppHandle) -> Result<PosResult<()>, String> {
+    let state = app.state::<DbState>(); Ok(google_drive_disconnect(&state).await)
+}
+#[tauri::command]
+async fn google_drive_backup_now_cmd(app: tauri::AppHandle, cache_dir: String) -> Result<PosResult<GoogleDriveBackupInfo>, String> {
+    let state = app.state::<DbState>(); Ok(google_drive_backup_now(&state, &cache_dir).await)
+}
+#[tauri::command]
+async fn google_drive_list_backups_cmd(app: tauri::AppHandle) -> Result<PosResult<Vec<GoogleDriveBackupInfo>>, String> {
+    let state = app.state::<DbState>(); Ok(google_drive_list_backups(&state).await)
+}
+#[tauri::command]
+async fn google_drive_restore_cmd(app: tauri::AppHandle, file_id: String, cache_dir: String) -> Result<PosResult<RestoreResult>, String> {
+    let state = app.state::<DbState>(); Ok(google_drive_restore(&state, &file_id, &cache_dir).await)
+}
+#[tauri::command]
+async fn insights_summary(app: tauri::AppHandle) -> Result<PosResult<InsightsReport>, String> {
+    let state = app.state::<DbState>(); Ok(insights_summary_core(&state).await)
+}
+#[tauri::command]
+async fn invoice_list(app: tauri::AppHandle) -> Result<PosResult<Vec<Invoice>>, String> {
+    let state = app.state::<DbState>(); Ok(invoice_list_core(&state).await)
+}
+#[tauri::command]
+async fn invoice_get(app: tauri::AppHandle, id: String) -> Result<PosResult<Invoice>, String> {
+    let state = app.state::<DbState>(); Ok(invoice_get_core(&state, id).await)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -3230,7 +4463,21 @@ pub fn run() {
             resolve_scan_code,
             list_printers,
             print_receipt,
-            print_test_receipt
+            print_test_receipt,
+            export_backup_file_cmd,
+            preview_backup_file_cmd,
+            restore_backup_file_cmd,
+            export_gst_report_csv_cmd,
+            export_khata_statement_csv_cmd,
+            google_drive_connect_cmd,
+            google_drive_complete_code_cmd,
+            google_drive_disconnect_cmd,
+            google_drive_backup_now_cmd,
+            google_drive_list_backups_cmd,
+            google_drive_restore_cmd,
+            insights_summary,
+            invoice_list,
+            invoice_get
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -3249,7 +4496,7 @@ mod tests {
     }
 
     async fn cleanup(state: &DbState) {
-        let _ = state.pool.close().await;
+        let _ = state.pool_snapshot().await.close().await;
         let _ = std::fs::remove_file(&state.db_path);
         let _ = std::fs::remove_file(format!("{}-wal", state.db_path.display()));
         let _ = std::fs::remove_file(format!("{}-shm", state.db_path.display()));
@@ -3287,32 +4534,32 @@ mod tests {
     async fn insert_customer(state: &DbState, id: &str, balance: i64) {
         sqlx::query("INSERT INTO customers (id, name, phone, credit_balance_paise, updated_at, device_id) VALUES (?, ?, ?, ?, ?, ?)")
             .bind(id).bind("Test Customer").bind("9000000000").bind(balance).bind(now_iso()).bind(DEVICE_ID)
-            .execute(&state.pool).await.expect("insert customer");
+            .execute(&state.pool_snapshot().await).await.expect("insert customer");
     }
 
     #[test]
     fn migrations_apply_with_pragmas_and_version_cap() {
         run(async {
             let state = init_db(&temp_db("mig")).await.expect("init_db");
-            assert_eq!(MAX_MIGRATION_VERSION, 4);
+            assert_eq!(MAX_MIGRATION_VERSION, 5);
             let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
-                .fetch_one(&state.pool)
+                .fetch_one(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             assert_eq!(fk, 1);
             let jm: String = sqlx::query_scalar("PRAGMA journal_mode")
-                .fetch_one(&state.pool)
+                .fetch_one(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             assert!(jm.eq_ignore_ascii_case("wal"), "journal_mode={jm}");
             let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
-                .fetch_one(&state.pool)
+                .fetch_one(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             assert!(version <= MAX_MIGRATION_VERSION);
-            assert_eq!(version, 4);
+            assert_eq!(version, 5);
             let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != '_sqlx_migrations' ORDER BY name")
-                .fetch_all(&state.pool).await.unwrap();
+                .fetch_all(&state.pool_snapshot().await).await.unwrap();
             assert_eq!(
                 tables,
                 vec![
@@ -3369,6 +4616,12 @@ mod tests {
                         printer_address: None,
                         paper_width_mm: None,
                         auto_print: None,
+                        round_off_mode: None,
+                        google_email: None,
+                        google_refresh_token: None,
+                        google_client_id: None,
+                        clear_printer: None,
+                        clear_google_account: None,
                     },
                 )
                 .await,
@@ -3393,6 +4646,12 @@ mod tests {
                             printer_address: None,
                             paper_width_mm: None,
                             auto_print: None,
+                            round_off_mode: None,
+                            google_email: None,
+                            google_refresh_token: None,
+                            google_client_id: None,
+                            clear_printer: None,
+                            clear_google_account: None,
                         },
                     )
                     .await
@@ -3477,6 +4736,7 @@ mod tests {
                         payment_mode: "cash".into(),
                         discount_paise: None,
                         round_off_paise: None,
+                        round_off_mode: None,
                         customer_id: None,
                     },
                 )
@@ -3550,8 +4810,8 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
 
             // Migration idempotency: re-running on the same pool/file is safe.
-            run_migrations(&state.pool).await.expect("re-run migrations");
-            run_migrations(&state.pool).await.expect("re-run migrations again");
+            run_migrations(&state.pool_snapshot().await).await.expect("re-run migrations");
+            run_migrations(&state.pool_snapshot().await).await.expect("re-run migrations again");
             cleanup(&state).await;
         });
     }
@@ -3565,7 +4825,7 @@ mod tests {
             np.sku = "IDEM-1".into();
             unwrap(product_add_core(&s1, np).await);
             // Close WITHOUT deleting the file: reopen the same DB file.
-            let _ = s1.pool.close().await;
+            let _ = s1.pool_snapshot().await.close().await;
             let s2 = init_db(&path).await.expect("init 2 on same file");
             let products = unwrap(product_list_core(&s2).await);
             assert_eq!(products.len(), 1);
@@ -3654,7 +4914,7 @@ mod tests {
             // products: add/list/get/update/stock_in
             let p = add_ok(&state, "SMOKE-1", 1000, 1200, 10.0).await;
             let adj: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM stock_ledger WHERE product_id=? AND kind='adjustment' AND delta_qty=10.0")
-                .bind(&p.id).fetch_one(&state.pool).await.unwrap();
+                .bind(&p.id).fetch_one(&state.pool_snapshot().await).await.unwrap();
             assert_eq!(adj, 1);
             assert_eq!(unwrap(product_list_core(&state).await).len(), 1);
             assert_eq!(
@@ -3680,7 +4940,7 @@ mod tests {
                 "SELECT COUNT(*) FROM stock_ledger WHERE product_id=? AND kind='purchase'",
             )
             .bind(&p.id)
-            .fetch_one(&state.pool)
+            .fetch_one(&state.pool_snapshot().await)
             .await
             .unwrap();
             assert_eq!(purch, 1);
@@ -3729,6 +4989,7 @@ mod tests {
                         payment_mode: "cash".into(),
                         discount_paise: None,
                         round_off_paise: None,
+                        round_off_mode: None,
                         customer_id: None,
                     },
                 )
@@ -3752,6 +5013,7 @@ mod tests {
                     payment_mode: "credit_khata".into(),
                     discount_paise: None,
                     round_off_paise: None,
+                    round_off_mode: None,
                     customer_id: Some("ghost".into()),
                 },
             )
@@ -3759,13 +5021,13 @@ mod tests {
             assert_eq!(errcode(&bad), PosApiErrorCode::NotFound);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
             let invoices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices")
-                .fetch_one(&state.pool)
+                .fetch_one(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             assert_eq!(invoices, 0);
             let sales: i64 =
                 sqlx::query_scalar("SELECT COUNT(*) FROM stock_ledger WHERE kind='sale'")
-                    .fetch_one(&state.pool)
+                    .fetch_one(&state.pool_snapshot().await)
                     .await
                     .unwrap();
             assert_eq!(sales, 0);
@@ -3775,6 +5037,7 @@ mod tests {
                     payment_mode: "cash".into(),
                     discount_paise: Some(-1),
                     round_off_paise: None,
+                    round_off_mode: None,
                     customer_id: None,
                 },
             )
@@ -3797,6 +5060,7 @@ mod tests {
                     payment_mode: "cash".into(),
                     discount_paise: None,
                     round_off_paise: None,
+                    round_off_mode: None,
                     customer_id: Some("ghost".into()),
                 },
             )
@@ -3804,7 +5068,7 @@ mod tests {
             assert_eq!(errcode(&bad), PosApiErrorCode::NotFound);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
             let invoices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices")
-                .fetch_one(&state.pool)
+                .fetch_one(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             assert_eq!(invoices, 0);
@@ -3814,6 +5078,7 @@ mod tests {
                     payment_mode: "upi".into(),
                     discount_paise: None,
                     round_off_paise: None,
+                    round_off_mode: None,
                     customer_id: Some("ghost2".into()),
                 },
             )
@@ -3821,7 +5086,7 @@ mod tests {
             assert_eq!(errcode(&bad2), PosApiErrorCode::NotFound);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
             let invoices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices")
-                .fetch_one(&state.pool)
+                .fetch_one(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             assert_eq!(invoices, 0);
@@ -3951,6 +5216,7 @@ mod tests {
                             payment_mode: "cash".into(),
                             discount_paise: None,
                             round_off_paise: None,
+                            round_off_mode: None,
                             customer_id: None
                         }
                     )
@@ -3971,6 +5237,7 @@ mod tests {
                             payment_mode: "card".into(),
                             discount_paise: None,
                             round_off_paise: None,
+                            round_off_mode: None,
                             customer_id: None
                         }
                     )
@@ -3986,6 +5253,7 @@ mod tests {
                             payment_mode: "credit_khata".into(),
                             discount_paise: None,
                             round_off_paise: None,
+                            round_off_mode: None,
                             customer_id: None
                         }
                     )
@@ -4022,7 +5290,7 @@ mod tests {
             // cart cap = 200 (seed 201 products directly, then drive cart_add)
             let state = init_db(&temp_db("capcart")).await.expect("init_db");
             {
-                let mut tx = state.pool.begin().await.unwrap();
+                let mut tx = state.pool_snapshot().await.begin().await.unwrap();
                 for i in 0..201 {
                     sqlx::query("INSERT INTO products (id, name, sku, unit, unit_price_paise, mrp_paise, gst_rate_bps, stock_qty, low_threshold, cost_paise, updated_at, device_id) VALUES (?, ?, ?, 'pcs', 100, 100, 0, 10, 0, 50, ?, ?)")
                         .bind(format!("cap-{i}")).bind(format!("Cap {i}")).bind(format!("CAP-{i}"))
@@ -4050,7 +5318,7 @@ mod tests {
             // products cap = 10000 (seed 9999 directly, addProduct reaches cap)
             let state = init_db(&temp_db("capprod")).await.expect("init_db");
             {
-                let mut tx = state.pool.begin().await.unwrap();
+                let mut tx = state.pool_snapshot().await.begin().await.unwrap();
                 for i in 0..9999 {
                     sqlx::query("INSERT INTO products (id, name, sku, unit, unit_price_paise, mrp_paise, gst_rate_bps, stock_qty, low_threshold, cost_paise, updated_at, device_id) VALUES (?, ?, ?, 'pcs', 100, 100, 0, 1, 0, 50, ?, ?)")
                         .bind(format!("seed-{i}")).bind(format!("Seed {i}")).bind(format!("SEED-{i}"))
@@ -4088,6 +5356,7 @@ mod tests {
                         payment_mode: "cash".into(),
                         discount_paise: Some(1165),
                         round_off_paise: Some(-99),
+                        round_off_mode: None,
                         customer_id: Some("par-cust".into()),
                     },
                 )
@@ -4111,7 +5380,7 @@ mod tests {
                 "SELECT COUNT(*) FROM stock_ledger WHERE kind='sale' AND ref_id=?",
             )
             .bind(&inv.id)
-            .fetch_one(&state.pool)
+            .fetch_one(&state.pool_snapshot().await)
             .await
             .unwrap();
             assert_eq!(sales, 3);
@@ -4124,6 +5393,7 @@ mod tests {
                         payment_mode: "credit_khata".into(),
                         discount_paise: None,
                         round_off_paise: Some(0),
+                        round_off_mode: None,
                         customer_id: Some("par-cust".into()),
                     },
                 )
@@ -4160,6 +5430,7 @@ mod tests {
                         payment_mode: "cash".into(),
                         discount_paise: None,
                         round_off_paise: None,
+                        round_off_mode: None,
                         customer_id: None,
                     },
                 )
@@ -4180,6 +5451,7 @@ mod tests {
                         payment_mode: "cash".into(),
                         discount_paise: None,
                         round_off_paise: None,
+                        round_off_mode: None,
                         customer_id: None,
                     },
                 )
@@ -4217,12 +5489,12 @@ mod tests {
             // Restore integrity against the bundled SQLite version.
             let restored = init_db(&dest).await.expect("open backup");
             let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
-                .fetch_one(&restored.pool)
+                .fetch_one(&restored.pool_snapshot().await)
                 .await
                 .unwrap();
             assert_eq!(integrity, "ok");
             let version: String = sqlx::query_scalar("SELECT sqlite_version()")
-                .fetch_one(&restored.pool)
+                .fetch_one(&restored.pool_snapshot().await)
                 .await
                 .unwrap();
             assert!(!version.is_empty());
@@ -4241,7 +5513,7 @@ mod tests {
             let p = unwrap(product_add_core(&mem, new_product("MEM-1", 100, 0, 5.0)).await);
             assert_eq!(unwrap(product_list_core(&mem).await).len(), 1);
             {
-                let mut conn = mem.pool.acquire().await.unwrap();
+                let mut conn = mem.pool_snapshot().await.acquire().await.unwrap();
                 let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
                     .fetch_one(&mut *conn)
                     .await
@@ -4260,8 +5532,8 @@ mod tests {
             );
             // File-backed: two simultaneously-acquired pooled connections both have FK ON.
             let state = init_db(&temp_db("fkpool")).await.expect("init file db");
-            let mut c1 = state.pool.acquire().await.unwrap();
-            let mut c2 = state.pool.acquire().await.unwrap();
+            let mut c1 = state.pool_snapshot().await.acquire().await.unwrap();
+            let mut c2 = state.pool_snapshot().await.acquire().await.unwrap();
             for c in [&mut *c1, &mut *c2] {
                 let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
                     .fetch_one(&mut *c)
@@ -4341,6 +5613,7 @@ mod tests {
                         payment_mode: "cash".into(),
                         discount_paise: None,
                         round_off_paise: None,
+                        round_off_mode: Some("off".to_string()),
                         customer_id: None,
                     },
                 )
@@ -4376,13 +5649,13 @@ mod tests {
             let state = init_db(&temp_db("rb-add")).await.expect("init_db");
             // Force the paired ledger write to fail after the product INSERT.
             sqlx::query("DROP TABLE stock_ledger")
-                .execute(&state.pool)
+                .execute(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             let bad = product_add_core(&state, new_product("RB-ADD", 1000, 0, 5.0)).await;
             assert!(!bad.ok, "product_add must surface the ledger failure");
             let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM products")
-                .fetch_one(&state.pool)
+                .fetch_one(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             assert_eq!(count, 0, "product row must roll back with the ledger");
@@ -4396,14 +5669,14 @@ mod tests {
             let state = init_db(&temp_db("rb-stock")).await.expect("init_db");
             let p = add_ok(&state, "RB-STK", 1000, 0, 5.0).await;
             sqlx::query("DROP TABLE stock_ledger")
-                .execute(&state.pool)
+                .execute(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             let bad = stock_in_core(&state, p.id.clone(), 3.0).await;
             assert!(!bad.ok, "stock_in must surface the ledger failure");
             let stock: f64 = sqlx::query_scalar("SELECT stock_qty FROM products WHERE id = ?")
                 .bind(&p.id)
-                .fetch_one(&state.pool)
+                .fetch_one(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             assert_eq!(
@@ -4444,6 +5717,7 @@ mod tests {
                     payment_mode: "cash".into(),
                     discount_paise: None,
                     round_off_paise: None,
+                    round_off_mode: None,
                     customer_id: None,
                 },
             )
@@ -4451,7 +5725,7 @@ mod tests {
             assert_eq!(errcode(&bad), PosApiErrorCode::InvalidQty);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
             let invoices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices")
-                .fetch_one(&state.pool)
+                .fetch_one(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             assert_eq!(invoices, 0);
@@ -4473,6 +5747,7 @@ mod tests {
                     payment_mode: "cash".into(),
                     discount_paise: None,
                     round_off_paise: None,
+                    round_off_mode: None,
                     customer_id: None,
                 },
             )
@@ -4480,7 +5755,7 @@ mod tests {
             assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 2);
             let invoices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices")
-                .fetch_one(&state.pool)
+                .fetch_one(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             assert_eq!(invoices, 0);
@@ -4506,7 +5781,7 @@ mod tests {
             // Hold + recall must preserve batch_id AND cost_price_paise.
             let batch_cost = batches[0].cost_price_paise;
             sqlx::query("UPDATE cart_items SET cost_price_paise = ? WHERE product_id = ?")
-                .bind(batch_cost).bind(&prod.id).execute(&state.pool).await.expect("set cost");
+                .bind(batch_cost).bind(&prod.id).execute(&state.pool_snapshot().await).await.expect("set cost");
             let held = unwrap(held_bill_hold_core(&state, "Locked".into(), None).await);
             assert_eq!(held.items[0].batch_id.as_deref(), Some(bid.as_str()));
             assert_eq!(held.items[0].cost_price_paise, Some(batch_cost));
@@ -4530,12 +5805,24 @@ mod tests {
                 shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
                 printer_type: Some("wifi".into()), printer_name: None, printer_address: None,
                 paper_width_mm: None, auto_print: None,
+                round_off_mode: None,
+                google_email: None,
+                google_refresh_token: None,
+                google_client_id: None,
+                clear_printer: None,
+                clear_google_account: None,
             }).await;
             assert_eq!(errcode(&bad_type), PosApiErrorCode::InvalidAmount);
             let bad_width = store_settings_update_core(&state, NewStoreSettings {
                 shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
                 printer_type: None, printer_name: None, printer_address: None,
                 paper_width_mm: Some(99), auto_print: None,
+                round_off_mode: None,
+                google_email: None,
+                google_refresh_token: None,
+                google_client_id: None,
+                clear_printer: None,
+                clear_google_account: None,
             }).await;
             assert_eq!(errcode(&bad_width), PosApiErrorCode::InvalidAmount);
             // printer_address shell/flag injection + over-length (sanitized seam).
@@ -4545,25 +5832,31 @@ mod tests {
                     printer_type: Some("usb".into()), printer_name: None,
                     printer_address: Some(bad_addr.to_string()),
                     paper_width_mm: None, auto_print: None,
+                    round_off_mode: None,
+                    google_email: None,
+                    google_refresh_token: None,
+                    google_client_id: None,
+                    clear_printer: None,
+                    clear_google_account: None,
                 }).await;
                 assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount, "addr={bad_addr}");
             }
             // (b) Migration 0004 triggers abort invalid direct-SQL updates.
             let r1 = sqlx::query("UPDATE store_settings SET paper_width_mm = 99 WHERE id = '1'")
-                .execute(&state.pool).await;
+                .execute(&state.pool_snapshot().await).await;
             assert!(r1.is_err(), "paper_width trigger must abort");
             let r2 = sqlx::query("UPDATE store_settings SET printer_type = 'wifi' WHERE id = '1'")
-                .execute(&state.pool).await;
+                .execute(&state.pool_snapshot().await).await;
             assert!(r2.is_err(), "printer_type trigger must abort");
             // Valid direct update still works.
             sqlx::query("UPDATE store_settings SET paper_width_mm = 80, printer_type = 'usb' WHERE id = '1'")
-                .execute(&state.pool).await.expect("valid update");
+                .execute(&state.pool_snapshot().await).await.expect("valid update");
             let cur = unwrap(store_settings_get_core(&state).await);
             assert_eq!(cur.paper_width_mm, 80);
             assert_eq!(cur.printer_type, "usb");
             // Reset to unconfigured for (c).
             sqlx::query("UPDATE store_settings SET printer_type = 'none', printer_address = '' WHERE id = '1'")
-                .execute(&state.pool).await.expect("reset unconfigured");
+                .execute(&state.pool_snapshot().await).await.expect("reset unconfigured");
             // (c) print cores return PrinterNotConfigured when printer_type == "none".
             assert_eq!(
                 errcode(&print_receipt_core(&state, "missing-invoice").await),
@@ -4622,7 +5915,7 @@ mod tests {
         let mut settings = StoreSettings {
             id: "1".into(), shop_name: "S".into(), upi_id: None, phone: None, address: None,
             gstin: None, updated_at: "t".into(), printer_type: "none".into(),
-            printer_name: String::new(), printer_address: String::new(), paper_width_mm: 58, auto_print: true,
+            printer_name: String::new(), printer_address: String::new(), paper_width_mm: 58, auto_print: true, round_off_mode: "customer".into(), google_email: None, google_refresh_token: None, google_client_id: None, last_drive_backup_at: None, last_drive_backup_size_bytes: None,
         };
         let p = auto_print_payload(&settings, PosResult::err(PosApiErrorCode::PrinterNotConfigured, "x"));
         assert!(!p.success);
@@ -4914,6 +6207,7 @@ mod tests {
                 "customerId",
                 "discountPaise",
                 "paymentMode",
+                "roundOffMode",
                 "roundOffPaise"
             ]
         );
@@ -4991,7 +6285,7 @@ mod tests {
                 "SELECT COUNT(*) FROM stock_ledger WHERE product_id = ?",
             )
             .bind(&p.id)
-            .fetch_one(&state.pool)
+            .fetch_one(&state.pool_snapshot().await)
             .await
             .unwrap();
             assert_eq!(count, 1);
@@ -5013,7 +6307,7 @@ mod tests {
                 "SELECT delta_qty FROM stock_ledger WHERE product_id = ? AND kind = 'adjustment' ORDER BY rowid DESC LIMIT 1",
             )
             .bind(&p.id)
-            .fetch_one(&state.pool)
+            .fetch_one(&state.pool_snapshot().await)
             .await
             .unwrap();
             assert_eq!(pos_delta, 7.5);
@@ -5035,14 +6329,14 @@ mod tests {
                 "SELECT delta_qty FROM stock_ledger WHERE product_id = ? AND kind = 'adjustment' ORDER BY rowid DESC LIMIT 1",
             )
             .bind(&p.id)
-            .fetch_one(&state.pool)
+            .fetch_one(&state.pool_snapshot().await)
             .await
             .unwrap();
             assert_eq!(neg_delta, -5.5);
 
             // Ledger failure rolls back the product update atomically.
             sqlx::query("DROP TABLE stock_ledger")
-                .execute(&state.pool)
+                .execute(&state.pool_snapshot().await)
                 .await
                 .unwrap();
             let bad = product_update_core(
@@ -5081,6 +6375,7 @@ mod tests {
                         payment_mode: "cash".into(),
                         discount_paise: None,
                         round_off_paise: None,
+                        round_off_mode: None,
                         customer_id: None,
                     },
                 )
@@ -5101,6 +6396,7 @@ mod tests {
                         payment_mode: "cash".into(),
                         discount_paise: None,
                         round_off_paise: None,
+                        round_off_mode: None,
                         customer_id: None,
                     },
                 )
@@ -5129,6 +6425,7 @@ mod tests {
                             payment_mode: "cash".into(),
                             discount_paise: None,
                             round_off_paise: None,
+                            round_off_mode: None,
                             customer_id: None,
                         },
                     )
@@ -5162,7 +6459,7 @@ mod tests {
                 "SELECT COUNT(*) FROM stock_ledger WHERE product_id = ? AND kind = 'purchase'",
             )
             .bind(&p.id)
-            .fetch_one(&state.pool)
+            .fetch_one(&state.pool_snapshot().await)
             .await
             .unwrap();
             assert_eq!(purchases, 0);
@@ -5201,7 +6498,7 @@ mod tests {
             // Simulate a corrupt non-finite qty already in cart_items (SQLite 1e999 -> +Inf).
             sqlx::query("UPDATE cart_items SET qty = 1e999 WHERE product_id = ?")
                 .bind(&p.id)
-                .execute(&state.pool)
+                .execute(&state.pool_snapshot().await)
                 .await
                 .unwrap();
 
@@ -5223,7 +6520,7 @@ mod tests {
             // serializes check+insert, so exactly 200 succeed, 10 get max_cart_items.
             let state = Arc::new(init_db(&temp_db("capatomic")).await.expect("init_db"));
             {
-                let mut tx = state.pool.begin().await.unwrap();
+                let mut tx = state.pool_snapshot().await.begin().await.unwrap();
                 for i in 0..210 {
                     sqlx::query("INSERT INTO products (id, name, sku, unit, unit_price_paise, mrp_paise, gst_rate_bps, stock_qty, low_threshold, cost_paise, updated_at, device_id) VALUES (?, ?, ?, 'pcs', 100, 100, 0, 10, 0, 50, ?, ?)")
                         .bind(format!("cc-{i}")).bind(format!("CC {i}")).bind(format!("CC-{i}"))
@@ -5260,7 +6557,7 @@ mod tests {
                 unwrap(held_bill_hold_core(&state, format!("pre-{i}"), None).await);
             }
             {
-                let mut tx = state.pool.begin().await.unwrap();
+                let mut tx = state.pool_snapshot().await.begin().await.unwrap();
                 for i in 0..4 {
                     sqlx::query("INSERT INTO products (id, name, sku, unit, unit_price_paise, mrp_paise, gst_rate_bps, stock_qty, low_threshold, cost_paise, updated_at, device_id) VALUES (?, ?, ?, 'pcs', 100, 100, 0, 10, 0, 50, ?, ?)")
                         .bind(format!("ch-{i}")).bind(format!("CH {i}")).bind(format!("CH-{i}"))
@@ -5307,10 +6604,11 @@ mod tests {
             }
             let bad = checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: None, round_off_paise: None, customer_id: None,
+                round_off_mode: None,
             }).await;
             assert_eq!(errcode(&bad), PosApiErrorCode::NotFound);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
-            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices").fetch_one(&state.pool).await.unwrap();
+            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices").fetch_one(&state.pool_snapshot().await).await.unwrap();
             assert_eq!(n, 0);
             cleanup(&state).await;
 
@@ -5319,14 +6617,15 @@ mod tests {
             insert_customer(&state, "pre-cust", 0).await;
             let p = add_ok(&state, "PRE-2", 1000, 0, 10.0).await;
             unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
-            sqlx::query("DELETE FROM customers WHERE id = ?").bind("pre-cust").execute(&state.pool).await.unwrap();
+            sqlx::query("DELETE FROM customers WHERE id = ?").bind("pre-cust").execute(&state.pool_snapshot().await).await.unwrap();
             let bad = checkout_core(&state, CheckoutInput {
                 payment_mode: "credit_khata".into(), discount_paise: None, round_off_paise: None,
+                round_off_mode: None,
                 customer_id: Some("pre-cust".into()),
             }).await;
             assert_eq!(errcode(&bad), PosApiErrorCode::NotFound);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
-            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices").fetch_one(&state.pool).await.unwrap();
+            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices").fetch_one(&state.pool_snapshot().await).await.unwrap();
             assert_eq!(n, 0);
             cleanup(&state).await;
         });
@@ -5357,7 +6656,7 @@ mod tests {
             // stock_in_core accepts no barcode and persists normalize_barcode:
             // a legacy '' written directly must not survive a restock.
             sqlx::query("UPDATE products SET barcode = '' WHERE id = ?")
-                .bind(&a.id).execute(&state.pool).await.unwrap();
+                .bind(&a.id).execute(&state.pool_snapshot().await).await.unwrap();
             let restocked = unwrap(stock_in_core(&state, a.id.clone(), 1.0).await);
             assert_eq!(restocked.barcode, None);
 
@@ -5365,6 +6664,7 @@ mod tests {
             unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
             let inv = unwrap(checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: Some(100), round_off_paise: Some(50), customer_id: None,
+                round_off_mode: None,
             }).await);
             assert_eq!(inv.subtotal_paise, 10000);
             assert_eq!(inv.total_paise, 10000 - 100 + 50);
@@ -5376,6 +6676,7 @@ mod tests {
                 unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
                 let bad = checkout_core(&state, CheckoutInput {
                     payment_mode: "cash".into(), discount_paise: None, round_off_paise: Some(ro), customer_id: None,
+                    round_off_mode: None,
                 }).await;
                 assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount, "roundOff {ro}");
                 unwrap(cart_clear_core(&state).await);
@@ -5384,6 +6685,7 @@ mod tests {
                 unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
                 let ok_inv = unwrap(checkout_core(&state, CheckoutInput {
                     payment_mode: "cash".into(), discount_paise: None, round_off_paise: Some(ro), customer_id: None,
+                    round_off_mode: None,
                 }).await);
                 assert_eq!(ok_inv.total_paise, 10000 + ro);
             }
@@ -5392,10 +6694,12 @@ mod tests {
             unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
             let bad = checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: Some(10001), round_off_paise: None, customer_id: None,
+                round_off_mode: None,
             }).await;
             assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount);
             let bad = checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: Some(10000), round_off_paise: Some(-99), customer_id: None,
+                round_off_mode: None,
             }).await;
             assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
@@ -5462,14 +6766,336 @@ mod tests {
             np.barcode = Some("  ".into());
             let p = unwrap(product_add_core(&state, np).await);
             assert_eq!(p.barcode, None);
-            run_migrations(&state.pool).await.expect("re-run migrations");
-            run_migrations(&state.pool).await.expect("re-run migrations again");
+            run_migrations(&state.pool_snapshot().await).await.expect("re-run migrations");
+            run_migrations(&state.pool_snapshot().await).await.expect("re-run migrations again");
             let empty: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM products WHERE barcode = ''")
-                .fetch_one(&state.pool).await.unwrap();
+                .fetch_one(&state.pool_snapshot().await).await.unwrap();
             assert_eq!(empty, 0);
             let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
-                .fetch_one(&state.pool).await.unwrap();
-            assert_eq!(version, 4);
+                .fetch_one(&state.pool_snapshot().await).await.unwrap();
+            assert_eq!(version, 5);
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b05_roundoff_backup_restore_reports_and_google_airlocks() {
+        run(async {
+            let state = init_db(&temp_db("b05")).await.expect("init_db");
+            let prod = add_ok(&state, "B05-1", 1050, 0, 100.0).await;
+            // customer mode: 1050 -> 1000 (-50)
+            unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
+            let inv = unwrap(checkout_core(&state, CheckoutInput {
+                payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
+                round_off_mode: Some("customer".into()), customer_id: None,
+            }).await);
+            assert_eq!((inv.round_off_paise, inv.total_paise), (-50, 1000));
+            // shop mode: 1050 -> 1100 (+50)
+            unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
+            let inv = unwrap(checkout_core(&state, CheckoutInput {
+                payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
+                round_off_mode: Some("shop".into()), customer_id: None,
+            }).await);
+            assert_eq!((inv.round_off_paise, inv.total_paise), (50, 1100));
+            // persisted settings fallback (mode None, paise None)
+            let upd = unwrap(store_settings_update_core(&state, NewStoreSettings {
+                shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
+                printer_type: None, printer_name: None, printer_address: None, paper_width_mm: None,
+                auto_print: None, round_off_mode: Some("shop".into()),
+                google_email: None, google_refresh_token: None, clear_printer: None, clear_google_account: None,
+                google_client_id: None,
+            }).await);
+            assert_eq!(upd.round_off_mode, "shop");
+            unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
+            let inv = unwrap(checkout_core(&state, CheckoutInput {
+                payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
+                round_off_mode: None, customer_id: None,
+            }).await);
+            assert_eq!(inv.total_paise, 1100);
+            // invalid mode -> InvalidAmount, cart preserved
+            unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
+            let bad = checkout_core(&state, CheckoutInput {
+                payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
+                round_off_mode: Some("bogus".into()), customer_id: None,
+            }).await;
+            assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount);
+            unwrap(cart_clear_core(&state).await);
+            // backup -> preview -> restore roundtrip
+            let dir = std::env::temp_dir().join(format!("hal-b05-{}", Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let dir_s = dir.to_string_lossy().to_string();
+            let artifact = unwrap(export_backup_file(&state, &dir_s).await);
+            assert!(Path::new(&artifact.path).exists());
+            assert_eq!(artifact.sha256.len(), 64);
+            let preview = unwrap(preview_backup_file(&state, &artifact.path).await);
+            assert!(preview.valid && preview.magic_ok && preview.sha256_ok);
+            assert_eq!(preview.invoice_count, 3);
+            let _extra = add_ok(&state, "B05-2", 2000, 0, 5.0).await;
+            let restored = unwrap(restore_backup_file(&state, &artifact.path).await);
+            assert!(restored.restored);
+            assert_eq!(restored.invoice_count, 3);
+            assert_eq!(unwrap(product_list_core(&state).await).len(), 1);
+            // corrupt backup -> typed error
+            let corrupt = dir.join("corrupt.halkhata.gz");
+            std::fs::write(&corrupt, b"not a backup").unwrap();
+            assert_eq!(errcode(&preview_backup_file(&state, corrupt.to_str().unwrap()).await), PosApiErrorCode::InvalidAmount);
+            // GST + Khata reports
+            let ym = now_iso()[..7].to_string();
+            let gst = unwrap(export_gst_report_csv(&state, &ym, &dir_s).await);
+            assert_eq!(gst.record_count, 3);
+            assert!(Path::new(&gst.path).exists());
+            assert!(std::fs::read_to_string(&gst.path).unwrap().contains("Invoice No,Date,Customer,GSTIN,Taxable Value,CGST,SGST,Total"));
+            assert_eq!(errcode(&export_gst_report_csv(&state, "2026-13", &dir_s).await), PosApiErrorCode::InvalidAmount);
+            assert_eq!(errcode(&export_khata_statement_csv(&state, Some("ghost-b05"), &dir_s).await), PosApiErrorCode::NotFound);
+            let khata = unwrap(export_khata_statement_csv(&state, None, &dir_s).await);
+            assert!(Path::new(&khata.path).exists());
+            // insights summary + google empty client id
+            let summary = unwrap(insights_summary_core(&state).await);
+            assert_eq!(summary.items.len(), 1);
+            assert_eq!(summary.expected_revenue_paise, 3150);
+            let gerr = google_drive_connect(&state, "  ").await;
+            assert_eq!(errcode(&gerr), PosApiErrorCode::InvalidAmount);
+            assert!(gerr.error.unwrap().message.contains("Google Drive Client ID not configured"));
+            let _ = std::fs::remove_dir_all(&dir);
+            cleanup(&state).await;
+        });
+    }
+
+    fn start_mock_google_server(backup_holder: std::sync::Arc<std::sync::Mutex<Vec<u8>>>) -> String {
+        use std::io::{BufRead, BufReader, Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("mock google bind");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = match stream { Ok(s) => s, Err(_) => continue };
+                let mut reader = match stream.try_clone() { Ok(s) => BufReader::new(s), Err(_) => continue };
+                let mut request_line = String::new();
+                if reader.read_line(&mut request_line).is_err() { continue; }
+                let mut content_length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    match reader.read_line(&mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            if line == "\r\n" || line == "\n" { break; }
+                            let lower = line.to_lowercase();
+                            if let Some(v) = lower.strip_prefix("content-length:") {
+                                content_length = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                }
+                let mut body = vec![0u8; content_length];
+                let _ = reader.read_exact(&mut body);
+                let body_s = String::from_utf8_lossy(&body).to_string();
+                let (ctype, payload): (&str, Vec<u8>) = if request_line.starts_with("POST /token") {
+                    if body_s.contains("authorization_code") {
+                        ("application/json", br#"{"access_token":"mock-access-token","refresh_token":"mock-refresh-token","token_type":"Bearer"}"#.to_vec())
+                    } else {
+                        ("application/json", br#"{"access_token":"mock-access-token","token_type":"Bearer"}"#.to_vec())
+                    }
+                } else if request_line.starts_with("GET /userinfo") {
+                    ("application/json", br#"{"email":"mock.user@gmail.com","sub":"123"}"#.to_vec())
+                } else if request_line.starts_with("POST /upload") {
+                    ("application/json", br#"{"id":"mock-file-1","name":"hal-khata-backup-mock.halkhata.gz"}"#.to_vec())
+                } else if request_line.starts_with("GET /files/mock-file-1") {
+                    ("application/octet-stream", backup_holder.lock().unwrap().clone())
+                } else if request_line.starts_with("GET /files") {
+                    let size = backup_holder.lock().unwrap().len();
+                    ("application/json", format!(r#"{{"files":[{{"id":"mock-file-1","name":"hal-khata-backup-mock.halkhata.gz","size":"{size}","createdTime":"2026-12-13T00:00:00Z"}}]}}"#).into_bytes())
+                } else {
+                    ("text/plain", b"not found".to_vec())
+                };
+                let status = if request_line.starts_with("GET /nope") { "404 Not Found" } else { "200 OK" };
+                let resp = format!("HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", payload.len());
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.write_all(&payload);
+                let _ = stream.flush();
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    fn percent_decode_str(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("00");
+                if let Ok(v) = u8::from_str_radix(hex, 16) { out.push(v); i += 3; continue; }
+            }
+            if bytes[i] == b'+' { out.push(b' '); } else { out.push(bytes[i]); }
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).to_string()
+    }
+
+    #[test]
+    fn b05_oauth_loopback_and_drive_mock_flow() {
+        run(async {
+            let state = init_db(&temp_db("b05-oauth")).await.expect("init_db");
+            let holder = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let base = start_mock_google_server(holder.clone());
+            let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let loop_port = probe.local_addr().unwrap().port();
+            drop(probe);
+            let bind_addr = format!("127.0.0.1:{loop_port}");
+            let url_file = std::env::temp_dir().join(format!("hal-oauth-url-{}.txt", Uuid::new_v4()));
+            unsafe { std::env::set_var("HALKHATA_OAUTH_URL_FILE", url_file.to_string_lossy().to_string()) }
+            let state2 = state.clone();
+            let base2 = base.clone();
+            let bind2 = bind_addr.clone();
+            let handle = tauri::async_runtime::spawn(async move {
+                google_drive_connect_with_endpoints(&state2, "mock-client-id", &format!("{base2}/auth"), &format!("{base2}/token"), &format!("{base2}/userinfo"), &bind2).await
+            });
+            let mut auth_url = String::new();
+            for _ in 0..100 {
+                if let Ok(s) = std::fs::read_to_string(&url_file) { if !s.is_empty() { auth_url = s; break; } }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            assert!(!auth_url.is_empty(), "oauth helper must expose auth url for browser");
+            let get_param = |u: &str, k: &str| -> String {
+                let query = u.split('?').nth(1).unwrap_or("");
+                for pair in query.split('&') {
+                    if let Some((kk, vv)) = pair.split_once('=') {
+                        if kk == k { return percent_decode_str(vv); }
+                    }
+                }
+                String::new()
+            };
+            let redirect = get_param(&auth_url, "redirect_uri");
+            let state_param = get_param(&auth_url, "state");
+            assert!(redirect.contains("/oauth/callback"), "redirect_uri={redirect}");
+            assert!(!state_param.is_empty());
+            let redirect_t = redirect.clone();
+            let state_t = state_param.clone();
+            std::thread::spawn(move || {
+                use std::io::{Read as _, Write as _};
+                let hostport = redirect_t.trim_start_matches("http://").split('/').next().unwrap_or("").to_string();
+                if let Ok(mut s) = std::net::TcpStream::connect(&hostport) {
+                    let req = format!("GET /oauth/callback?code=mock-auth-code&state={state_t} HTTP/1.1\r\nHost: {hostport}\r\nConnection: close\r\n\r\n");
+                    let _ = s.write_all(req.as_bytes());
+                    let mut buf = vec![0u8; 4096];
+                    let _ = s.read(&mut buf);
+                }
+            });
+            let status = handle.await.expect("oauth task").value.expect("oauth status ok");
+            assert!(status.connected);
+            assert_eq!(status.email.as_deref(), Some("mock.user@gmail.com"));
+            let settings = unwrap(store_settings_get_core(&state).await);
+            assert_eq!(settings.google_client_id.as_deref(), Some("mock-client-id"));
+            assert_eq!(settings.google_refresh_token.as_deref(), Some("mock-refresh-token"));
+            assert_eq!(settings.google_email.as_deref(), Some("mock.user@gmail.com"));
+            unsafe { std::env::remove_var("HALKHATA_OAUTH_URL_FILE") }
+            let _ = std::fs::remove_file(&url_file);
+            // Drive upload/list/download-restore against mock server.
+            let cache = std::env::temp_dir().join(format!("hal-b05-drive-{}", Uuid::new_v4()));
+            std::fs::create_dir_all(&cache).unwrap();
+            let cache_s = cache.to_string_lossy().to_string();
+            let token_url = format!("{base}/token");
+            let info = unwrap(google_drive_backup_now_with_endpoints(&state, &cache_s, &token_url, &format!("{base}/upload?uploadType=multipart")).await);
+            assert_eq!(info.file_id, "mock-file-1");
+            let list = unwrap(google_drive_list_backups_with_endpoints(&state, &token_url, &format!("{base}/files")).await);
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].file_id, "mock-file-1");
+            let artifact = unwrap(export_backup_file(&state, &cache_s).await);
+            *holder.lock().unwrap() = std::fs::read(&artifact.path).unwrap();
+            let before = unwrap(product_list_core(&state).await).len();
+            let _extra = add_ok(&state, "B05-DRIVE", 1000, 0, 1.0).await;
+            assert_eq!(unwrap(product_list_core(&state).await).len(), before + 1);
+            let restored = unwrap(google_drive_restore_with_endpoints(&state, "mock-file-1", &cache_s, &token_url, &format!("{base}/files")).await);
+            assert!(restored.restored);
+            assert_eq!(unwrap(product_list_core(&state).await).len(), before);
+            let leftovers: Vec<_> = std::fs::read_dir(&cache).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().contains("hal-khata-drive-restore")).collect();
+            assert!(leftovers.is_empty(), "downloaded temp backup must be deleted: {leftovers:?}");
+            let _ = std::fs::remove_dir_all(&cache);
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b05_clear_printer_persists_auto_print_false() {
+        run(async {
+            let state = init_db(&temp_db("b05-clear-printer")).await.expect("init_db");
+            let _ = unwrap(store_settings_get_core(&state).await);
+            let set = unwrap(store_settings_update_core(&state, NewStoreSettings {
+                shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
+                printer_type: Some("usb".into()), printer_name: Some("P".into()), printer_address: Some("/dev/ttyUSB0".into()),
+                paper_width_mm: Some(80), auto_print: Some(true), round_off_mode: None,
+                google_email: None, google_refresh_token: None, google_client_id: None,
+                clear_printer: None, clear_google_account: None,
+            }).await);
+            assert!(set.auto_print);
+            let cleared = unwrap(store_settings_update_core(&state, NewStoreSettings {
+                shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
+                printer_type: None, printer_name: None, printer_address: None,
+                paper_width_mm: None, auto_print: None, round_off_mode: None,
+                google_email: None, google_refresh_token: None, google_client_id: None,
+                clear_printer: Some(true), clear_google_account: None,
+            }).await);
+            assert!(!cleared.auto_print);
+            let db_auto: i64 = sqlx::query_scalar("SELECT auto_print FROM store_settings WHERE id='1'")
+                .fetch_one(&state.pool_snapshot().await).await.unwrap();
+            assert_eq!(db_auto, 0, "clear_printer must persist auto_print=0");
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b05_backup_bounds_overflow_rejected() {
+        run(async {
+            assert_eq!(MAX_BACKUP_ARCHIVE_BYTES, 52_428_800);
+            assert_eq!(MAX_BACKUP_DECOMPRESSED_BYTES, 134_217_728);
+            // Decompressed bound: gzip payload larger than the bound is rejected.
+            let gz = gzip_compress(&vec![0u8; 2048]).expect("gzip zeros");
+            assert!(gzip_decompress_bounded(&gz, 1024).is_err());
+            // Archive bound: sparse file of MAX+1 bytes is rejected on preview.
+            let state = init_db(&temp_db("b05-bounds")).await.expect("init_db");
+            let big = std::env::temp_dir().join(format!("hal-b05-big-{}.halkhata.gz", Uuid::new_v4()));
+            let f = std::fs::File::create(&big).unwrap();
+            f.set_len((MAX_BACKUP_ARCHIVE_BYTES + 1) as u64).unwrap();
+            drop(f);
+            let r = preview_backup_file(&state, big.to_str().unwrap()).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
+            let _ = std::fs::remove_file(&big);
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b05_migration_0005_round_off_insert_and_update_triggers() {
+        run(async {
+            let state = init_db(&temp_db("b05-mig-trigger")).await.expect("init_db");
+            let pool = state.pool_snapshot().await;
+            let ins_bad = sqlx::query("INSERT INTO store_settings (id, shop_name, updated_at, round_off_mode) VALUES ('2', 'X', '2026-01-01T00:00:00Z', 'bogus')")
+                .execute(&pool).await;
+            assert!(ins_bad.is_err(), "invalid round_off_mode INSERT must be rejected");
+            let upd_bad = sqlx::query("UPDATE store_settings SET round_off_mode='bogus' WHERE id='1'")
+                .execute(&pool).await;
+            assert!(upd_bad.is_err(), "invalid round_off_mode UPDATE must be rejected");
+            let ins_ok = sqlx::query("INSERT INTO store_settings (id, shop_name, updated_at, round_off_mode) VALUES ('3', 'Y', '2026-01-01T00:00:00Z', 'shop')")
+                .execute(&pool).await;
+            assert!(ins_ok.is_ok(), "valid round_off_mode INSERT must succeed: {ins_ok:?}");
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b05_max_image_size_5mib_boundary() {
+        run(async {
+            assert_eq!(MAX_IMAGE_SIZE_BYTES, 5_242_880);
+            let state = init_db(&temp_db("b05-image")).await.expect("init_db");
+            let prod = add_ok(&state, "B05-IMG", 1000, 0, 1.0).await;
+            let dir = std::env::temp_dir().join(format!("hal-b05-img-{}", Uuid::new_v4()));
+            let exact = encode_base64(&vec![7u8; 5_242_880]);
+            let ok = save_product_image_core(&state, &dir, &prod.id, &exact).await;
+            assert!(ok.ok, "exactly 5MiB image must be accepted");
+            let over = encode_base64(&vec![7u8; 5_242_881]);
+            let bad = save_product_image_core(&state, &dir, &prod.id, &over).await;
+            assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount);
+            assert!(bad.error.unwrap().message.contains("5242880"));
+            let _ = std::fs::remove_dir_all(&dir);
             cleanup(&state).await;
         });
     }

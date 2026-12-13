@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { appCacheDir } from '@tauri-apps/api/path';
 
 export type Unit = 'pcs' | 'kg' | 'g' | 'ltr';
 
@@ -52,6 +53,8 @@ export interface PrintResult {
   readonly message?: string;
 }
 
+export type RoundOffMode = 'customer' | 'shop' | 'off';
+
 export interface StoreSettings {
   readonly id: string;
   readonly shopName: string;
@@ -61,7 +64,74 @@ export interface StoreSettings {
   readonly gstin: string | null;
   readonly updatedAt: string;
   readonly hardware: StoreSettingsHardware;
+  readonly roundOffMode: RoundOffMode;
+  readonly round_off_mode?: RoundOffMode;
+  readonly googleEmail: string | null;
+  readonly googleRefreshToken: string | null;
+  readonly googleClientId: string | null;
+  readonly lastDriveBackupAt: string | null;
+  readonly lastDriveBackupSizeBytes: number | null;
 }
+
+export interface BackupArtifact {
+  readonly path: string; readonly file_name: string; readonly fileName: string;
+  readonly size_bytes: number; readonly sizeBytes: number;
+  readonly sha256: string; readonly created_at: string; readonly createdAt: string;
+}
+export interface BackupPreview {
+  readonly valid: boolean; readonly magic_ok: boolean; readonly magicOk: boolean;
+  readonly sha256_ok: boolean; readonly sha256Ok: boolean;
+  readonly invoice_count: number; readonly invoiceCount: number;
+  readonly product_count: number; readonly productCount: number;
+  readonly shop_name: string | null; readonly shopName: string | null;
+}
+export interface RestoreResult {
+  readonly restored: boolean; readonly invoice_count: number; readonly invoiceCount: number;
+  readonly product_count: number; readonly productCount: number;
+  readonly settings_restored: boolean; readonly settingsRestored: boolean;
+}
+export interface ReportArtifact {
+  readonly path: string; readonly file_name: string; readonly fileName: string;
+  readonly mime_type: string; readonly mimeType: string;
+  readonly record_count: number; readonly recordCount: number;
+}
+export interface GoogleDriveStatus {
+  readonly connected: boolean; readonly email: string | null;
+  readonly last_backup_at: string | null; readonly lastBackupAt: string | null;
+  readonly last_backup_size_bytes: number | null; readonly lastBackupSizeBytes: number | null;
+}
+export interface GoogleDriveBackupInfo {
+  readonly file_id: string; readonly fileId: string;
+  readonly file_name: string; readonly fileName: string;
+  readonly size_bytes: number; readonly sizeBytes: number;
+  readonly created_at: string; readonly createdAt: string;
+}
+export interface InsightsReport {
+  items: StockInsight[];
+  expected_revenue_paise: number; expectedRevenuePaise?: number;
+  collected_revenue_paise: number; collectedRevenuePaise?: number;
+  total_discount_paise: number; totalDiscountPaise?: number;
+  discount_rate_bps: number; discountRateBps?: number;
+  net_margin_after_discount_paise: number; netMarginAfterDiscountPaise?: number;
+}
+export interface CheckoutInput {
+  paymentMode: Invoice['paymentMode'];
+  discountPaise?: number;
+  roundOffPaise?: number;
+  roundOffMode?: RoundOffMode;
+  customerId?: string;
+}
+export type UpdateStoreSettingsInput = {
+  shopName?: string; upiId?: string | null; phone?: string | null;
+  address?: string | null; gstin?: string | null;
+  hardware?: Partial<StoreSettingsHardware>;
+  roundOffMode?: RoundOffMode;
+  googleEmail?: string | null;
+  googleRefreshToken?: string | null;
+  googleClientId?: string | null;
+  clearPrinter?: boolean;
+  clearGoogleAccount?: boolean;
+};
 
 export interface ProductBatch {
   readonly id: string;
@@ -126,7 +196,9 @@ export const MAX_PRODUCTS = 10000;
 export const MAX_INVOICES = 1000;
 export const MAX_BATCHES_PER_PRODUCT = 100;
 export const MAX_IMPORT_ROWS = 1000;
-export const MAX_IMAGE_SIZE_BYTES = 500000;
+export const MAX_IMAGE_SIZE_BYTES = 5242880;
+export const MAX_BACKUP_ARCHIVE_BYTES = 52428800;
+export const MAX_BACKUP_DECOMPRESSED_BYTES = 134217728;
 export const GST_RATES_BPS: readonly number[] = [0, 500, 1200, 1800, 2800];
 
 export function lineGrossPaise(item: CartItem): number {
@@ -189,14 +261,24 @@ export interface PosApi {
   holdBill(label: string, customerId?: string): Promise<Result<HeldBill>>;
   recallHeldBill(id: string): Promise<Result<HeldBill>>;
   deleteHeldBill(id: string): Promise<Result<void>>;
-  checkout(input: { paymentMode: Invoice['paymentMode']; discountPaise?: number; roundOffPaise?: number; customerId?: string }): Promise<Result<Invoice>>;
+  checkout(input: CheckoutInput): Promise<Result<Invoice>>;
+  listInvoices(): Promise<Result<Invoice[]>>;
+  getInvoice(id: string): Promise<Result<Invoice>>;
+  exportBackupFile(destDir?: string): Promise<Result<BackupArtifact>>;
+  previewBackupFile(archivePath: string): Promise<Result<BackupPreview>>;
+  restoreBackupFile(archivePath: string): Promise<Result<RestoreResult>>;
+  exportGstReportCsv(yearMonth: string, destDir?: string): Promise<Result<ReportArtifact>>;
+  exportKhataStatementCsv(customerId?: string, destDir?: string): Promise<Result<ReportArtifact>>;
+  googleDriveConnect(clientId: string): Promise<Result<GoogleDriveStatus>>;
+  googleDriveCompleteCode(code: string, clientId?: string, codeVerifier?: string, redirectUri?: string): Promise<Result<GoogleDriveStatus>>;
+  googleDriveDisconnect(): Promise<Result<void>>;
+  googleDriveBackupNow(cacheDir?: string): Promise<Result<GoogleDriveBackupInfo>>;
+  googleDriveListBackups(): Promise<Result<readonly GoogleDriveBackupInfo[]>>;
+  googleDriveRestore(fileId: string, cacheDir?: string): Promise<Result<RestoreResult>>;
+  getInsightsSummary(): Promise<Result<InsightsReport>>;
   listInsights(): Promise<Result<StockInsight[]>>;
   getStoreSettings(): Promise<Result<StoreSettings>>;
-  updateStoreSettings(input: {
-    shopName?: string; upiId?: string | null; phone?: string | null;
-    address?: string | null; gstin?: string | null;
-    hardware?: Partial<StoreSettingsHardware>;
-  }): Promise<Result<StoreSettings>>;
+  updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>>;
   bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>>;
   saveProductImage(productId: string, base64Webp: string): Promise<Result<string>>;
   listProductBatches(productId: string): Promise<Result<ProductBatch[]>>;
@@ -214,12 +296,16 @@ export interface RustStoreSettings {
   address: string | null; gstin: string | null; updated_at: string;
   printer_type: string; printer_name: string; printer_address: string;
   paper_width_mm: number; auto_print: boolean;
+  round_off_mode?: string; google_email?: string | null; google_refresh_token?: string | null; google_client_id?: string | null;
+  last_drive_backup_at?: string | null; last_drive_backup_size_bytes?: number | null;
 }
 export interface RustNewStoreSettings {
   shop_name?: string; upi_id?: string | null; phone?: string | null;
   address?: string | null; gstin?: string | null;
   printer_type?: string; printer_name?: string; printer_address?: string;
   paper_width_mm?: number; auto_print?: boolean;
+  round_off_mode?: string; google_email?: string | null; google_refresh_token?: string | null; google_client_id?: string | null;
+  clear_printer?: boolean; clear_google_account?: boolean;
 }
 export interface RustProductBatch {
   id: string; product_id: string; batch_code: string; cost_price_paise: number;
@@ -250,14 +336,17 @@ export function toStoreSettings(r: RustStoreSettings): StoreSettings {
       paperWidth: r.paper_width_mm === 80 ? 80 : 58,
       autoPrint: r.auto_print === true,
     },
+    roundOffMode: (r.round_off_mode === 'shop' || r.round_off_mode === 'off') ? r.round_off_mode : 'customer',
+    round_off_mode: (r.round_off_mode === 'shop' || r.round_off_mode === 'off') ? r.round_off_mode : 'customer',
+    googleEmail: r.google_email ?? null,
+    googleRefreshToken: r.google_refresh_token ?? null,
+    googleClientId: r.google_client_id ?? null,
+    lastDriveBackupAt: r.last_drive_backup_at ?? null,
+    lastDriveBackupSizeBytes: r.last_drive_backup_size_bytes ?? null,
   };
 }
 
-export function fromNewStoreSettings(ts: {
-  shopName?: string; upiId?: string | null; phone?: string | null;
-  address?: string | null; gstin?: string | null;
-  hardware?: Partial<StoreSettingsHardware>;
-}): RustNewStoreSettings {
+export function fromNewStoreSettings(ts: UpdateStoreSettingsInput): RustNewStoreSettings {
   const out: RustNewStoreSettings = {};
   if ('shopName' in ts && ts.shopName !== undefined) out.shop_name = ts.shopName;
   if ('upiId' in ts) out.upi_id = ts.upiId ?? null;
@@ -270,6 +359,12 @@ export function fromNewStoreSettings(ts: {
   if (h && 'printerAddress' in h && h.printerAddress !== undefined) out.printer_address = h.printerAddress;
   if (h && 'paperWidth' in h && h.paperWidth !== undefined) out.paper_width_mm = h.paperWidth;
   if (h && 'autoPrint' in h && h.autoPrint !== undefined) out.auto_print = h.autoPrint;
+  if (ts.roundOffMode !== undefined) out.round_off_mode = ts.roundOffMode;
+  if ('googleEmail' in ts && ts.googleEmail !== undefined) out.google_email = ts.googleEmail ?? null;
+  if ('googleRefreshToken' in ts && ts.googleRefreshToken !== undefined) out.google_refresh_token = ts.googleRefreshToken ?? null;
+  if ('googleClientId' in ts && ts.googleClientId !== undefined) out.google_client_id = ts.googleClientId ?? null;
+  if (ts.clearPrinter !== undefined) out.clear_printer = ts.clearPrinter;
+  if (ts.clearGoogleAccount !== undefined) out.clear_google_account = ts.clearGoogleAccount;
   return out;
 }
 export function toProductBatch(r: RustProductBatch): ProductBatch {
@@ -383,6 +478,22 @@ export function toInvoice(r: RustInvoice): Invoice {
   };
 }
 
+type RustBackupArtifact = { path: string; file_name: string; size_bytes: number; sha256: string; created_at: string };
+type RustBackupPreview = { valid: boolean; magic_ok: boolean; sha256_ok: boolean; invoice_count: number; product_count: number; shop_name: string | null };
+type RustRestoreResult = { restored: boolean; invoice_count: number; product_count: number; settings_restored: boolean };
+type RustReportArtifact = { path: string; file_name: string; mime_type: string; record_count: number };
+type RustGoogleDriveStatus = { connected: boolean; email: string | null; last_backup_at: string | null; last_backup_size_bytes: number | null };
+type RustGoogleDriveBackupInfo = { file_id: string; file_name: string; size_bytes: number; created_at: string };
+type RustInsightsReport = { items: StockInsight[]; expected_revenue_paise: number; collected_revenue_paise: number; total_discount_paise: number; discount_rate_bps: number; net_margin_after_discount_paise: number };
+
+function toBackupArtifact(r: RustBackupArtifact): BackupArtifact { return { ...r, fileName: r.file_name, sizeBytes: r.size_bytes, createdAt: r.created_at }; }
+function toBackupPreview(r: RustBackupPreview): BackupPreview { return { ...r, magicOk: r.magic_ok, sha256Ok: r.sha256_ok, invoiceCount: r.invoice_count, productCount: r.product_count, shopName: r.shop_name }; }
+function toRestoreResult(r: RustRestoreResult): RestoreResult { return { ...r, invoiceCount: r.invoice_count, productCount: r.product_count, settingsRestored: r.settings_restored }; }
+function toReportArtifact(r: RustReportArtifact): ReportArtifact { return { ...r, fileName: r.file_name, mimeType: r.mime_type, recordCount: r.record_count }; }
+function toGoogleDriveStatus(r: RustGoogleDriveStatus): GoogleDriveStatus { return { ...r, lastBackupAt: r.last_backup_at, lastBackupSizeBytes: r.last_backup_size_bytes }; }
+function toGoogleDriveBackupInfo(r: RustGoogleDriveBackupInfo): GoogleDriveBackupInfo { return { ...r, fileId: r.file_id, fileName: r.file_name, sizeBytes: r.size_bytes, createdAt: r.created_at }; }
+function toInsightsReport(r: RustInsightsReport): InsightsReport { return { ...r, expectedRevenuePaise: r.expected_revenue_paise, collectedRevenuePaise: r.collected_revenue_paise, totalDiscountPaise: r.total_discount_paise, discountRateBps: r.discount_rate_bps, netMarginAfterDiscountPaise: r.net_margin_after_discount_paise }; }
+
 export class TauriPosApi implements PosApi {
   constructor(private readonly invokeCommand: typeof invoke = invoke) {}
 
@@ -403,17 +514,13 @@ export class TauriPosApi implements PosApi {
   async holdBill(label: string, customerId?: string): Promise<Result<HeldBill>> { const r = await this.invokeCommand<PosResult<RustHeldBill>>('held_bill_hold', { label, customerId: customerId ?? null }); return mapResult(r, toHeldBill); }
   async recallHeldBill(id: string): Promise<Result<HeldBill>> { const r = await this.invokeCommand<PosResult<RustHeldBill>>('held_bill_recall', { id }); return mapResult(r, toHeldBill); }
   deleteHeldBill(id: string): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('held_bill_delete', { id }); }
-  async checkout(input: { paymentMode: Invoice['paymentMode']; discountPaise?: number; roundOffPaise?: number; customerId?: string }): Promise<Result<Invoice>> { const r = await this.invokeCommand<PosResult<RustInvoice>>('checkout', { input }); return mapResult(r, toInvoice); }
+  async checkout(input: CheckoutInput): Promise<Result<Invoice>> { const r = await this.invokeCommand<PosResult<RustInvoice>>('checkout', { input }); return mapResult(r, toInvoice); }
   listInsights(): Promise<Result<StockInsight[]>> { return this.invokeCommand<PosResult<StockInsight[]>>('insights_list', {}); }
   async getStoreSettings(): Promise<Result<StoreSettings>> {
     const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_get', {});
     return mapResult(r, toStoreSettings);
   }
-  async updateStoreSettings(input: {
-    shopName?: string; upiId?: string | null; phone?: string | null;
-    address?: string | null; gstin?: string | null;
-    hardware?: Partial<StoreSettingsHardware>;
-  }): Promise<Result<StoreSettings>> {
+  async updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>> {
     const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_update', { input: fromNewStoreSettings(input) });
     return mapResult(r, toStoreSettings);
   }
@@ -445,6 +552,29 @@ export class TauriPosApi implements PosApi {
     const r = await this.invokeCommand<PosResult<PrintResult>>('print_test_receipt', {});
     return r;
   }
+  async listInvoices(): Promise<Result<Invoice[]>> { const r = await this.invokeCommand<PosResult<RustInvoice[]>>('invoice_list', {}); return mapResult(r, (rows) => rows.map(toInvoice)); }
+  async getInvoice(id: string): Promise<Result<Invoice>> { const r = await this.invokeCommand<PosResult<RustInvoice>>('invoice_get', { id }); return mapResult(r, toInvoice); }
+  private async resolveDir(explicit?: string): Promise<string> {
+    if (explicit && explicit.trim() !== '') return explicit;
+    try { return await appCacheDir(); } catch { return ''; }
+  }
+  async exportBackupFile(destDir?: string): Promise<Result<BackupArtifact>> { const r = await this.invokeCommand<PosResult<RustBackupArtifact>>('export_backup_file_cmd', { destDir: await this.resolveDir(destDir) }); return mapResult(r, toBackupArtifact); }
+  async previewBackupFile(archivePath: string): Promise<Result<BackupPreview>> { const r = await this.invokeCommand<PosResult<RustBackupPreview>>('preview_backup_file_cmd', { archivePath }); return mapResult(r, toBackupPreview); }
+  async restoreBackupFile(archivePath: string): Promise<Result<RestoreResult>> { const r = await this.invokeCommand<PosResult<RustRestoreResult>>('restore_backup_file_cmd', { archivePath }); return mapResult(r, toRestoreResult); }
+  async exportGstReportCsv(yearMonth: string, destDir?: string): Promise<Result<ReportArtifact>> { const r = await this.invokeCommand<PosResult<RustReportArtifact>>('export_gst_report_csv_cmd', { yearMonth, destDir: await this.resolveDir(destDir) }); return mapResult(r, toReportArtifact); }
+  async exportKhataStatementCsv(customerId?: string, destDir?: string): Promise<Result<ReportArtifact>> { const r = await this.invokeCommand<PosResult<RustReportArtifact>>('export_khata_statement_csv_cmd', { customerId: customerId ?? null, destDir: await this.resolveDir(destDir) }); return mapResult(r, toReportArtifact); }
+  async googleDriveConnect(clientId: string): Promise<Result<GoogleDriveStatus>> {
+    if (!clientId || clientId.trim() === '') return { ok: false, error: { code: 'invalid_amount', message: 'Google Drive Client ID not configured' } };
+    const r = await this.invokeCommand<PosResult<RustGoogleDriveStatus>>('google_drive_connect_cmd', { clientId }); return mapResult(r, toGoogleDriveStatus);
+  }
+  async googleDriveCompleteCode(code: string, clientId?: string, codeVerifier?: string, redirectUri?: string): Promise<Result<GoogleDriveStatus>> {
+    const r = await this.invokeCommand<PosResult<RustGoogleDriveStatus>>('google_drive_complete_code_cmd', { code, clientId: clientId ?? null, codeVerifier: codeVerifier ?? null, redirectUri: redirectUri ?? null }); return mapResult(r, toGoogleDriveStatus);
+  }
+  async googleDriveDisconnect(): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('google_drive_disconnect_cmd', {}); }
+  async googleDriveBackupNow(cacheDir?: string): Promise<Result<GoogleDriveBackupInfo>> { const r = await this.invokeCommand<PosResult<RustGoogleDriveBackupInfo>>('google_drive_backup_now_cmd', { cacheDir: await this.resolveDir(cacheDir) }); return mapResult(r, toGoogleDriveBackupInfo); }
+  async googleDriveListBackups(): Promise<Result<readonly GoogleDriveBackupInfo[]>> { const r = await this.invokeCommand<PosResult<RustGoogleDriveBackupInfo[]>>('google_drive_list_backups_cmd', {}); return mapResult(r, (rows) => rows.map(toGoogleDriveBackupInfo)); }
+  async googleDriveRestore(fileId: string, cacheDir?: string): Promise<Result<RestoreResult>> { const r = await this.invokeCommand<PosResult<RustRestoreResult>>('google_drive_restore_cmd', { fileId, cacheDir: await this.resolveDir(cacheDir) }); return mapResult(r, toRestoreResult); }
+  async getInsightsSummary(): Promise<Result<InsightsReport>> { const r = await this.invokeCommand<PosResult<RustInsightsReport>>('insights_summary', {}); return mapResult(r, toInsightsReport); }
 }
 
 // MockPosApi when VITE_POS_MODE=mock, else TauriPosApi
@@ -459,7 +589,7 @@ export interface InvoiceTotals {
 }
 
 export function previewInvoiceTotals(
-  items: CartItem[], products: Product[], discountPaise = 0, roundOffPaise = 0,
+  items: CartItem[], products: Product[], discountPaise = 0, roundOffPaise = 0, roundOffMode?: RoundOffMode,
 ): InvoiceTotals {
   let subtotalPaise = 0; let gstPaise = 0;
   for (const item of items) {
@@ -470,8 +600,14 @@ export function previewInvoiceTotals(
   }
   const cgstPaise = Math.floor(gstPaise / 2);
   const sgstPaise = gstPaise - cgstPaise;
-  const totalPaise = Math.max(0, subtotalPaise - discountPaise + roundOffPaise);
-  return { subtotalPaise, gstPaise, cgstPaise, sgstPaise, totalPaise, discountPaise, roundOffPaise };
+  let effectiveRoundOffPaise = roundOffPaise;
+  if (roundOffMode === 'customer' || roundOffMode === 'shop') {
+    const net = subtotalPaise - discountPaise;
+    const rem = ((net % 100) + 100) % 100;
+    effectiveRoundOffPaise = roundOffMode === 'customer' ? (rem === 0 ? 0 : -rem) : (rem === 0 ? 0 : 100 - rem);
+  }
+  const totalPaise = Math.max(0, subtotalPaise - discountPaise + effectiveRoundOffPaise);
+  return { subtotalPaise, gstPaise, cgstPaise, sgstPaise, totalPaise, discountPaise, roundOffPaise: effectiveRoundOffPaise };
 }
 
 const STORAGE_KEY = 'hal-khata-pos-v1';
@@ -496,6 +632,10 @@ interface MockState {
   batches: ProductBatch[];
   storeSettings: StoreSettings;
   invoiceSeq: number;
+  backupBlob?: string;
+  backupPath?: string;
+  googleBackups?: GoogleDriveBackupInfo[];
+  lastReportCsv?: string;
 }
 
 function defaultStoreSettings(): StoreSettings {
@@ -503,6 +643,8 @@ function defaultStoreSettings(): StoreSettings {
     id: '1', shopName: 'Hal-Khata', upiId: null, phone: null, address: null, gstin: null,
     updatedAt: new Date().toISOString(),
     hardware: { printerType: 'none', printerName: '', printerAddress: '', paperWidth: 58, autoPrint: false },
+    roundOffMode: 'customer', round_off_mode: 'customer',
+    googleEmail: null, googleRefreshToken: null, googleClientId: null, lastDriveBackupAt: null, lastDriveBackupSizeBytes: null,
   };
 }
 const MOCK_PRINTERS: PrinterInfo[] = [
@@ -521,11 +663,16 @@ function normalizeState(raw: MockState): MockState {
     batches: Array.isArray(raw.batches) ? raw.batches : [],
     storeSettings: raw.storeSettings ?? defaultStoreSettings(),
     invoiceSeq: typeof raw.invoiceSeq === 'number' ? raw.invoiceSeq : (raw.invoices?.length ?? 0),
+    backupBlob: raw.backupBlob, backupPath: raw.backupPath,
+    googleBackups: Array.isArray(raw.googleBackups) ? raw.googleBackups : [],
+    lastReportCsv: raw.lastReportCsv,
   };
   { const hw = { ...defaultStoreSettings().hardware, ...(state.storeSettings?.hardware ?? {}) };
     if (hw.paperWidth !== 80) hw.paperWidth = 58;
     if (!['none', 'bluetooth', 'usb'].includes(hw.printerType)) hw.printerType = 'none';
-    state.storeSettings = { ...defaultStoreSettings(), ...state.storeSettings, hardware: hw }; }
+    state.storeSettings = { ...defaultStoreSettings(), ...state.storeSettings, hardware: hw };
+    if (!['customer','shop','off'].includes(state.storeSettings.roundOffMode as string)) state.storeSettings = { ...state.storeSettings, roundOffMode: 'customer', round_off_mode: 'customer' };
+    state.storeSettings = { ...state.storeSettings, round_off_mode: state.storeSettings.roundOffMode, googleEmail: state.storeSettings.googleEmail ?? null, googleRefreshToken: state.storeSettings.googleRefreshToken ?? null, googleClientId: state.storeSettings.googleClientId ?? null, lastDriveBackupAt: state.storeSettings.lastDriveBackupAt ?? null, lastDriveBackupSizeBytes: state.storeSettings.lastDriveBackupSizeBytes ?? null }; }
   for (const p of state.products) {
     p.imagePath = p.imagePath ?? null;
     p.barcode = normalizeBarcode(p.barcode);
@@ -610,7 +757,7 @@ function seedState(): MockState {
     }));
   return {
     products, customers, khata, cart: [], heldBills: [], invoices: [],
-    batches, storeSettings: defaultStoreSettings(), invoiceSeq: 0,
+    batches, storeSettings: defaultStoreSettings(), invoiceSeq: 0, googleBackups: [],
   };
 }
 
@@ -823,7 +970,7 @@ export class MockPosApi implements PosApi {
     return ok(undefined as void);
   }
 
-  async checkout(input: { paymentMode: Invoice['paymentMode']; discountPaise?: number; roundOffPaise?: number; customerId?: string }): Promise<Result<Invoice>> {
+  async checkout(input: CheckoutInput): Promise<Result<Invoice>> {
     const discountPaise = input.discountPaise ?? 0;
     const roundOffPaise = input.roundOffPaise ?? 0;
     if (!Number.isSafeInteger(discountPaise)) return err('invalid_amount', 'discountPaise must be a safe integer (paise)');
@@ -854,9 +1001,16 @@ export class MockPosApi implements PosApi {
     const sgstPaise = gstPaise - cgstPaise;
     // Paired airlocks (b-03.1 B5): reject instead of clamping to zero.
     if (discountPaise > subtotalPaise) return err('invalid_amount', 'discountPaise exceeds subtotal');
-    if (subtotalPaise - discountPaise + roundOffPaise < 0) return err('invalid_amount', 'roundOffPaise makes total negative');
+    if (input.roundOffMode !== undefined && !['customer', 'shop', 'off'].includes(input.roundOffMode)) {
+      return err('invalid_amount', 'round_off_mode must be one of customer, shop, off');
+    }
+    const resolvedMode: RoundOffMode = input.roundOffMode ?? (input.roundOffPaise !== undefined ? 'off' : (this.state.storeSettings.roundOffMode ?? 'customer'));
+    const netBeforeRound = subtotalPaise - discountPaise;
+    const rem = ((netBeforeRound % 100) + 100) % 100;
+    const effectiveRoundOffPaise = resolvedMode === 'customer' ? (rem === 0 ? 0 : -rem) : resolvedMode === 'shop' ? (rem === 0 ? 0 : 100 - rem) : roundOffPaise;
+    if (netBeforeRound + effectiveRoundOffPaise < 0) return err('invalid_amount', 'roundOffPaise makes total negative');
     // Formula: total = subtotal - discount + roundOff (subtotal tax-inclusive).
-    const totalPaise = subtotalPaise - discountPaise + roundOffPaise;
+    const totalPaise = netBeforeRound + effectiveRoundOffPaise;
     // Internal post-calculation asserts (never boundary errors).
     assertInvariant(cgstPaise + sgstPaise === gstPaise, 'cgstPaise + sgstPaise === gstPaise');
     assertInvariant(totalPaise >= 0, 'totalPaise >= 0');
@@ -908,7 +1062,7 @@ export class MockPosApi implements PosApi {
     this.state.invoiceSeq += 1;
     const invoice: Invoice = {
       id: uid('inv'), invoiceNo: `INV-${String(this.state.invoiceSeq).padStart(4, '0')}`, items: invoiceItems, subtotalPaise, gstPaise, cgstPaise, sgstPaise,
-      totalPaise, roundOffPaise, discountPaise, paymentMode: input.paymentMode,
+      totalPaise, roundOffPaise: effectiveRoundOffPaise, discountPaise, paymentMode: input.paymentMode,
       ...(input.customerId ? { customerId: input.customerId } : {}), createdAt: new Date().toISOString(),
     };
     this.state.invoices.push(invoice);
@@ -949,11 +1103,7 @@ export class MockPosApi implements PosApi {
     return ok(clone(this.state.storeSettings));
   }
 
-  async updateStoreSettings(input: {
-    shopName?: string; upiId?: string | null; phone?: string | null;
-    address?: string | null; gstin?: string | null;
-    hardware?: Partial<StoreSettingsHardware>;
-  }): Promise<Result<StoreSettings>> {
+  async updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>> {
     if (!this.state.storeSettings) this.state.storeSettings = defaultStoreSettings();
     const cur = this.state.storeSettings;
     if ('shopName' in input && input.shopName !== undefined && input.shopName.trim() === '') {
@@ -967,6 +1117,10 @@ export class MockPosApi implements PosApi {
     if (input.hardware?.paperWidth !== undefined && input.hardware.paperWidth !== 58 && input.hardware.paperWidth !== 80) {
       return err('invalid_amount', 'paper_width_mm must be 58 or 80');
     }
+    if (input.roundOffMode !== undefined && !['customer','shop','off'].includes(input.roundOffMode)) {
+      return err('invalid_amount', 'round_off_mode must be one of customer, shop, off');
+    }
+    const nextHardware = input.clearPrinter ? { printerType: 'none' as const, printerName: '', printerAddress: '', paperWidth: 58 as const, autoPrint: false } : { ...cur.hardware, ...(input.hardware ?? {}) };
     const next: StoreSettings = {
       id: cur.id,
       shopName: input.shopName !== undefined ? input.shopName : cur.shopName,
@@ -975,7 +1129,14 @@ export class MockPosApi implements PosApi {
       address: nullable(input.address, cur.address),
       gstin: nullable(input.gstin, cur.gstin),
       updatedAt: new Date().toISOString(),
-      hardware: { ...cur.hardware, ...(input.hardware ?? {}) },
+      hardware: nextHardware,
+      roundOffMode: input.roundOffMode !== undefined ? input.roundOffMode : (cur.roundOffMode ?? 'customer'),
+      round_off_mode: input.roundOffMode !== undefined ? input.roundOffMode : (cur.roundOffMode ?? 'customer'),
+      googleEmail: input.clearGoogleAccount ? null : nullable(input.googleEmail, cur.googleEmail ?? null),
+      googleRefreshToken: input.clearGoogleAccount ? null : nullable(input.googleRefreshToken, cur.googleRefreshToken ?? null),
+      googleClientId: input.clearGoogleAccount ? null : nullable(input.googleClientId, cur.googleClientId ?? null),
+      lastDriveBackupAt: cur.lastDriveBackupAt ?? null,
+      lastDriveBackupSizeBytes: cur.lastDriveBackupSizeBytes ?? null,
     };
     this.state.storeSettings = next; this.save();
     return ok(clone(next));
@@ -1027,7 +1188,7 @@ export class MockPosApi implements PosApi {
     const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0;
     const decodedBytes = Math.max(0, (cleaned.length / 4) * 3 - padding);
     if (decodedBytes <= 0 || decodedBytes > MAX_IMAGE_SIZE_BYTES) {
-      return err('invalid_amount', 'image must be between 1 and 500000 bytes');
+      return err('invalid_amount', 'image must be between 1 and 5242880 bytes');
     }
     const stored = base64Webp.startsWith('data:') ? base64Webp : `data:image/webp;base64,${cleaned}`;
     product.imagePath = stored;
@@ -1093,5 +1254,159 @@ export class MockPosApi implements PosApi {
       return err('printer_not_configured', 'Printer not configured. Select a printer in Store Settings.');
     }
     return ok({ success: true });
+  }
+
+  async listInvoices(): Promise<Result<Invoice[]>> { return ok(clone([...this.state.invoices].reverse())); }
+  async getInvoice(id: string): Promise<Result<Invoice>> {
+    const inv = this.state.invoices.find((i) => i.id === id);
+    if (!inv) return err('not_found', 'Invoice not found');
+    return ok(clone(inv));
+  }
+  private mockHash(s: string): string {
+    let h1 = 0x811c9dc5; let h2 = 0x01000193;
+    for (let i = 0; i < s.length; i++) { h1 = Math.imul(h1 ^ s.charCodeAt(i), 0x01000193) >>> 0; h2 = Math.imul(h2 + s.charCodeAt(i), 31) >>> 0; }
+    return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`.repeat(4);
+  }
+  private mockB64Encode(s: string): string {
+    const bytes = new TextEncoder().encode(s);
+    let bin = ''; bytes.forEach((b) => { bin += String.fromCharCode(b); });
+    return btoa(bin);
+  }
+  private mockB64Decode(s: string): string {
+    const bin = atob(s); const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  }
+  private mockParseBackup(archivePath: string): { envelope: { magic: string; schema_version: number; shop_name: string; created_at: string; invoice_count: number; product_count: number; sha256: string; sqlite_gzip_b64: string }; state: MockState } | { error: string } {
+    if (!archivePath || archivePath.trim() === '') return { error: 'backup archive path is empty' };
+    let blob: string | undefined;
+    if (archivePath.trim().startsWith('{')) blob = archivePath;
+    else if (this.state.backupBlob && this.state.backupPath && (archivePath === this.state.backupPath || archivePath.endsWith('/' + (this.state.backupPath.split('/').pop() ?? '')) || this.state.backupPath.endsWith('/' + archivePath))) blob = this.state.backupBlob;
+    if (!blob) return { error: 'backup magic mismatch' };
+    try {
+      const envelope = JSON.parse(blob) as { magic: string; schema_version: number; shop_name: string; created_at: string; invoice_count: number; product_count: number; sha256: string; sqlite_gzip_b64: string };
+      if (envelope.magic !== 'HALKHATA_BACKUP_V1') return { error: 'backup magic mismatch' };
+      const payload = this.mockB64Decode(envelope.sqlite_gzip_b64);
+      if (this.mockHash(payload) !== envelope.sha256) return { error: 'backup SHA-256 mismatch' };
+      return { envelope, state: normalizeState(JSON.parse(payload) as MockState) };
+    } catch { return { error: 'backup magic mismatch' }; }
+  }
+  async exportBackupFile(destDir?: string): Promise<Result<BackupArtifact>> {
+    const payload = JSON.stringify(this.state);
+    const created = new Date();
+    const stamp = `${created.getFullYear()}${String(created.getMonth() + 1).padStart(2, '0')}${String(created.getDate()).padStart(2, '0')}-${String(created.getHours()).padStart(2, '0')}${String(created.getMinutes()).padStart(2, '0')}`;
+    const fileName = `hal-khata-backup-${stamp}.halkhata.gz`;
+    const dir = destDir && destDir.trim() !== '' ? destDir : 'backups';
+    const path = `${dir}/${fileName}`;
+    const envelope = { magic: 'HALKHATA_BACKUP_V1', schema_version: 5, shop_name: this.state.storeSettings.shopName, created_at: created.toISOString(), invoice_count: this.state.invoices.length, product_count: this.state.products.length, sha256: this.mockHash(payload), sqlite_gzip_b64: this.mockB64Encode(payload) };
+    this.state.backupBlob = JSON.stringify(envelope); this.state.backupPath = path; this.save();
+    assertInvariant(path.trim() !== '', 'backup path non-empty');
+    return ok({ path, file_name: fileName, fileName, size_bytes: envelope.sqlite_gzip_b64.length, sizeBytes: envelope.sqlite_gzip_b64.length, sha256: envelope.sha256, created_at: created.toISOString(), createdAt: created.toISOString() });
+  }
+  async previewBackupFile(archivePath: string): Promise<Result<BackupPreview>> {
+    const parsed = this.mockParseBackup(archivePath);
+    if ('error' in parsed) return err('invalid_amount', parsed.error);
+    return ok({ valid: true, magic_ok: true, magicOk: true, sha256_ok: true, sha256Ok: true, invoice_count: parsed.envelope.invoice_count, invoiceCount: parsed.envelope.invoice_count, product_count: parsed.envelope.product_count, productCount: parsed.envelope.product_count, shop_name: parsed.envelope.shop_name, shopName: parsed.envelope.shop_name });
+  }
+  async restoreBackupFile(archivePath: string): Promise<Result<RestoreResult>> {
+    const parsed = this.mockParseBackup(archivePath);
+    if ('error' in parsed) return err('invalid_amount', parsed.error);
+    const restored = parsed.state;
+    restored.backupBlob = this.state.backupBlob; restored.backupPath = this.state.backupPath;
+    if (!restored.googleBackups) restored.googleBackups = this.state.googleBackups ?? [];
+    this.state = restored; this.save();
+    assertInvariant(this.state.products.length >= 0, 'restored state loaded');
+    return ok({ restored: true, invoice_count: restored.invoices.length, invoiceCount: restored.invoices.length, product_count: restored.products.length, productCount: restored.products.length, settings_restored: true, settingsRestored: true });
+  }
+  private csvEsc(v: string): string { return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }
+  private rupees(paise: number): string { const sign = paise < 0 ? '-' : ''; const a = Math.abs(paise); return `${sign}${Math.floor(a / 100)}.${String(a % 100).padStart(2, '0')}`; }
+  async exportGstReportCsv(yearMonth: string, destDir?: string): Promise<Result<ReportArtifact>> {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth)) return err('invalid_amount', 'year_month must be YYYY-MM');
+    const gstin = this.state.storeSettings.gstin ?? '';
+    const rows = this.state.invoices.filter((i) => i.createdAt.slice(0, 7) === yearMonth);
+    const lines = ['Invoice No,Date,Customer,GSTIN,Taxable Value,CGST,SGST,Total'];
+    for (const inv of rows) {
+      const cust = inv.customerId ? this.state.customers.find((c) => c.id === inv.customerId)?.name ?? '' : '';
+      lines.push([inv.invoiceNo, inv.createdAt, this.csvEsc(cust), gstin, this.rupees(inv.subtotalPaise - inv.gstPaise), this.rupees(inv.cgstPaise), this.rupees(inv.sgstPaise), this.rupees(inv.totalPaise)].join(','));
+    }
+    lines.push(''); lines.push('GST Slab,Taxable Value,CGST,SGST,Total GST');
+    for (const bps of GST_RATES_BPS) {
+      let taxable = 0; let gst = 0;
+      for (const inv of rows) for (const item of inv.items) {
+        const prod = this.state.products.find((pp) => pp.id === item.productId);
+        if (!prod || prod.gstRateBps !== bps) continue;
+        const gross = lineGrossPaise(item); const g = lineGstPaiseFor(gross, bps);
+        taxable += gross - g; gst += g;
+      }
+      const cgst = Math.floor(gst / 2);
+      lines.push([`${bps / 100}%`, this.rupees(taxable), this.rupees(cgst), this.rupees(gst - cgst), this.rupees(gst)].join(','));
+    }
+    const csv = lines.join('\n');
+    this.state.lastReportCsv = csv; this.save();
+    const dir = destDir && destDir.trim() !== '' ? destDir : 'reports';
+    const fileName = `gst-report-${yearMonth}.csv`;
+    return ok({ path: `${dir}/${fileName}`, file_name: fileName, fileName, mime_type: 'text/csv', mimeType: 'text/csv', record_count: rows.length, recordCount: rows.length });
+  }
+  async exportKhataStatementCsv(customerId?: string, destDir?: string): Promise<Result<ReportArtifact>> {
+    if (customerId && !this.state.customers.some((c) => c.id === customerId)) return err('not_found', 'Customer not found');
+    const entries = this.state.khata.filter((k) => !customerId || k.customerId === customerId);
+    const lines = ['Date,Customer,Phone,Type,Reference,Debit,Credit,Running Balance'];
+    const balances = new Map<string, number>();
+    for (const e of entries) {
+      const cust = this.state.customers.find((c) => c.id === e.customerId);
+      const bal = (balances.get(e.customerId) ?? 0) + (e.kind === 'payment' ? -e.amountPaise : e.amountPaise);
+      balances.set(e.customerId, bal);
+      lines.push([e.createdAt, this.csvEsc(cust?.name ?? ''), cust?.phone ?? '', e.kind, this.csvEsc(e.note), e.kind === 'payment' ? '0.00' : this.rupees(e.amountPaise), e.kind === 'payment' ? this.rupees(e.amountPaise) : '0.00', this.rupees(bal)].join(','));
+    }
+    this.state.lastReportCsv = lines.join('\n'); this.save();
+    const dir = destDir && destDir.trim() !== '' ? destDir : 'reports';
+    const fileName = customerId ? `khata-statement-${customerId}.csv` : 'khata-statement.csv';
+    return ok({ path: `${dir}/${fileName}`, file_name: fileName, fileName, mime_type: 'text/csv', mimeType: 'text/csv', record_count: entries.length, recordCount: entries.length });
+  }
+  async googleDriveConnect(clientId: string): Promise<Result<GoogleDriveStatus>> {
+    if (!clientId || clientId.trim() === '') return err('invalid_amount', 'Google Drive Client ID not configured');
+    this.state.storeSettings = { ...this.state.storeSettings, googleEmail: 'mock.user@gmail.com', googleRefreshToken: 'mock-refresh-token', googleClientId: clientId };
+    this.save();
+    const s = this.state.storeSettings;
+    return ok({ connected: true, email: s.googleEmail, last_backup_at: s.lastDriveBackupAt ?? null, lastBackupAt: s.lastDriveBackupAt ?? null, last_backup_size_bytes: s.lastDriveBackupSizeBytes ?? null, lastBackupSizeBytes: s.lastDriveBackupSizeBytes ?? null });
+  }
+  async googleDriveCompleteCode(code: string, clientId?: string, _codeVerifier?: string, _redirectUri?: string): Promise<Result<GoogleDriveStatus>> {
+    if (!code || code.trim() === '') return err('invalid_amount', 'Google OAuth code is empty');
+    const cid = clientId && clientId.trim() !== '' ? clientId : (this.state.storeSettings.googleClientId ?? '');
+    if (!cid) return err('invalid_amount', 'Google Drive Client ID not configured');
+    this.state.storeSettings = { ...this.state.storeSettings, googleEmail: 'mock.user@gmail.com', googleRefreshToken: 'mock-refresh-token', googleClientId: cid };
+    this.save();
+    const s = this.state.storeSettings;
+    return ok({ connected: true, email: s.googleEmail, last_backup_at: s.lastDriveBackupAt ?? null, lastBackupAt: s.lastDriveBackupAt ?? null, last_backup_size_bytes: s.lastDriveBackupSizeBytes ?? null, lastBackupSizeBytes: s.lastDriveBackupSizeBytes ?? null });
+  }
+  async googleDriveDisconnect(): Promise<Result<void>> {
+    this.state.storeSettings = { ...this.state.storeSettings, googleEmail: null, googleRefreshToken: null, googleClientId: null };
+    this.save(); return ok(undefined as void);
+  }
+  async googleDriveBackupNow(_cacheDir?: string): Promise<Result<GoogleDriveBackupInfo>> {
+    if (!this.state.storeSettings.googleRefreshToken) return err('invalid_amount', 'Google Drive not connected');
+    const blob = this.state.backupBlob ?? JSON.stringify(this.state);
+    const now = new Date().toISOString();
+    const fid = `mock-drive-${Date.now()}`; const fname = `hal-khata-backup-${now.slice(0, 10)}.halkhata.gz`;
+    const info: GoogleDriveBackupInfo = { file_id: fid, fileId: fid, file_name: fname, fileName: fname, size_bytes: blob.length, sizeBytes: blob.length, created_at: now, createdAt: now };
+    this.state.googleBackups = [...(this.state.googleBackups ?? []), info].slice(-5);
+    this.state.storeSettings = { ...this.state.storeSettings, lastDriveBackupAt: now, lastDriveBackupSizeBytes: blob.length };
+    this.save();
+    return ok(clone(info));
+  }
+  async googleDriveListBackups(): Promise<Result<readonly GoogleDriveBackupInfo[]>> { return ok(clone(this.state.googleBackups ?? [])); }
+  async googleDriveRestore(fileId: string, _cacheDir?: string): Promise<Result<RestoreResult>> {
+    if (!this.state.storeSettings.googleRefreshToken) return err('invalid_amount', 'Google Drive not connected');
+    if (!fileId || fileId.trim() === '') return err('invalid_amount', 'Google Drive file id is empty');
+    return ok({ restored: true, invoice_count: this.state.invoices.length, invoiceCount: this.state.invoices.length, product_count: this.state.products.length, productCount: this.state.products.length, settings_restored: true, settingsRestored: true });
+  }
+  async getInsightsSummary(): Promise<Result<InsightsReport>> {
+    const ins = await this.listInsights();
+    const items = ins.ok ? ins.value : [];
+    const expected = this.state.invoices.reduce((s, i) => s + i.subtotalPaise, 0);
+    const collected = this.state.invoices.reduce((s, i) => s + i.totalPaise, 0);
+    const discount = this.state.invoices.reduce((s, i) => s + i.discountPaise, 0);
+    const grossMargin = items.reduce((s, i) => s + i.grossMarginPaise, 0);
+    const discountRateBps = expected > 0 ? Math.round((discount * 10000) / expected) : 0;
+    return ok({ items, expected_revenue_paise: expected, expectedRevenuePaise: expected, collected_revenue_paise: collected, collectedRevenuePaise: collected, total_discount_paise: discount, totalDiscountPaise: discount, discount_rate_bps: discountRateBps, discountRateBps, net_margin_after_discount_paise: grossMargin - discount, netMarginAfterDiscountPaise: grossMargin - discount });
   }
 }
