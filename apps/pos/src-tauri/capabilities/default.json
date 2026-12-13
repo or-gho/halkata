@@ -6,6 +6,11 @@
     "main"
   ],
   "permissions": [
-    "core:default"
+    "core:default",
+    "sharekit:default",
+    "opener:default",
+    "fs:default",
+    "fs:allow-write",
+    "fs:allow-read"
   ]
 }

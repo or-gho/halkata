@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { scan, cancel, Format } from "@tauri-apps/plugin-barcode-scanner";
 import { AppShell } from "@astryxdesign/core/AppShell";
 import { TopNav, TopNavHeading } from "@astryxdesign/core/TopNav";
 import { ReceiptText, Package, ChartColumn, NotebookPen, Settings, ScanBarcode, ArrowRight, CirclePause, QrCode, Camera, FileJson, MessageCircle, Check } from "lucide-react";
@@ -11,6 +13,14 @@ import QRCode from "qrcode";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { HStack } from "@astryxdesign/core/HStack";
+import { Grid } from "@astryxdesign/core/Grid";
+import { appCacheDir, join } from "@tauri-apps/api/path";
+import { Popover } from "@astryxdesign/core/Popover";
+import { shareFile } from "@choochmeque/tauri-plugin-sharekit-api";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { writeFile, BaseDirectory } from "@tauri-apps/plugin-fs";
+import { parseImportInput } from "./utils/importParser";
+import { useHidScanner } from "./utils/scannerHook";
 import { Button } from "@astryxdesign/core/Button";
 import { Badge } from "@astryxdesign/core/Badge";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -27,13 +37,14 @@ import {
   type Product, type Customer, type CartItem, type HeldBill, type Invoice,
   type StockInsight, type KhataEntry, type Unit, type PosApi, type Result,
   type StoreSettings, type ProductBatch, type ImportProduct, type ImportResult,
+  type PrintResult, type PrinterInfo, type StoreSettingsHardware, type ScanVariantItem,
 } from "./services/posApi";
 
 // Bottom tab bar (b-03 D12/D13): 1-word labels, lucide icons, no truncation.
 const ROUTES = [
   { path: "/bill", label: "Bill", Icon: ReceiptText },
   { path: "/inventory", label: "Stock", Icon: Package },
-  { path: "/insights", label: "Insights", Icon: ChartColumn },
+  { path: "/insights", label: "Stats", Icon: ChartColumn },
   { path: "/customers", label: "Khata", Icon: NotebookPen },
 ] as const;
 type RoutePath = (typeof ROUTES)[number]["path"];
@@ -44,6 +55,10 @@ const TAP_WIDTH = { minWidth: "2.8rem" } as const;
 
 function fmt(paise: number): string {
   return `₹${(paise / 100).toFixed(2)}`;
+}
+// Signed currency for round-off display (e.g. -₹0.50, ₹0.20).
+function fmtSigned(paise: number): string {
+  return `${paise < 0 ? "-" : ""}₹${(Math.abs(paise) / 100).toFixed(2)}`;
 }
 function routeFromPath(): RoutePath {
   const p = window.location.pathname;
@@ -99,6 +114,8 @@ function buildReceiptText(invoice: Invoice, products: Product[], shopName: strin
     `Subtotal ${fmt(invoice.subtotalPaise)}`,
     `CGST ${fmt(invoice.cgstPaise)}`,
     `SGST ${fmt(invoice.sgstPaise)}`,
+    `Discount ${fmt(invoice.discountPaise)}`,
+    `Round-off ${fmtSigned(invoice.roundOffPaise)}`,
     `Total ${fmt(invoice.totalPaise)}`,
     `Payment ${invoice.paymentMode}`,
   ];
@@ -149,34 +166,6 @@ name (string), sellingPriceRupees (number, decimal rupees), costPriceRupees (num
 stockQty (number), unit ("pcs"|"kg"|"g"|"ltr"), gstRatePercent (0|5|12|18|28), barcode (string|null).
 Example: [{"name":"Tata Salt 1kg","sellingPriceRupees":28,"costPriceRupees":24,"stockQty":50,"unit":"pcs","gstRatePercent":0,"barcode":"890100100001"}]`;
 
-function normalizeImportRow(raw: unknown): ImportProduct {
-  const r = (raw ?? {}) as Record<string, unknown>;
-  const num = (v: unknown) => (typeof v === "number" ? v : Number(v));
-  return {
-    name: typeof r.name === "string" ? r.name : "",
-    sellingPriceRupees: num(r.sellingPriceRupees ?? r.selling_price_rupees),
-    costPriceRupees: num(r.costPriceRupees ?? r.cost_price_rupees),
-    stockQty: num(r.stockQty ?? r.stock_qty),
-    unit: ((r.unit as Unit) ?? "pcs"),
-    gstRatePercent: num(r.gstRatePercent ?? r.gst_rate_percent) as ImportProduct["gstRatePercent"],
-    barcode: typeof r.barcode === "string" ? r.barcode : null,
-  };
-}
-
-function validateImportRow(row: ImportProduct, seenBarcodes: Set<string>, existingBarcodes: Set<string>): string | null {
-  if (!row.name.trim()) return "name is required";
-  if (!Number.isFinite(row.sellingPriceRupees) || row.sellingPriceRupees < 0) return "sellingPriceRupees must be finite and >= 0";
-  if (!Number.isFinite(row.costPriceRupees) || row.costPriceRupees < 0) return "costPriceRupees must be finite and >= 0";
-  if (!Number.isFinite(row.stockQty) || row.stockQty < 0) return "stockQty must be finite and >= 0";
-  if (!["pcs", "kg", "g", "ltr"].includes(row.unit)) return "unit must be one of pcs, kg, g, ltr";
-  if (![0, 5, 12, 18, 28].includes(row.gstRatePercent)) return "gstRatePercent must be one of 0, 5, 12, 18, 28";
-  if (row.barcode) {
-    if (seenBarcodes.has(row.barcode) || existingBarcodes.has(row.barcode)) return "duplicate barcode";
-    seenBarcodes.add(row.barcode);
-  }
-  return null;
-}
-
 function Feedback({ message, isError }: { message: string; isError?: boolean }) {
   if (!message) return null;
   return <Badge label={message} variant={isError ? "error" : "success"} />;
@@ -211,6 +200,25 @@ export function App() {
   }, [api]);
 
   useEffect(() => { void refresh(); }, [refresh, route]);
+
+  // Auto-print result listener hoisted to the top-level App shell (D17):
+  // CheckoutSheet unmounts on close, so the listener must live here.
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    listen<PrintResult>('printer:auto-print-result', (event) => {
+      if (!event.payload.success) {
+        setGlobalError(`Print failed: ${event.payload.message ?? 'Printer offline'}`);
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    }).catch(() => { /* non-Tauri (mock/web) */ });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     const onPop = () => setRoute(routeFromPath());
@@ -261,7 +269,7 @@ export function App() {
                   <Button label="Checkout" variant="primary" size="lg" isDisabled={cart.length === 0} onClick={() => setCheckoutOpen(true)} />
                 </HStack>
               )}
-              <HStack gap={1} justify="around" vAlign="center" aria-label="Primary navigation">
+              <Grid columns={4} gap={0} width="100%" aria-label="Primary navigation">
                 {ROUTES.map((r) => (
                   <Button
                     key={r.path}
@@ -269,10 +277,11 @@ export function App() {
                     size="lg"
                     variant={route === r.path ? "primary" : "ghost"}
                     icon={<r.Icon size={20} />}
+                    width="100%"
                     onClick={() => navigate(r.path)()}
                   />
                 ))}
-              </HStack>
+              </Grid>
             </VStack>
           </LayoutFooter>
         }
@@ -284,7 +293,8 @@ export function App() {
               <BillScreen api={api} products={products} cart={cart} heldBills={heldBills} customers={customers}
                 refresh={refresh} lastInvoice={lastInvoice} storeSettings={storeSettings}
                 onCheckout={() => setCheckoutOpen(true)}
-                onNewBill={() => setLastInvoice(null)} />
+                onNewBill={() => setLastInvoice(null)}
+                settingsOpen={settingsOpen} checkoutOpen={checkoutOpen} isMobile={isMobile} />
             )}
             {route === "/inventory" && (
               <InventoryScreen api={api} products={products} refresh={refresh} isMobile={isMobile} />
@@ -307,7 +317,7 @@ export function App() {
       <StoreSettingsSheet
         api={api} settings={storeSettings}
         isOpen={settingsOpen} onOpenChange={setSettingsOpen}
-        onSaved={() => void refresh()}
+        onSaved={() => void refresh()} isMobile={isMobile}
       />
     </AppShell>
   );
@@ -333,26 +343,50 @@ function Receipt({ invoice, products, storeSettings, onNewBill }: {
   const [receiptPng, setReceiptPng] = useState("");
 
   const shareOnWhatsApp = async () => {
-    const png = await renderReceiptPng(invoice, products, shopName).catch(() => "");
-    if (png) setReceiptPng(png);
-    // Download the PNG receipt (native share via tauri-plugin-sharekit on
-    // device; in browser/mock this downloads the file), then open wa.me.
-    if (png) {
-      const a = document.createElement("a");
-      a.href = png;
-      a.download = `receipt-${invoice.invoiceNo}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    }
+    const pngDataUrl = await renderReceiptPng(invoice, products, shopName).catch(() => "");
+    if (!pngDataUrl) return;
+    setReceiptPng(pngDataUrl);
     const text = buildReceiptText(invoice, products, shopName);
+    const fileName = `receipt-${invoice.invoiceNo}.png`;
+
+    // 1. Write PNG bytes to a real cache file (required for sharekit on Android).
+    let tempFilePath: string | null = null;
+    try {
+      const base64 = pngDataUrl.split(",")[1] || pngDataUrl;
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      await writeFile(fileName, bytes, { baseDir: BaseDirectory.Cache });
+      const cacheDir = await appCacheDir();
+      tempFilePath = await join(cacheDir, fileName);
+    } catch { /* fall through to wa.me */ }
+
+    // 2. Native share via tauri-plugin-sharekit (real file path).
+    if (tempFilePath) {
+      try {
+        await shareFile(`file://${tempFilePath}`, { mimeType: "image/png", title: text });
+        return; // Success on device
+      } catch { /* fall through to wa.me */ }
+    }
+
+    // 3. Fallback: wa.me via tauri-plugin-opener openUrl.
+    try {
+      await openUrl(`https://wa.me/?text=${encodeURIComponent(text)}`);
+      return;
+    } catch { /* fall through to browser */ }
+
+    // 4. Last resort (mock/web): download PNG + window.open wa.me.
+    const a = document.createElement("a");
+    a.href = pngDataUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
   };
 
   return (
     <Card padding={3}>
       <VStack gap={1}>
-        <Heading level={3}>58mm Thermal Receipt</Heading>
+        <Heading level={3} id="receipt-heading" tabIndex={-1}>58mm Thermal Receipt</Heading>
         <Badge label="Paid" variant="success" />
         <Text type="code" display="block">{`Invoice ${invoice.invoiceNo}`}</Text>
         <Text type="body" display="block">{shopName}</Text>
@@ -365,7 +399,7 @@ function Receipt({ invoice, products, storeSettings, onNewBill }: {
         <Text type="code" display="block" justify="end">{`CGST  ${fmt(invoice.cgstPaise)}`}</Text>
         <Text type="code" display="block" justify="end">{`SGST  ${fmt(invoice.sgstPaise)}`}</Text>
         <Text type="code" display="block" justify="end">{`Discount  ${fmt(invoice.discountPaise)}`}</Text>
-        <Text type="code" display="block" justify="end">{`Round-off  ${fmt(invoice.roundOffPaise)}`}</Text>
+        <Text type="code" display="block" justify="end">{`Round-off  ${fmtSigned(invoice.roundOffPaise)}`}</Text>
         <Text type="code" display="block" justify="end" weight="bold">{`Total  ${fmt(invoice.totalPaise)}`}</Text>
         <Text type="code" display="block" justify="end">{`Payment  ${invoice.paymentMode}`}</Text>
         {invoice.paymentMode === "upi" && storeSettings?.upiId && (
@@ -375,7 +409,7 @@ function Receipt({ invoice, products, storeSettings, onNewBill }: {
           <Thumbnail src={receiptPng} alt="Receipt PNG" label="Receipt PNG" style={{ width: "10rem", height: "10rem" }} />
         )}
         <HStack gap={2} wrap="wrap">
-          <Button label="Share receipt on WhatsApp" variant="secondary" size="lg"
+          <Button label="Share on WhatsApp" variant="secondary" size="lg"
             icon={<MessageCircle size={20} />} onClick={() => void shareOnWhatsApp()} />
           {onNewBill && (
             <Button label="New Bill" variant="primary" size="lg" icon={<Check size={20} />} onClick={onNewBill} />
@@ -386,16 +420,28 @@ function Receipt({ invoice, products, storeSettings, onNewBill }: {
   );
 }
 
-function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved }: {
+function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMobile }: {
   api: PosApi; settings: StoreSettings | null;
   isOpen: boolean; onOpenChange: (open: boolean) => void; onSaved: () => void;
+  isMobile: boolean;
 }) {
   const [shopName, setShopName] = useState("");
   const [upiId, setUpiId] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [gstin, setGstin] = useState("");
+  const [hardware, setHardware] = useState<StoreSettingsHardware>({
+    printerType: 'none', printerName: '', printerAddress: '', paperWidth: 58, autoPrint: false,
+  });
+  const [printers, setPrinters] = useState<readonly PrinterInfo[]>([]);
+  const [scannerTestValue, setScannerTestValue] = useState("");
   const { error, notice, setError, run } = useAction();
+
+  // Rules of Hooks: unconditional, top-level call; `enabled` gates the listener.
+  useHidScanner({
+    enabled: isOpen && !isMobile,
+    onScan: (code) => setScannerTestValue(code),
+  });
 
   useEffect(() => {
     if (isOpen && settings) {
@@ -404,9 +450,15 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved }: {
       setPhone(settings.phone ?? "");
       setAddress(settings.address ?? "");
       setGstin(settings.gstin ?? "");
+      setHardware(settings.hardware);
       setError("");
     }
   }, [isOpen, settings, setError]);
+
+  const refreshPrinters = async () => {
+    const res = await api.listPrinters();
+    if (res.ok) setPrinters(res.value); else setError(res.error.message);
+  };
 
   const upiReady = upiId.trim() !== "";
 
@@ -425,9 +477,72 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved }: {
         <TextInput label="Phone" value={phone} onChange={(v) => setPhone(v)} />
         <TextInput label="Address" value={address} onChange={(v) => setAddress(v)} />
         <TextInput label="GSTIN" value={gstin} onChange={(v) => setGstin(v)} />
+        <Section>
+          <VStack gap={3}>
+            <Heading level={2}>Counter Hardware</Heading>
+            <Selector
+              label="Paper Width"
+              options={[
+                { value: "58", label: "58mm (32 chars)" },
+                { value: "80", label: "80mm (48 chars)" },
+              ]}
+              value={String(hardware.paperWidth)}
+              onChange={(v) => setHardware({ ...hardware, paperWidth: v === "80" ? 80 : 58 })}
+            />
+            <HStack gap={2} wrap="wrap" vAlign="center">
+              <Text type="label">Printer</Text>
+              <Button label="Scan / Refresh Printers" size="lg" variant="secondary" onClick={() => void refreshPrinters()} />
+            </HStack>
+            {printers.length === 0 && (
+              <Text type="body" color="secondary">No printers found. Pair a Bluetooth printer (Android) or connect a USB printer (Desktop).</Text>
+            )}
+            <List hasDividers>
+              {printers.map((p) => (
+                <ListItem key={p.id} label={p.name}
+                  description={`${p.type === 'bluetooth' ? 'Bluetooth' : 'USB'} • ${p.address} • ${p.paperWidth}mm`}
+                  endContent={
+                    <Button
+                      label={hardware.printerAddress === p.address ? `Selected ${p.name}` : `Select ${p.name}`}
+                      size="lg"
+                      variant={hardware.printerAddress === p.address ? 'primary' : 'secondary'}
+                      onClick={() => setHardware({
+                        ...hardware, printerType: p.type, printerAddress: p.address, printerName: p.name,
+                      })}
+                    />
+                  } />
+              ))}
+            </List>
+            <Button label="Save & Test Print" size="lg" variant="primary" onClick={async () => {
+              const saved = await run(() => api.updateStoreSettings({ hardware }), "Settings saved");
+              if (saved?.ok) {
+                onSaved();
+                const test = await api.printTestReceipt();
+                if (!test.ok) setError(test.error.message);
+                else if (!test.value.success) setError(test.value.message ?? "Test print failed");
+                else setError("");
+              }
+            }} />
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              <Text type="label">Auto-Print on Checkout</Text>
+              <Button
+                label={hardware.autoPrint ? "Auto-Print ON" : "Auto-Print OFF"}
+                variant={hardware.autoPrint ? 'primary' : 'ghost'}
+                size="lg"
+                onClick={() => setHardware({ ...hardware, autoPrint: !hardware.autoPrint })}
+              />
+            </HStack>
+            <VStack gap={1}>
+              <Text type="label">Desktop Scanner Test</Text>
+              <TextInput label="Scan a barcode" value={scannerTestValue} onChange={setScannerTestValue} isReadOnly />
+              <Text type="body" color="secondary">
+                {scannerTestValue ? `Last scan OK: ${scannerTestValue}` : "Waiting for scan..."}
+              </Text>
+            </VStack>
+          </VStack>
+        </Section>
         <Button label="Save settings" variant="primary" size="lg" onClick={async () => {
           const res = await run(() => api.updateStoreSettings({
-            shopName, upiId: upiId.trim(), phone: phone.trim(), address: address.trim(), gstin: gstin.trim(),
+            shopName, upiId: upiId.trim(), phone: phone.trim(), address: address.trim(), gstin: gstin.trim(), hardware,
           }), "Settings saved");
           if (res?.ok) { onSaved(); onOpenChange(false); }
         }} />
@@ -436,12 +551,17 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved }: {
   );
 }
 
-function BillScreen({ api, products, cart, heldBills, customers, refresh, lastInvoice, storeSettings, onCheckout, onNewBill }: {
+function BillScreen({ api, products, cart, heldBills, customers, refresh, lastInvoice, storeSettings, onCheckout, onNewBill, settingsOpen, checkoutOpen, isMobile }: {
   api: PosApi; products: Product[]; cart: CartItem[]; heldBills: HeldBill[];
   customers: Customer[]; refresh: () => Promise<void>; lastInvoice: Invoice | null;
   storeSettings?: StoreSettings | null; onCheckout: () => void; onNewBill?: () => void;
+  settingsOpen: boolean; checkoutOpen: boolean; isMobile: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const [searchDismissed, setSearchDismissed] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
+  const [variantModalOpenState, setVariantModalOpen] = useState(false);
+  const [variantProducts, setVariantProducts] = useState<readonly ScanVariantItem[]>([]);
   const { error, notice, setError, run } = useAction();
   const searchRef = useRef<HTMLInputElement | null>(null);
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
@@ -449,11 +569,79 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
     p.name.toLowerCase().includes(query.toLowerCase()) || p.sku.toLowerCase().includes(query.toLowerCase()));
   const totals = previewInvoiceTotals(cart, products);
 
-  const addAndRefocus = async (productId: string) => {
-    const res = await run(() => api.addToCart(productId, 1));
+  const addAndRefocus = async (productId: string, batchId?: string | null) => {
+    const res = await run(() => api.addToCart(productId, 1, batchId));
     if (res?.ok) {
+      setQuery("");
       await refresh();
       searchRef.current?.focus();
+    }
+  };
+
+  const handleScan = async (code: string) => {
+    const res = await api.resolveScanCode(code);
+    if (!res.ok) { setError(res.error.message); return; }
+    setError("");
+    switch (res.value.type) {
+      case 'batch':
+        await addAndRefocus(res.value.productId, res.value.batchId);
+        break;
+      case 'product':
+        await addAndRefocus(res.value.productId);
+        break;
+      case 'variant':
+        setVariantProducts(res.value.products);
+        setVariantModalOpen(true);
+        break;
+      case 'not_found':
+        setError(`No item found for code ${res.value.code}`);
+        break;
+    }
+  };
+
+  // HID wedge is gated OFF whenever any sheet/modal is open (D16).
+  useHidScanner({
+    enabled: !isMobile && !settingsOpen && !variantModalOpenState && !checkoutOpen,
+    minBurstChars: 4,
+    maxInterKeystrokeMs: 45,
+    onScan: (code) => { void handleScan(code); },
+  });
+
+  const startMobileScan = async () => {
+    // Desktop: HID wedge is primary; the button resolves the typed code
+    // (preserves the typed-search scan path). Non-Tauri (mock/web) also
+    // falls back to the typed code since no camera plugin is available.
+    const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    if (!isMobile || !inTauri) {
+      await scanCode();
+      return;
+    }
+    setIsScanning(true);
+    document.documentElement.classList.add('scanning');
+    document.body.classList.add('scanning');
+    try {
+      const result = await scan({
+        windowed: true,
+        formats: [Format.QRCode, Format.EAN13, Format.EAN8, Format.Code128, Format.UPC_A],
+      });
+      if (result?.content) await handleScan(result.content);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.toLowerCase().includes('cancel')) setError("Failed to scan barcode");
+    } finally {
+      document.documentElement.classList.remove('scanning');
+      document.body.classList.remove('scanning');
+      setIsScanning(false);
+    }
+  };
+
+  const stopMobileScan = async () => {
+    try { await cancel(); }
+    catch { /* already closed */ }
+    finally {
+      document.documentElement.classList.remove('scanning');
+      document.body.classList.remove('scanning');
+      setIsScanning(false);
     }
   };
 
@@ -462,10 +650,7 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
   const scanCode = async () => {
     const code = query.trim();
     if (code !== "") {
-      const res = await api.resolveScanCode(code);
-      if (!res.ok) { setError(res.error.message); return; }
-      setError("");
-      await addAndRefocus(res.value.productId);
+      await handleScan(code);
       return;
     }
     const first = results[0] ?? products[0];
@@ -500,26 +685,45 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
       <Section>
         <VStack gap={3}>
           <HStack gap={2} vAlign="center" wrap="wrap">
-            <TextInput label="Search products" placeholder="Search name or SKU" value={query} hasAutoFocus
-              onChange={(v) => setQuery(v)} ref={searchRef} />
-            <Button label="Scan barcode" variant="secondary" size="lg" isIconOnly
-              icon={<ScanBarcode size={22} />} onClick={() => void scanCode()} />
+            <Popover
+              label="Product search results"
+              placement="below"
+              alignment="start"
+              hasLightDismiss
+              hasEscapeDismiss
+              hasCloseButton={false}
+              hasAutoFocus={false}
+              width="auto"
+              padding={2}
+              isOpen={query.trim() !== "" && results.length > 0 && !searchDismissed}
+              onOpenChange={(o) => setSearchDismissed(!o)}
+              content={
+                <VStack gap={1} width="auto">
+                  <List hasDividers>
+                    {results.slice(0, 4).map((p) => (
+                      <ListItem key={p.id} label={p.name} data-testid="autocomplete-row"
+                        description={<Text type="supporting" hasTabularNumbers>{`${p.sku} • ${fmt(p.unitPricePaise)} / ${p.unit} • Stock ${p.stockQty}`}</Text>}
+                        startContent={
+                          <Thumbnail
+                            src={productImageSrc(p)}
+                            alt={`${p.name} photo`} label={p.name} style={{ width: "2.8rem", height: "2.8rem" }}
+                          />
+                        }
+                        endContent={<Button label={`Add ${p.name}`} size="lg" variant="secondary" onClick={() => void addAndRefocus(p.id)}>+ Add</Button>} />
+                    ))}
+                  </List>
+                  <Text type="supporting" color="secondary">{`Showing top ${Math.min(4, results.length)} of ${results.length} — type to narrow`}</Text>
+                </VStack>
+              }
+            >
+              <TextInput label="Search products" placeholder="Search name or SKU" value={query} hasAutoFocus
+                onChange={(v) => { setQuery(v); setSearchDismissed(false); }} ref={searchRef} />
+            </Popover>
+            <Button label="Scan barcode" variant="ghost" size="lg" isIconOnly
+              icon={<ScanBarcode size={20} />} onClick={() => { void startMobileScan(); }} />
             <Button label="Charge" variant="primary" size="lg" isDisabled={cart.length === 0}
               icon={<ArrowRight size={20} />} onClick={onCheckout} />
           </HStack>
-          <List hasDividers header={<Heading level={2}>Results</Heading>}>
-            {results.map((p) => (
-              <ListItem key={p.id} label={p.name}
-                description={<Text type="supporting" hasTabularNumbers>{`${p.sku} • ${fmt(p.unitPricePaise)} / ${p.unit} • Stock ${p.stockQty}`}</Text>}
-                startContent={
-                  <Thumbnail
-                    src={productImageSrc(p)}
-                    alt={`${p.name} photo`} label={p.name} style={{ width: "2.8rem", height: "2.8rem" }}
-                  />
-                }
-                endContent={<Button label={`Add ${p.name}`} size="lg" onClick={() => void addAndRefocus(p.id)}>Add</Button>} />
-            ))}
-          </List>
         </VStack>
       </Section>
       <Section>
@@ -582,6 +786,31 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
           </List>
         </VStack>
       </Section>
+      {isMobile && isScanning && (
+        <VStack gap={3} padding={4} width="100%" height="100%"
+          style={{ position: 'fixed', inset: 0, zIndex: 1000, alignItems: 'center', justifyContent: 'center' }}>
+          <Heading level={3}>Scanning</Heading>
+          <Text type="body" color="secondary">Point the camera at a barcode or QR code</Text>
+          <Button label="Cancel Scan" variant="secondary" size="lg" onClick={() => { void stopMobileScan(); }} />
+        </VStack>
+      )}
+      <BottomSheet isOpen={variantModalOpenState} onOpenChange={setVariantModalOpen}
+        label="Select Variant" padding={4}>
+        <VStack gap={2}>
+          <Heading level={2}>Select Variant</Heading>
+          <Text type="body" color="secondary">Tap the correct variant to add to cart</Text>
+          <List hasDividers>
+            {variantProducts.map((p) => (
+              <ListItem key={p.productId} label={p.productName}
+                description={`${p.sku} • Stock ${p.stockQty} ${p.unit} • ${fmt(p.unitPricePaise)}`}
+                endContent={
+                  <Button label={`Add ${p.productName}`} size="lg"
+                    onClick={() => { setVariantModalOpen(false); void addAndRefocus(p.productId); }} />
+                } />
+            ))}
+          </List>
+        </VStack>
+      </BottomSheet>
     </VStack>
   );
 }
@@ -606,7 +835,52 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
       paymentMode: mode, discountPaise, roundOffPaise,
       ...(customerId ? { customerId } : {}),
     }));
-    if (res?.ok) { onSuccess(res.value); onOpenChange(false); }
+    if (res?.ok) {
+      onSuccess(res.value);
+      onOpenChange(false);
+      // Auto-scroll to receipt after state update (immediate confirmation).
+      // Decision Option B: poll briefly (bounded: MAX_ATTEMPTS x 50ms) only
+      // until the heading holds focus stably after the sheet closes, and
+      // cancel IMMEDIATELY on any user pointer/key interaction so focus is
+      // never stolen from e.g. Share on WhatsApp / New Bill taps within 1s.
+      // #receipt-heading has tabIndex={-1} so .focus() works once mounted.
+      const MAX_ATTEMPTS = 20;
+      const STABLE_FOCUS_TICKS = 6;
+      let attempts = 0;
+      let scrolled = false;
+      let stableFocusTicks = 0;
+      let cancelled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const stopScroll = () => {
+        cancelled = true;
+        if (timer !== null) clearTimeout(timer);
+        window.removeEventListener("pointerdown", stopScroll);
+        window.removeEventListener("keydown", stopScroll);
+      };
+      window.addEventListener("pointerdown", stopScroll);
+      window.addEventListener("keydown", stopScroll);
+      const tryScroll = () => {
+        if (cancelled) return;
+        const el = document.getElementById("receipt-heading");
+        if (el) {
+          if (document.activeElement === el) {
+            stableFocusTicks += 1;
+            if (stableFocusTicks >= STABLE_FOCUS_TICKS) { stopScroll(); return; }
+          } else {
+            stableFocusTicks = 0;
+          }
+          if (!scrolled) {
+            el.scrollIntoView({ behavior: "smooth", block: "start" });
+            scrolled = true;
+          }
+          el.focus();
+        }
+        attempts += 1;
+        if (attempts < MAX_ATTEMPTS) timer = setTimeout(tryScroll, 50);
+        else stopScroll();
+      };
+      timer = setTimeout(tryScroll, 0);
+    }
   };
 
   return (
@@ -638,6 +912,8 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
         <TextInput label="Round-off (₹)" value={roundOff} inputMode="decimal" onChange={(v) => setRoundOff(v)} />
         <Text type="body" hasTabularNumbers display="block">{`Subtotal ${fmt(totals.subtotalPaise)}`}</Text>
         <Text type="body" hasTabularNumbers display="block">{`CGST ${fmt(totals.cgstPaise)} • SGST ${fmt(totals.sgstPaise)}`}</Text>
+        <Text type="body" hasTabularNumbers display="block">{`Discount ${fmt(totals.discountPaise)}`}</Text>
+        <Text type="body" hasTabularNumbers display="block">{`Round-off ${fmtSigned(totals.roundOffPaise)}`}</Text>
         <Text type="large" weight="bold" hasTabularNumbers display="block">{`Total ${fmt(totals.totalPaise)}`}</Text>
         <Button label="Confirm checkout" variant="primary" size="lg" onClick={() => void confirm()} />
       </VStack>
@@ -724,23 +1000,16 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
     if (res.ok) setDetailsBatches(res.value); else { setDetailsBatches([]); setError(res.error.message); }
   };
 
-  // Live import validation (client mirror of Mock/Rust row rules).
-  const parsedImport = (() => {
-    const text = importText.trim();
-    if (text === "") return { rows: [] as ImportProduct[], errors: [] as Array<{ index: number; message: string }>, parseError: "" };
-    let raw: unknown;
-    try { raw = JSON.parse(text); } catch { return { rows: [] as ImportProduct[], errors: [], parseError: "Invalid JSON" }; }
-    if (!Array.isArray(raw)) return { rows: [] as ImportProduct[], errors: [], parseError: "JSON must be an array of products" };
-    const existingBarcodes = new Set(products.map((p) => p.barcode).filter((b): b is string => !!b));
-    const seen = new Set<string>();
-    const rows = raw.map(normalizeImportRow);
-    const errors: Array<{ index: number; message: string }> = [];
-    rows.forEach((row, index) => {
-      const msg = validateImportRow(row, seen, existingBarcodes);
-      if (msg) errors.push({ index, message: msg });
-    });
-    return { rows, errors, parseError: "" };
-  })();
+  // Live import dry-run preview via the unified client parser (b-03.1 D7).
+  const importParse = parseImportInput(importText);
+  const importPreview = importParse.ok ? importParse.preview : null;
+  // Valid preview entries keep their ORIGINAL row index: the backend only
+  // receives the valid subset, so its error indices are relative to this
+  // array and must map back via validEntries[e.index].index.
+  const validEntries = importPreview
+    ? importPreview.rows.filter((r) => r.valid && r.product)
+    : [];
+  const validImportRows: ImportProduct[] = validEntries.map((r) => r.product as ImportProduct);
 
   return (
     <VStack gap={4}>
@@ -826,7 +1095,10 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
             value={form.gst} onChange={(v) => setForm({ ...form, gst: v ?? "0" })} />
           <TextInput label="Stock qty" inputMode="decimal" value={form.stock} onChange={(v) => setForm({ ...form, stock: v })} />
           <TextInput label="Low threshold" inputMode="decimal" value={form.low} onChange={(v) => setForm({ ...form, low: v })} />
-          <Button label="Save product" variant="primary" size="lg" onClick={() => void save()} />
+          <HStack gap={2} wrap="wrap">
+            <Button label="Save product" variant="primary" size="lg" onClick={() => void save()} />
+            <Button label="Cancel" variant="ghost" size="lg" onClick={() => setFormOpen(false)} />
+          </HStack>
         </VStack>
       </BottomSheet>
       <BottomSheet isOpen={restockProduct !== null} onOpenChange={(o) => { if (!o) setRestockProduct(null); }} label="Stock in" padding={4}>
@@ -897,39 +1169,48 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
             try { await navigator.clipboard.writeText(IMPORT_AI_PROMPT); setNotice("AI prompt copied"); }
             catch { setError("Clipboard unavailable"); }
           }} />
-          <TextArea label="Products JSON" placeholder='[{"name":"Tata Salt 1kg", ...}]' value={importText} onChange={(v) => setImportText(v)} />
-          {parsedImport.parseError && <Text type="body" color="secondary">{parsedImport.parseError}</Text>}
+          <TextArea label="Products JSON" placeholder='[{"name":"Tata Salt 1kg", ...}]' value={importText} onChange={(v) => { setImportText(v); setImportResult(null); setNotice(""); }} />
+          {!importParse.ok && importText.trim() !== "" && (
+            <Text type="body" color="secondary">{importParse.message}</Text>
+          )}
           {importResult && (
-            <Text type="body" hasTabularNumbers display="block">{`Imported ${importResult.imported} products, ${importResult.errors.length} row errors`}</Text>
+            <Text type="body" hasTabularNumbers display="block">{`Imported ${importResult.imported} Valid Items, ${(importPreview?.errorCount ?? 0) + importResult.errors.length} row errors`}</Text>
           )}
-          {(parsedImport.rows.length > 0 || (importResult && importResult.errors.length > 0)) && (
-            <List hasDividers header={<Heading level={3}>Validation</Heading>}>
-              {parsedImport.rows.map((row, i) => {
-                const liveError = parsedImport.errors.find((e) => e.index === i)?.message;
-                const resultError = importResult?.errors.find((e) => e.index === i)?.error;
-                const msg = resultError ?? liveError ?? null;
-                return (
-                  <ListItem key={i} label={row.name.trim() || `Row ${i + 1}`}
-                    description={msg ?? "Valid"}
-                    endContent={<Badge label={msg ? "Error" : "Valid"} variant={msg ? "error" : "success"} />} />
-                );
-              })}
-              {(importResult?.errors ?? []).filter((e) => e.index >= parsedImport.rows.length).map((e) => (
-                <ListItem key={`err-${e.index}`} label={`Row ${e.index + 1}`} description={e.error ?? "Error"}
-                  endContent={<Badge label="Error" variant="error" />} />
-              ))}
-            </List>
+          {importPreview && importPreview.rows.length > 0 && (
+            <VStack gap={2}>
+              <List hasDividers header={<Heading level={3}>Validation</Heading>}>
+                {importPreview.rows.map((row) => {
+                  // Backend error indices are validEntries-relative; map back
+                  // to the original preview row index before matching.
+                  const validPos = validEntries.findIndex((r) => r.index === row.index);
+                  const mappedIndex = validPos >= 0 ? validEntries[validPos].index : -1;
+                  const resultError = mappedIndex >= 0
+                    ? importResult?.errors.find((e) => validEntries[e.index]?.index === mappedIndex)?.error
+                    : undefined;
+                  const msg = resultError ?? row.error ?? null;
+                  return (
+                    <ListItem key={row.index} label={(row.product?.name ?? "").trim() || `Row ${row.index + 1}`}
+                      description={msg ? `✗ Error: ${msg}` : "✓ Valid"}
+                      endContent={<Badge label={msg ? "Error" : "Valid"} variant={msg ? "error" : "success"} />} />
+                  );
+                })}
+              </List>
+              <Text type="supporting" color="secondary" hasTabularNumbers>{`${importPreview.validCount} valid, ${importPreview.errorCount} errors`}</Text>
+            </VStack>
           )}
-          <Button label="Import products" variant="primary" size="lg"
-            isDisabled={parsedImport.rows.length === 0 || parsedImport.parseError !== ""}
-            onClick={async () => {
-              const res = await run(() => api.bulkImportProducts(parsedImport.rows), "Products imported");
-              if (res?.ok) {
-                setImportResult(res.value);
-                setNotice(`Imported ${res.value.imported} products`);
-                await refresh();
-              }
-            }} />
+          <HStack gap={2} wrap="wrap">
+            <Button label={`Import ${validImportRows.length} Valid Items`} variant="primary" size="lg"
+              isDisabled={!importParse.ok || importPreview?.validCount === 0}
+              onClick={async () => {
+                const res = await run(() => api.bulkImportProducts(validImportRows), "Products imported");
+                if (res?.ok) {
+                  setImportResult(res.value);
+                  setNotice(`Imported ${res.value.imported} Valid Items, ${(importPreview?.errorCount ?? 0) + res.value.errors.length} row errors`);
+                  await refresh();
+                }
+              }} />
+            <Button label="Cancel" variant="ghost" size="lg" onClick={() => setImportOpen(false)} />
+          </HStack>
         </VStack>
       </BottomSheet>
     </VStack>

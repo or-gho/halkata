@@ -4,19 +4,23 @@ use sqlx::{Connection, FromRow, SqlitePool};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use uuid::Uuid;
+
+pub mod escpos;
+pub mod printer;
 
 pub const MAX_HELD_BILLS: i64 = 3;
 pub const MAX_CART_ITEMS: i64 = 200;
 pub const MAX_PRODUCTS: i64 = 10000;
-pub const MAX_MIGRATION_VERSION: i64 = 2;
+pub const MAX_MIGRATION_VERSION: i64 = 4;
 pub const MAX_BATCHES_PER_PRODUCT: i64 = 100;
 pub const MAX_IMPORT_ROWS: usize = 1000;
 pub const MAX_IMAGE_SIZE_BYTES: usize = 500_000;
 pub const GST_RATES_BPS: [i64; 5] = [0, 500, 1200, 1800, 2800];
 const DEVICE_ID: &str = "local-device";
 
+#[derive(Clone)]
 pub struct DbState {
     pub pool: SqlitePool,
     pub db_path: PathBuf,
@@ -38,6 +42,7 @@ pub enum PosApiErrorCode {
     MaxHeldBills,
     MaxProducts,
     NotImplemented,
+    PrinterNotConfigured,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -313,6 +318,12 @@ pub struct StoreSettings {
     pub address: Option<String>,
     pub gstin: Option<String>,
     pub updated_at: String,
+    // Hardware (b-04)
+    pub printer_type: String,      // "none" | "bluetooth" | "usb"
+    pub printer_name: String,
+    pub printer_address: String,
+    pub paper_width_mm: i64,       // 58 or 80
+    pub auto_print: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,6 +334,36 @@ pub struct NewStoreSettings {
     pub phone: Option<String>,
     pub address: Option<String>,
     pub gstin: Option<String>,
+    pub printer_type: Option<String>,
+    pub printer_name: Option<String>,
+    pub printer_address: Option<String>,
+    pub paper_width_mm: Option<i64>,
+    pub auto_print: Option<bool>,
+}
+
+// camelCase fields so the wire matches TS 1:1 (no mapper needed).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrinterInfo {
+    pub id: String,
+    pub name: String,
+    pub r#type: PrinterDeviceType,
+    pub address: String,
+    pub paper_width: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrinterDeviceType {
+    Bluetooth,
+    Usb,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintResult {
+    pub success: bool,
+    pub message: Option<String>,
 }
 
 // f64 fields -> PartialEq only
@@ -349,22 +390,45 @@ pub struct NewProductBatch {
     pub expiry_date: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScanResultType {
-    Batch,
-    Product,
+// `PartialEq` only (no `Eq`): ScanVariantItem holds `stock_qty: f64`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ScanResolution {
+    #[serde(rename_all = "camelCase")]
+    Batch {
+        product_id: String,
+        product_name: String,
+        sku: String,
+        batch_id: String,
+        batch_code: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Product {
+        product_id: String,
+        product_name: String,
+        sku: String,
+        batch_id: Option<String>,
+        batch_code: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Variant {
+        products: Vec<ScanVariantItem>,
+    },
+    #[serde(rename_all = "camelCase")]
+    NotFound {
+        code: String,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub struct ScanResult {
-    pub r#type: ScanResultType,
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanVariantItem {
     pub product_id: String,
     pub product_name: String,
     pub sku: String,
-    pub batch_id: Option<String>,
-    pub batch_code: Option<String>,
+    pub stock_qty: f64,
+    pub unit_price_paise: i64,
+    pub unit: String,
 }
 
 // f64 fields -> PartialEq only
@@ -1088,6 +1152,12 @@ async fn product_list_core(state: &DbState) -> PosResult<Vec<Product>> {
     }
 }
 
+/// Barcode normalization (b-03.1 D6): trim, empty string -> None. Barcodes are
+/// non-unique (duplicates allowed); sku remains the canonical unique key.
+fn normalize_barcode(barcode: &Option<String>) -> Option<String> {
+    barcode.as_ref().map(|b| b.trim()).filter(|b| !b.is_empty()).map(|b| b.to_string())
+}
+
 async fn product_add_core(state: &DbState, p: NewProduct) -> PosResult<Product> {
     if let Some(e) = validate_product_fields(
         p.unit,
@@ -1137,7 +1207,7 @@ async fn product_add_core(state: &DbState, p: NewProduct) -> PosResult<Product> 
     };
     let inserted = sqlx::query("INSERT INTO products (id, name, sku, unit, unit_price_paise, mrp_paise, gst_rate_bps, stock_qty, low_threshold, cost_paise, updated_at, device_id, barcode) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM products) < ?")
         .bind(&id).bind(&p.name).bind(&sku).bind(p.unit.as_str()).bind(p.unit_price_paise).bind(p.mrp_paise)
-        .bind(p.gst_rate_bps).bind(p.stock_qty).bind(p.low_threshold).bind(p.cost_paise).bind(&now).bind(DEVICE_ID).bind(&p.barcode)
+        .bind(p.gst_rate_bps).bind(p.stock_qty).bind(p.low_threshold).bind(p.cost_paise).bind(&now).bind(DEVICE_ID).bind(&normalize_barcode(&p.barcode))
         .bind(MAX_PRODUCTS)
         .execute(&mut *tx).await;
     match inserted {
@@ -1209,7 +1279,11 @@ async fn product_update_core(
         low_threshold: patch.low_threshold.unwrap_or(row.low_threshold),
         cost_paise: patch.cost_paise.unwrap_or(row.cost_paise),
         image_path: patch.image_path.clone().or_else(|| row.image_path.clone()),
-        barcode: patch.barcode.clone().or_else(|| row.barcode.clone()),
+        barcode: if patch.barcode.is_some() {
+            normalize_barcode(&patch.barcode)
+        } else {
+            normalize_barcode(&row.barcode)
+        },
         updated_at: now_iso(),
         device_id: row.device_id.clone(),
     };
@@ -1321,8 +1395,12 @@ async fn stock_in_core(state: &DbState, product_id: String, qty: f64) -> PosResu
         let _ = tx.rollback().await;
         return db_err(e);
     }
-    let res = sqlx::query("UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?")
+    // stock_in accepts no barcode input and never writes one from the
+    // caller; persist the normalized existing barcode defensively so a
+    // legacy "" can never survive (or be returned by) a restock.
+    let res = sqlx::query("UPDATE products SET stock_qty = ?, barcode = ?, updated_at = ? WHERE id = ?")
         .bind(new_stock)
+        .bind(normalize_barcode(&row.barcode))
         .bind(now_iso())
         .bind(&product_id)
         .execute(&mut *tx)
@@ -1437,7 +1515,7 @@ async fn cart_list_core(state: &DbState) -> PosResult<Vec<CartItem>> {
     }
 }
 
-async fn cart_add_core(state: &DbState, product_id: String, qty: f64) -> PosResult<Vec<CartItem>> {
+async fn cart_add_core(state: &DbState, product_id: String, qty: f64, batch_id: Option<String>) -> PosResult<Vec<CartItem>> {
     let mut tx = match state.pool.begin_with("BEGIN IMMEDIATE").await {
         Ok(t) => t,
         Err(e) => return db_err(e),
@@ -1456,6 +1534,19 @@ async fn cart_add_core(state: &DbState, product_id: String, qty: f64) -> PosResu
     if let Some(e) = validate_qty(qty, Unit::from_db(&row.unit)) {
         let _ = tx.rollback().await;
         return from_err(e);
+    }
+    // Option A (batch locking): a scanned batch QR locks its batchId onto the
+    // cart line; the locked batch must belong to this product.
+    if let Some(bid) = &batch_id {
+        let count: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM product_batches WHERE id = ? AND product_id = ?")
+            .bind(bid).bind(&product_id).fetch_one(&mut *tx).await {
+            Ok(c) => c,
+            Err(e) => { let _ = tx.rollback().await; return db_err(e); }
+        };
+        if count == 0 {
+            let _ = tx.rollback().await;
+            return PosResult::err(PosApiErrorCode::NotFound, "Batch not found");
+        }
     }
     let existing_qty: Option<f64> =
         match sqlx::query_scalar("SELECT qty FROM cart_items WHERE product_id = ?")
@@ -1502,8 +1593,13 @@ async fn cart_add_core(state: &DbState, product_id: String, qty: f64) -> PosResu
             qty
         }
     };
-    let res = sqlx::query("INSERT INTO cart_items (product_id, qty, unit_price_paise) VALUES (?, ?, ?) ON CONFLICT(product_id) DO UPDATE SET qty = excluded.qty, unit_price_paise = excluded.unit_price_paise")
-        .bind(&product_id).bind(new_qty).bind(row.unit_price_paise).execute(&mut *tx).await;
+    let res = if let Some(bid) = &batch_id {
+        sqlx::query("INSERT INTO cart_items (product_id, qty, unit_price_paise, batch_id) VALUES (?, ?, ?, ?) ON CONFLICT(product_id) DO UPDATE SET qty = excluded.qty, unit_price_paise = excluded.unit_price_paise, batch_id = excluded.batch_id")
+            .bind(&product_id).bind(new_qty).bind(row.unit_price_paise).bind(bid).execute(&mut *tx).await
+    } else {
+        sqlx::query("INSERT INTO cart_items (product_id, qty, unit_price_paise) VALUES (?, ?, ?) ON CONFLICT(product_id) DO UPDATE SET qty = excluded.qty, unit_price_paise = excluded.unit_price_paise")
+            .bind(&product_id).bind(new_qty).bind(row.unit_price_paise).execute(&mut *tx).await
+    };
     if let Err(e) = res {
         let _ = tx.rollback().await;
         return db_err(e);
@@ -1712,8 +1808,8 @@ async fn held_bill_recall_core(state: &DbState, id: String) -> PosResult<HeldBil
         return db_err(e);
     }
     for item in &bill.items {
-        let r = sqlx::query("INSERT INTO cart_items (product_id, qty, unit_price_paise) VALUES (?, ?, ?) ON CONFLICT(product_id) DO UPDATE SET qty = excluded.qty, unit_price_paise = excluded.unit_price_paise")
-            .bind(&item.product_id).bind(item.qty).bind(item.unit_price_paise).execute(&mut *tx).await;
+        let r = sqlx::query("INSERT INTO cart_items (product_id, qty, unit_price_paise, batch_id, cost_price_paise) VALUES (?, ?, ?, ?, ?) ON CONFLICT(product_id) DO UPDATE SET qty = excluded.qty, unit_price_paise = excluded.unit_price_paise, batch_id = excluded.batch_id, cost_price_paise = excluded.cost_price_paise")
+            .bind(&item.product_id).bind(item.qty).bind(item.unit_price_paise).bind(&item.batch_id).bind(&item.cost_price_paise).execute(&mut *tx).await;
         if let Err(e) = r {
             let _ = tx.rollback().await;
             return db_err(e);
@@ -1759,6 +1855,13 @@ struct CheckoutLine {
 async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoice> {
     let discount_paise = input.discount_paise.unwrap_or(0);
     let round_off_paise = input.round_off_paise.unwrap_or(0);
+    // b-03.1 D4: |roundOffPaise| < 100 paise (reject >= ₹1 round-off).
+    if round_off_paise < -99 || round_off_paise > 99 {
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            "roundOffPaise must be between -99 and 99",
+        );
+    }
     if discount_paise < 0 {
         return PosResult::err(
             PosApiErrorCode::InvalidAmount,
@@ -1849,11 +1952,31 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
     }
     let cgst_paise = gst_paise.div_euclid(2);
     let sgst_paise = gst_paise - cgst_paise;
+    // Paired airlock (b-03.1 B5): discount must not exceed the tax-inclusive
+    // subtotal, and the final total must never go negative.
+    if discount_paise > subtotal_paise {
+        let _ = tx.rollback().await;
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            "discountPaise exceeds subtotal",
+        );
+    }
+    // Formula: total = subtotal - discount + roundOff, where subtotal is
+    // tax-inclusive (gst_paise is extracted from it, never added on top).
+    // Checked arithmetic first: overflow (None) or a negative total both
+    // roll back as invalid_amount — never an unchecked subtraction/addition.
     let total_paise = match subtotal_paise
         .checked_sub(discount_paise)
         .and_then(|v| v.checked_add(round_off_paise))
     {
-        Some(v) => v.max(0),
+        Some(v) if v >= 0 => v,
+        Some(_) => {
+            let _ = tx.rollback().await;
+            return PosResult::err(
+                PosApiErrorCode::InvalidAmount,
+                "roundOffPaise makes total negative",
+            );
+        }
         None => {
             let _ = tx.rollback().await;
             return PosResult::err(PosApiErrorCode::InvalidAmount, "total paise overflow");
@@ -2225,6 +2348,11 @@ struct StoreSettingsRow {
     address: Option<String>,
     gstin: Option<String>,
     updated_at: String,
+    printer_type: String,
+    printer_name: String,
+    printer_address: String,
+    paper_width_mm: i64,
+    auto_print: i64,
 }
 
 impl From<StoreSettingsRow> for StoreSettings {
@@ -2237,6 +2365,11 @@ impl From<StoreSettingsRow> for StoreSettings {
             address: r.address,
             gstin: r.gstin,
             updated_at: r.updated_at,
+            printer_type: r.printer_type,
+            printer_name: r.printer_name,
+            printer_address: r.printer_address,
+            paper_width_mm: r.paper_width_mm,
+            auto_print: r.auto_print != 0,
         }
     }
 }
@@ -2246,7 +2379,7 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let row = sqlx::query_as::<_, StoreSettingsRow>(
-        "SELECT id, shop_name, upi_id, phone, address, gstin, updated_at FROM store_settings WHERE id = '1'",
+        "SELECT id, shop_name, upi_id, phone, address, gstin, updated_at, printer_type, printer_name, printer_address, paper_width_mm, auto_print FROM store_settings WHERE id = '1'",
     )
     .fetch_optional(exec)
     .await?;
@@ -2286,6 +2419,21 @@ async fn store_settings_update_core(
             return PosResult::err(PosApiErrorCode::InvalidAmount, "shopName must not be empty");
         }
     }
+    if let Some(pt) = &input.printer_type {
+        if !matches!(pt.as_str(), "none" | "bluetooth" | "usb") {
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "printer_type must be one of none, bluetooth, usb");
+        }
+    }
+    if let Some(pw) = input.paper_width_mm {
+        if pw != 58 && pw != 80 {
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "paper_width_mm must be 58 or 80");
+        }
+    }
+    if let Some(addr) = &input.printer_address {
+        if !addr.is_empty() && !printer::is_valid_printer_address(addr) {
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "printer_address is invalid");
+        }
+    }
     let current = match store_settings_get_core(state).await {
         r if r.ok => r.value.unwrap(),
         r => return r,
@@ -2307,9 +2455,15 @@ async fn store_settings_update_core(
         address: nullable(&input.address, &current.address),
         gstin: nullable(&input.gstin, &current.gstin),
         updated_at: now_iso(),
+        printer_type: input.printer_type.clone().unwrap_or_else(|| current.printer_type.clone()),
+        printer_name: input.printer_name.clone().unwrap_or_else(|| current.printer_name.clone()),
+        printer_address: input.printer_address.clone().unwrap_or_else(|| current.printer_address.clone()),
+        paper_width_mm: input.paper_width_mm.unwrap_or(current.paper_width_mm),
+        auto_print: input.auto_print.unwrap_or(current.auto_print),
     };
+    let auto_print_int = if input.auto_print.unwrap_or(current.auto_print) { 1 } else { 0 };
     let r = sqlx::query(
-        "UPDATE store_settings SET shop_name=?, upi_id=?, phone=?, address=?, gstin=?, updated_at=? WHERE id='1'",
+        "UPDATE store_settings SET shop_name=?, upi_id=?, phone=?, address=?, gstin=?, updated_at=?, printer_type=?, printer_name=?, printer_address=?, paper_width_mm=?, auto_print=? WHERE id='1'",
     )
     .bind(&merged.shop_name)
     .bind(&merged.upi_id)
@@ -2317,6 +2471,11 @@ async fn store_settings_update_core(
     .bind(&merged.address)
     .bind(&merged.gstin)
     .bind(&merged.updated_at)
+    .bind(&merged.printer_type)
+    .bind(&merged.printer_name)
+    .bind(&merged.printer_address)
+    .bind(merged.paper_width_mm)
+    .bind(auto_print_int)
     .execute(&state.pool)
     .await;
     match r {
@@ -2348,7 +2507,6 @@ async fn bulk_import_products_core(
     // Row-level validation (spec §6.6): invalid rows reported, valid imported.
     let mut errors: Vec<ImportRowResult> = Vec::new();
     let mut valid_rows: Vec<(i64, ImportProduct)> = Vec::new();
-    let mut seen_barcodes: Vec<String> = Vec::new();
     for (idx, item) in items.iter().enumerate() {
         let row_err: Option<String> = if item.name.trim().is_empty() {
             Some("name is required".to_string())
@@ -2362,13 +2520,6 @@ async fn bulk_import_products_core(
             Some("unit must be one of pcs, kg, g, ltr".to_string())
         } else if ![0, 5, 12, 18, 28].contains(&item.gst_rate_percent) {
             Some("gstRatePercent must be one of 0, 5, 12, 18, 28".to_string())
-        } else if let Some(bc) = &item.barcode {
-            if seen_barcodes.iter().any(|b| b == bc) {
-                Some("duplicate barcode".to_string())
-            } else {
-                seen_barcodes.push(bc.clone());
-                None
-            }
         } else {
             None
         };
@@ -2382,37 +2533,8 @@ async fn bulk_import_products_core(
             None => valid_rows.push((idx as i64, item.clone())),
         }
     }
-    // Duplicate barcode against DB: demote those valid rows to row errors.
-    if !valid_rows.is_empty() {
-        let mut kept: Vec<(i64, ImportProduct)> = Vec::new();
-        for (orig_index, item) in valid_rows {
-            let dup = if let Some(bc) = &item.barcode {
-                match sqlx::query_scalar::<_, i64>(
-                    "SELECT COUNT(*) FROM products WHERE barcode = ?",
-                )
-                .bind(bc)
-                .fetch_one(&state.pool)
-                .await
-                {
-                    Ok(c) => c > 0,
-                    Err(e) => return db_err(e),
-                }
-            } else {
-                false
-            };
-            if dup {
-                errors.push(ImportRowResult {
-                    index: orig_index,
-                    valid: false,
-                    product: None,
-                    error: Some("duplicate barcode".to_string()),
-                });
-            } else {
-                kept.push((orig_index, item));
-            }
-        }
-        valid_rows = kept;
-    }
+    // b-03.1 D6/B1: barcodes are non-unique — no duplicate-barcode check
+    // (within batch or against DB). Empty barcodes normalize to NULL on insert.
     let existing: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM products")
         .fetch_one(&state.pool)
         .await
@@ -2466,7 +2588,7 @@ async fn bulk_import_products_core(
         let r = sqlx::query("INSERT INTO products (id, name, sku, unit, unit_price_paise, mrp_paise, gst_rate_bps, stock_qty, low_threshold, cost_paise, updated_at, device_id, barcode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(&id).bind(&item.name).bind(&sku).bind(unit.as_str())
             .bind(unit_price).bind(unit_price).bind(item.gst_rate_percent * 100)
-            .bind(item.stock_qty).bind(0.0f64).bind(cost).bind(&now).bind(DEVICE_ID).bind(&item.barcode)
+            .bind(item.stock_qty).bind(0.0f64).bind(cost).bind(&now).bind(DEVICE_ID).bind(&normalize_barcode(&item.barcode))
             .execute(&mut *tx).await;
         if let Err(e) = r {
             let _ = tx.rollback().await;
@@ -2619,11 +2741,12 @@ async fn list_product_batches_core(
     }
 }
 
-async fn resolve_scan_code_core(state: &DbState, code: &str) -> PosResult<ScanResult> {
+async fn resolve_scan_code_core(state: &DbState, code: &str) -> PosResult<ScanResolution> {
     let code = code.trim();
     if code.is_empty() {
         return PosResult::err(PosApiErrorCode::NotFound, "Scan code not found");
     }
+    // 1. batch_code exact match -> ScanResolution::Batch
     #[derive(Debug, FromRow)]
     struct BatchHit {
         batch_id: String,
@@ -2641,40 +2764,173 @@ async fn resolve_scan_code_core(state: &DbState, code: &str) -> PosResult<ScanRe
     .await
     {
         Ok(Some(h)) => {
-            return PosResult::ok(ScanResult {
-                r#type: ScanResultType::Batch,
+            return PosResult::ok(ScanResolution::Batch {
                 product_id: h.product_id,
                 product_name: h.product_name,
                 sku: h.sku,
-                batch_id: Some(h.batch_id),
-                batch_code: Some(h.batch_code),
+                batch_id: h.batch_id,
+                batch_code: h.batch_code,
             })
         }
         Ok(None) => {}
         Err(e) => return db_err(e),
     }
-    match sqlx::query_as::<_, ProductRow>(
-        "SELECT * FROM products WHERE barcode = ? OR sku = ? ORDER BY rowid LIMIT 1",
-    )
-    .bind(code)
-    .bind(code)
-    .fetch_optional(&state.pool)
-    .await
+    // 2. sku exact match -> ScanResolution::Product
+    match sqlx::query_as::<_, ProductRow>("SELECT * FROM products WHERE sku = ? ORDER BY rowid LIMIT 1")
+        .bind(code)
+        .fetch_optional(&state.pool)
+        .await
     {
         Ok(Some(row)) => {
             let p = Product::from(row);
-            PosResult::ok(ScanResult {
-                r#type: ScanResultType::Product,
+            return PosResult::ok(ScanResolution::Product {
                 product_id: p.id,
                 product_name: p.name,
                 sku: p.sku,
                 batch_id: None,
                 batch_code: None,
-            })
+            });
         }
-        Ok(None) => PosResult::err(PosApiErrorCode::NotFound, "Scan code not found"),
-        Err(e) => db_err(e),
+        Ok(None) => {}
+        Err(e) => return db_err(e),
     }
+    // 3. barcode matches: 0 -> NotFound, 1 -> Product, 2+ -> Variant (each item carries unit)
+    let rows = match sqlx::query_as::<_, ProductRow>("SELECT * FROM products WHERE barcode = ? ORDER BY rowid")
+        .bind(code)
+        .fetch_all(&state.pool)
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return db_err(e),
+    };
+    if rows.is_empty() {
+        return PosResult::ok(ScanResolution::NotFound { code: code.to_string() });
+    }
+    let products: Vec<Product> = rows.into_iter().map(Product::from).collect();
+    if products.len() == 1 {
+        let p = &products[0];
+        return PosResult::ok(ScanResolution::Product {
+            product_id: p.id.clone(),
+            product_name: p.name.clone(),
+            sku: p.sku.clone(),
+            batch_id: None,
+            batch_code: None,
+        });
+    }
+    PosResult::ok(ScanResolution::Variant {
+        products: products.into_iter().map(|p| ScanVariantItem {
+            product_id: p.id,
+            product_name: p.name,
+            sku: p.sku,
+            stock_qty: p.stock_qty,
+            unit_price_paise: p.unit_price_paise,
+            unit: p.unit.as_str().to_string(),
+        }).collect(),
+    })
+}
+
+// ---------- b-04 printer cores ----------
+
+async fn list_printers_core(state: &DbState) -> PosResult<Vec<PrinterInfo>> {
+    let settings = match store_settings_get_core(state).await {
+        r if r.ok => r.value.unwrap(),
+        r => { let e = r.error.unwrap(); return PosResult::err(e.code, e.message); }
+    };
+    PosResult::ok(printer::list_printers_discovered(settings.paper_width_mm))
+}
+
+fn write_bytes_to_printer(settings: &StoreSettings, bytes: &[u8]) -> PosResult<PrintResult> {
+    if settings.printer_type == "none" || settings.printer_address.trim().is_empty() {
+        return printer::printer_not_configured_result();
+    }
+    let transport = match printer::create_transport(settings) {
+        Ok(t) => t,
+        Err(e) => return PosResult::err(PosApiErrorCode::InvalidAmount, e.0),
+    };
+    match transport.write(bytes).and_then(|()| transport.flush()) {
+        Ok(()) => PosResult::ok(PrintResult { success: true, message: None }),
+        Err(e) => PosResult::err(PosApiErrorCode::InvalidAmount, e.0),
+    }
+}
+
+async fn print_receipt_core(state: &DbState, invoice_id: &str) -> PosResult<PrintResult> {
+    let settings = match store_settings_get_core(state).await {
+        r if r.ok => r.value.unwrap(),
+        r => { let e = r.error.unwrap(); return PosResult::err(e.code, e.message); }
+    };
+    if settings.printer_type == "none" || settings.printer_address.trim().is_empty() {
+        return printer::printer_not_configured_result();
+    }
+    #[derive(Debug, FromRow)]
+    struct InvRow {
+        id: String,
+        invoice_no: String,
+        subtotal_paise: i64,
+        gst_paise: i64,
+        cgst_paise: i64,
+        sgst_paise: i64,
+        total_paise: i64,
+        round_off_paise: i64,
+        discount_paise: i64,
+        payment_mode: String,
+        customer_id: Option<String>,
+        created_at: String,
+    }
+    #[derive(Debug, FromRow)]
+    struct ItemRow {
+        product_id: String,
+        qty: f64,
+        unit_price_paise: i64,
+        batch_id: Option<String>,
+        cost_price_paise: Option<i64>,
+    }
+    let inv_row = match sqlx::query_as::<_, InvRow>("SELECT id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at FROM invoices WHERE id = ?")
+        .bind(invoice_id).fetch_optional(&state.pool).await {
+        Ok(Some(r)) => r,
+        Ok(None) => return PosResult::err(PosApiErrorCode::NotFound, "Invoice not found"),
+        Err(e) => return db_err(e),
+    };
+    let item_rows = match sqlx::query_as::<_, ItemRow>("SELECT product_id, qty, unit_price_paise, batch_id, cost_price_paise FROM invoice_items WHERE invoice_id = ? ORDER BY rowid")
+        .bind(invoice_id).fetch_all(&state.pool).await {
+        Ok(r) => r,
+        Err(e) => return db_err(e),
+    };
+    let products = match product_list_core(state).await {
+        r if r.ok => r.value.unwrap(),
+        r => { let e = r.error.unwrap(); return PosResult::err(e.code, e.message); }
+    };
+    let invoice = Invoice {
+        id: inv_row.id,
+        invoice_no: inv_row.invoice_no,
+        items: item_rows.into_iter().map(|r| InvoiceItem { product_id: r.product_id, qty: r.qty, unit_price_paise: r.unit_price_paise, batch_id: r.batch_id, cost_price_paise: r.cost_price_paise }).collect(),
+        subtotal_paise: inv_row.subtotal_paise,
+        gst_paise: inv_row.gst_paise,
+        cgst_paise: inv_row.cgst_paise,
+        sgst_paise: inv_row.sgst_paise,
+        total_paise: inv_row.total_paise,
+        round_off_paise: inv_row.round_off_paise,
+        discount_paise: inv_row.discount_paise,
+        payment_mode: parse_payment_mode(&inv_row.payment_mode).unwrap_or(PaymentMode::Cash),
+        customer_id: inv_row.customer_id,
+        created_at: inv_row.created_at,
+    };
+    let width = escpos::PaperWidth::from_mm(settings.paper_width_mm);
+    let mut builder = escpos::EscPosBuilder::new(width);
+    let bytes = escpos::format_invoice_receipt(&mut builder, &invoice, &settings, &products);
+    write_bytes_to_printer(&settings, &bytes)
+}
+
+async fn print_test_receipt_core(state: &DbState) -> PosResult<PrintResult> {
+    let settings = match store_settings_get_core(state).await {
+        r if r.ok => r.value.unwrap(),
+        r => { let e = r.error.unwrap(); return PosResult::err(e.code, e.message); }
+    };
+    if settings.printer_type == "none" || settings.printer_address.trim().is_empty() {
+        return printer::printer_not_configured_result();
+    }
+    let width = escpos::PaperWidth::from_mm(settings.paper_width_mm);
+    let bytes = escpos::format_test_receipt(width, &settings.shop_name);
+    write_bytes_to_printer(&settings, &bytes)
 }
 
 // ---------- thin #[tauri::command] wrappers ----------
@@ -2748,9 +3004,10 @@ async fn cart_add(
     app: tauri::AppHandle,
     product_id: String,
     qty: f64,
+    batch_id: Option<String>,
 ) -> Result<PosResult<Vec<CartItem>>, String> {
     let state = app.state::<DbState>();
-    Ok(cart_add_core(&state, product_id, qty).await)
+    Ok(cart_add_core(&state, product_id, qty, batch_id).await)
 }
 #[tauri::command]
 async fn cart_update(
@@ -2801,13 +3058,54 @@ async fn held_bill_delete(app: tauri::AppHandle, id: String) -> Result<PosResult
     let state = app.state::<DbState>();
     Ok(held_bill_delete_core(&state, id).await)
 }
+fn auto_print_payload(settings: &StoreSettings, printed: PosResult<PrintResult>) -> PrintResult {
+    if settings.printer_type == "none" {
+        return PrintResult {
+            success: false,
+            message: Some("Auto-print enabled, but no printer is configured in Store Settings.".into()),
+        };
+    }
+    if printed.ok {
+        printed.value.unwrap_or(PrintResult { success: true, message: None })
+    } else {
+        PrintResult {
+            success: false,
+            message: Some(printed.error.map(|e| e.message).unwrap_or_else(|| "Printer offline".into())),
+        }
+    }
+}
+
 #[tauri::command]
 async fn checkout(
     app: tauri::AppHandle,
     input: CheckoutInput,
 ) -> Result<PosResult<Invoice>, String> {
     let state = app.state::<DbState>();
-    Ok(checkout_core(&state, input).await)
+    let result = checkout_core(&state, input).await;
+    // Auto-print hook (D5): fire-and-forget after commit; checkout never fails.
+    if result.ok {
+        if let Some(inv) = &result.value {
+            if let Some(settings) = store_settings_get_core(&state).await.value {
+                if settings.auto_print {
+                    let app_handle = app.clone();
+                    let invoice_id = inv.id.clone();
+                    let state_for_print = (*state).clone();
+                    let settings_for_event = settings.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let printed = if settings_for_event.printer_type == "none" {
+                            PosResult::err(PosApiErrorCode::PrinterNotConfigured, "Auto-print enabled, but no printer is configured in Store Settings.")
+                        } else {
+                            print_receipt_core(&state_for_print, &invoice_id).await
+                        };
+                        // Payload is exactly PrintResult (not PosResult<PrintResult>).
+                        let payload = auto_print_payload(&settings_for_event, printed);
+                        let _ = app_handle.emit("printer:auto-print-result", payload);
+                    });
+                }
+            }
+        }
+    }
+    Ok(result)
 }
 #[tauri::command]
 async fn insights_list(app: tauri::AppHandle) -> Result<PosResult<Vec<StockInsight>>, String> {
@@ -2823,10 +3121,9 @@ async fn store_settings_get(
 }
 #[tauri::command]
 async fn store_settings_update(
-    app: tauri::AppHandle,
+    state: tauri::State<'_, DbState>,
     input: NewStoreSettings,
 ) -> Result<PosResult<StoreSettings>, String> {
-    let state = app.state::<DbState>();
     Ok(store_settings_update_core(&state, input).await)
 }
 #[tauri::command]
@@ -2860,18 +3157,35 @@ async fn list_product_batches(
     Ok(list_product_batches_core(&state, &product_id).await)
 }
 #[tauri::command]
+async fn list_printers(_app: tauri::AppHandle, state: tauri::State<'_, DbState>) -> Result<PosResult<Vec<PrinterInfo>>, String> {
+    Ok(list_printers_core(&state).await)
+}
+#[tauri::command]
+async fn print_receipt(_app: tauri::AppHandle, state: tauri::State<'_, DbState>, invoice_id: String) -> Result<PosResult<PrintResult>, String> {
+    Ok(print_receipt_core(&state, &invoice_id).await)
+}
+#[tauri::command]
+async fn print_test_receipt(_app: tauri::AppHandle, state: tauri::State<'_, DbState>) -> Result<PosResult<PrintResult>, String> {
+    Ok(print_test_receipt_core(&state).await)
+}
+#[tauri::command]
 async fn resolve_scan_code(
     app: tauri::AppHandle,
     code: String,
-) -> Result<PosResult<ScanResult>, String> {
+) -> Result<PosResult<ScanResolution>, String> {
     let state = app.state::<DbState>();
     Ok(resolve_scan_code_core(&state, &code).await)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_sharekit::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_fs::init());
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    builder
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -2913,7 +3227,10 @@ pub fn run() {
             bulk_import_products,
             save_product_image,
             list_product_batches,
-            resolve_scan_code
+            resolve_scan_code,
+            list_printers,
+            print_receipt,
+            print_test_receipt
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -2977,7 +3294,7 @@ mod tests {
     fn migrations_apply_with_pragmas_and_version_cap() {
         run(async {
             let state = init_db(&temp_db("mig")).await.expect("init_db");
-            assert_eq!(MAX_MIGRATION_VERSION, 2);
+            assert_eq!(MAX_MIGRATION_VERSION, 4);
             let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
                 .fetch_one(&state.pool)
                 .await
@@ -2993,7 +3310,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(version <= MAX_MIGRATION_VERSION);
-            assert_eq!(version, 2);
+            assert_eq!(version, 4);
             let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != '_sqlx_migrations' ORDER BY name")
                 .fetch_all(&state.pool).await.unwrap();
             assert_eq!(
@@ -3047,12 +3364,20 @@ mod tests {
                         phone: None,
                         address: None,
                         gstin: None,
+                        printer_type: None,
+                        printer_name: None,
+                        printer_address: None,
+                        paper_width_mm: None,
+                        auto_print: None,
                     },
                 )
                 .await,
             );
             assert_eq!(upd.shop_name, "My Kirana");
             assert_eq!(upd.upi_id.as_deref(), Some("shop@okicici"));
+            assert_eq!(def.printer_type, "none");
+            assert_eq!(def.paper_width_mm, 58);
+            assert_eq!(def.auto_print, false);
             assert_eq!(
                 errcode(
                     &store_settings_update_core(
@@ -3063,6 +3388,11 @@ mod tests {
                             phone: None,
                             address: None,
                             gstin: None,
+                            printer_type: None,
+                            printer_name: None,
+                            printer_address: None,
+                            paper_width_mm: None,
+                            auto_print: None,
                         },
                     )
                     .await
@@ -3099,16 +3429,47 @@ mod tests {
             // Stock-in creates B02; checkout of 12 drains B01 then B02 (FIFO).
             unwrap(stock_in_core(&state, p.id.clone(), 5.0).await);
             let scanned = unwrap(resolve_scan_code_core(&state, "890100100001").await);
-            assert_eq!(scanned.r#type, ScanResultType::Product);
-            assert_eq!(scanned.product_id, p.id);
+            match &scanned {
+                ScanResolution::Product { product_id, batch_id, batch_code, .. } => {
+                    assert_eq!(product_id, &p.id);
+                    assert_eq!(*batch_id, None);
+                    assert_eq!(*batch_code, None);
+                }
+                other => panic!("expected Product resolution, got {other:?}"),
+            }
             let scanned_batch = unwrap(resolve_scan_code_core(&state, "TS1K-0001-B02").await);
-            assert_eq!(scanned_batch.r#type, ScanResultType::Batch);
-            assert_eq!(scanned_batch.batch_code.as_deref(), Some("TS1K-0001-B02"));
-            assert_eq!(
-                errcode(&resolve_scan_code_core(&state, "NOPE-404").await),
-                PosApiErrorCode::NotFound
-            );
-            unwrap(cart_add_core(&state, p.id.clone(), 12.0).await);
+            match &scanned_batch {
+                ScanResolution::Batch { batch_code, .. } => assert_eq!(batch_code, "TS1K-0001-B02"),
+                other => panic!("expected Batch resolution, got {other:?}"),
+            }
+            // Unknown barcode -> Ok(NotFound{code}), NOT an error (b-04 §6).
+            let missing = unwrap(resolve_scan_code_core(&state, "NOPE-404").await);
+            assert_eq!(missing, ScanResolution::NotFound { code: "NOPE-404".into() });
+            // Empty code -> typed not_found error.
+            assert_eq!(errcode(&resolve_scan_code_core(&state, "  ").await), PosApiErrorCode::NotFound);
+            // Duplicate barcode (2+) -> Variant with unit per item.
+            let mut dup = new_product("DUP-SCAN", 100, 0, 5.0);
+            dup.barcode = Some("DUP-SCANCODE".into());
+            let d1 = unwrap(product_add_core(&state, dup).await);
+            let mut dup2 = new_product("DUP-SCAN2", 200, 0, 7.0);
+            dup2.barcode = Some("DUP-SCANCODE".into());
+            let d2 = unwrap(product_add_core(&state, dup2).await);
+            let variant = unwrap(resolve_scan_code_core(&state, "DUP-SCANCODE").await);
+            match &variant {
+                ScanResolution::Variant { products } => {
+                    assert_eq!(products.len(), 2);
+                    assert_eq!(products[0].product_id, d1.id);
+                    assert_eq!(products[1].product_id, d2.id);
+                    assert!(products.iter().all(|x| x.unit == "pcs"));
+                    assert_eq!(products[0].stock_qty, 5.0);
+                }
+                other => panic!("expected Variant resolution, got {other:?}"),
+            }
+            // Wire shape (camelCase fields + type tag).
+            let wire = serde_json::to_string(&variant).unwrap();
+            assert!(wire.contains(r#""type":"variant""#), "{wire}");
+            assert!(wire.contains(r#""productId""#), "{wire}");
+            unwrap(cart_add_core(&state, p.id.clone(), 12.0, None).await);
             let inv = unwrap(
                 checkout_core(
                     &state,
@@ -3129,7 +3490,7 @@ mod tests {
             assert_eq!(after[0].qty_remaining, 0.0);
             assert_eq!(after[1].qty_remaining, 3.0);
 
-            // Bulk import: valid + duplicate-barcode + bad-GST rows.
+            // Bulk import: valid + duplicate-barcode (allowed, b-03.1) + bad-GST rows.
             let imp = unwrap(
                 bulk_import_products_core(
                     &state,
@@ -3165,10 +3526,9 @@ mod tests {
                 )
                 .await,
             );
-            assert_eq!(imp.imported, 1);
-            assert_eq!(imp.errors.len(), 2);
-            assert_eq!(imp.errors[0].index, 1);
-            assert_eq!(imp.errors[1].index, 2);
+            assert_eq!(imp.imported, 2);
+            assert_eq!(imp.errors.len(), 1);
+            assert_eq!(imp.errors[0].index, 2);
 
             // Image: valid base64 writes file + sets image_path; invalid rejected.
             let dir = std::env::temp_dir().join(format!("hal-khata-img-{}", Uuid::new_v4()));
@@ -3337,14 +3697,14 @@ mod tests {
             );
             // cart: add/list/update/remove/clear
             let p2 = add_ok(&state, "SMOKE-2", 2000, 0, 20.0).await;
-            let cart = unwrap(cart_add_core(&state, p.id.clone(), 2.0).await);
+            let cart = unwrap(cart_add_core(&state, p.id.clone(), 2.0, None).await);
             assert_eq!(cart.len(), 1);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
             assert_eq!(
                 unwrap(cart_update_core(&state, p.id.clone(), 3.0).await)[0].qty,
                 3.0
             );
-            unwrap(cart_add_core(&state, p2.id.clone(), 1.0).await);
+            unwrap(cart_add_core(&state, p2.id.clone(), 1.0, None).await);
             let cart = unwrap(cart_remove_core(&state, p2.id.clone()).await);
             assert_eq!(cart.len(), 1);
             // held: hold/list/recall/hold/delete
@@ -3358,10 +3718,10 @@ mod tests {
             unwrap(held_bill_delete_core(&state, held2.id.clone()).await);
             assert!(unwrap(held_bill_list_core(&state).await).is_empty());
             // checkout + insights + clearCart
-            unwrap(cart_add_core(&state, p.id.clone(), 1.0).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
             unwrap(cart_clear_core(&state).await);
             assert!(unwrap(cart_list_core(&state).await).is_empty());
-            unwrap(cart_add_core(&state, p.id.clone(), 2.0).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 2.0, None).await);
             let inv = unwrap(
                 checkout_core(
                     &state,
@@ -3385,7 +3745,7 @@ mod tests {
         run(async {
             let state = init_db(&temp_db("rollback")).await.expect("init_db");
             let p = add_ok(&state, "ROLL-1", 1000, 0, 10.0).await;
-            unwrap(cart_add_core(&state, p.id.clone(), 2.0).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 2.0, None).await);
             let bad = checkout_core(
                 &state,
                 CheckoutInput {
@@ -3430,7 +3790,7 @@ mod tests {
         run(async {
             let state = init_db(&temp_db("unknown-cust")).await.expect("init_db");
             let p = add_ok(&state, "UNK-1", 1000, 0, 10.0).await;
-            unwrap(cart_add_core(&state, p.id.clone(), 2.0).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 2.0, None).await);
             let bad = checkout_core(
                 &state,
                 CheckoutInput {
@@ -3482,7 +3842,7 @@ mod tests {
                     "qty={q}"
                 );
                 assert_eq!(
-                    errcode(&cart_add_core(&state, pcs.id.clone(), q).await),
+                    errcode(&cart_add_core(&state, pcs.id.clone(), q, None).await),
                     PosApiErrorCode::InvalidQty,
                     "qty={q}"
                 );
@@ -3490,7 +3850,7 @@ mod tests {
             let mut kg = new_product("BND-KG", 1000, 0, 100.0);
             kg.unit = Unit::Kg;
             let kg = unwrap(product_add_core(&state, kg).await);
-            unwrap(cart_add_core(&state, kg.id.clone(), 2.5).await);
+            unwrap(cart_add_core(&state, kg.id.clone(), 2.5, None).await);
             unwrap(cart_clear_core(&state).await);
             // amount / price / gst / update validation
             assert_eq!(
@@ -3602,7 +3962,7 @@ mod tests {
                 errcode(&held_bill_hold_core(&state, "x".into(), None).await),
                 PosApiErrorCode::EmptyCart
             );
-            unwrap(cart_add_core(&state, pcs.id.clone(), 1.0).await);
+            unwrap(cart_add_core(&state, pcs.id.clone(), 1.0, None).await);
             assert_eq!(
                 errcode(
                     &checkout_core(
@@ -3645,10 +4005,10 @@ mod tests {
             let p = add_ok(&state, "CAP-H", 100, 0, 1000.0).await;
             insert_customer(&state, "cap-cust", 0).await;
             for i in 0..3 {
-                unwrap(cart_add_core(&state, p.id.clone(), 1.0).await);
+                unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
                 unwrap(held_bill_hold_core(&state, format!("H{i}"), None).await);
             }
-            unwrap(cart_add_core(&state, p.id.clone(), 1.0).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
             assert_eq!(
                 errcode(&held_bill_hold_core(&state, "H4".into(), None).await),
                 PosApiErrorCode::MaxHeldBills
@@ -3671,15 +4031,15 @@ mod tests {
                 tx.commit().await.unwrap();
             }
             for i in 0..200 {
-                unwrap(cart_add_core(&state, format!("cap-{i}"), 1.0).await);
+                unwrap(cart_add_core(&state, format!("cap-{i}"), 1.0, None).await);
             }
             assert_eq!(
-                errcode(&cart_add_core(&state, "cap-200".into(), 1.0).await),
+                errcode(&cart_add_core(&state, "cap-200".into(), 1.0, None).await),
                 PosApiErrorCode::MaxCartItems
             );
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 200);
             // At cap, incrementing an EXISTING line is allowed (not a new distinct line).
-            let cart = unwrap(cart_add_core(&state, "cap-0".into(), 1.0).await);
+            let cart = unwrap(cart_add_core(&state, "cap-0".into(), 1.0, None).await);
             assert_eq!(cart.len(), 200);
             assert_eq!(
                 cart.iter().find(|i| i.product_id == "cap-0").unwrap().qty,
@@ -3717,9 +4077,9 @@ mod tests {
             let mut cnp = new_product("PAR-C", 4200, 500, 100.0);
             cnp.unit = Unit::Kg;
             let c = unwrap(product_add_core(&state, cnp).await);
-            unwrap(cart_add_core(&state, a.id.clone(), 2.0).await);
-            unwrap(cart_add_core(&state, b.id.clone(), 3.0).await);
-            unwrap(cart_add_core(&state, c.id.clone(), 2.5).await);
+            unwrap(cart_add_core(&state, a.id.clone(), 2.0, None).await);
+            unwrap(cart_add_core(&state, b.id.clone(), 3.0, None).await);
+            unwrap(cart_add_core(&state, c.id.clone(), 2.5, None).await);
             // gross: 20000 + 16665 + 10500 = 47165; gst: 2143 + 3645 + 500 = 6288
             let inv = unwrap(
                 checkout_core(
@@ -3727,7 +4087,7 @@ mod tests {
                     CheckoutInput {
                         payment_mode: "cash".into(),
                         discount_paise: Some(1165),
-                        round_off_paise: Some(-100),
+                        round_off_paise: Some(-99),
                         customer_id: Some("par-cust".into()),
                     },
                 )
@@ -3738,7 +4098,7 @@ mod tests {
             assert_eq!(inv.cgst_paise, 3144);
             assert_eq!(inv.sgst_paise, 3144);
             assert_eq!(inv.cgst_paise + inv.sgst_paise, inv.gst_paise);
-            assert_eq!(inv.total_paise, 47165 - 1165 - 100);
+            assert_eq!(inv.total_paise, 47165 - 1165 - 99);
             // Cash never charges khata, even with customer_id present.
             let khata = unwrap(khata_list_core(&state, "par-cust".into()).await);
             assert!(khata.is_empty());
@@ -3756,7 +4116,7 @@ mod tests {
             .unwrap();
             assert_eq!(sales, 3);
             // Credit checkout charges khata exactly total.
-            unwrap(cart_add_core(&state, a.id.clone(), 1.0).await);
+            unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
             let inv2 = unwrap(
                 checkout_core(
                     &state,
@@ -3792,7 +4152,7 @@ mod tests {
             assert_eq!(row.days_left, None);
             assert_eq!(row.revenue_paise, 0);
             // Sell 30 today: velocity 30/30 = 1/day, stock 30 left => 30 days.
-            unwrap(cart_add_core(&state, p.id.clone(), 30.0).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 30.0, None).await);
             unwrap(
                 checkout_core(
                     &state,
@@ -3812,7 +4172,7 @@ mod tests {
             assert_eq!(row.days_left, Some(30.0));
             assert!(row.last_sold_at.is_some());
             // Oversell past zero: daysLeft clamps to Some(0.0), never negative/None.
-            unwrap(cart_add_core(&state, p.id.clone(), 40.0).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 40.0, None).await);
             unwrap(
                 checkout_core(
                     &state,
@@ -3924,8 +4284,8 @@ mod tests {
             let a = add_ok(&state, "TR-A", 1000, 0, 100.0).await;
             let b = add_ok(&state, "TR-B", 2000, 0, 100.0).await;
             // cart_add on existing line increments (does not replace).
-            unwrap(cart_add_core(&state, a.id.clone(), 1.0).await);
-            let cart = unwrap(cart_add_core(&state, a.id.clone(), 2.0).await);
+            unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
+            let cart = unwrap(cart_add_core(&state, a.id.clone(), 2.0, None).await);
             assert_eq!(cart.len(), 1);
             assert_eq!(cart[0].qty, 3.0);
             // holdBill clears the active cart.
@@ -3933,7 +4293,7 @@ mod tests {
             assert!(unwrap(cart_list_core(&state).await).is_empty());
             assert_eq!(unwrap(held_bill_list_core(&state).await).len(), 1);
             // recallHeldBill REPLACES the active cart (does not merge) and deletes the held row.
-            unwrap(cart_add_core(&state, b.id.clone(), 7.0).await);
+            unwrap(cart_add_core(&state, b.id.clone(), 7.0, None).await);
             let recalled = unwrap(held_bill_recall_core(&state, held.id.clone()).await);
             assert_eq!(recalled.items.len(), 1);
             let cart = unwrap(cart_list_core(&state).await);
@@ -3947,7 +4307,7 @@ mod tests {
             );
             // not_found pre-checks (typed errors, never raw FK failures) before FK-constrained writes.
             assert_eq!(
-                errcode(&cart_add_core(&state, "ghost".into(), 1.0).await),
+                errcode(&cart_add_core(&state, "ghost".into(), 1.0, None).await),
                 PosApiErrorCode::NotFound
             );
             assert_eq!(
@@ -3973,7 +4333,7 @@ mod tests {
             let mut np = new_product("RND-1", 5, 0, 100.0);
             np.unit = Unit::Kg;
             let p = unwrap(product_add_core(&state, np).await);
-            unwrap(cart_add_core(&state, p.id.clone(), 0.5).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 0.5, None).await);
             let inv = unwrap(
                 checkout_core(
                     &state,
@@ -4077,7 +4437,7 @@ mod tests {
             np.unit = Unit::Kg;
             np.mrp_paise = i64::MAX;
             let p = unwrap(product_add_core(&state, np).await);
-            unwrap(cart_add_core(&state, p.id.clone(), 1e300).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 1e300, None).await);
             let bad = checkout_core(
                 &state,
                 CheckoutInput {
@@ -4105,8 +4465,8 @@ mod tests {
             let mut n2 = new_product("OVF-B", i64::MAX, 0, 1.0);
             n2.mrp_paise = i64::MAX;
             let b = unwrap(product_add_core(&state, n2).await);
-            unwrap(cart_add_core(&state, a.id.clone(), 1.0).await);
-            unwrap(cart_add_core(&state, b.id.clone(), 1.0).await);
+            unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
+            unwrap(cart_add_core(&state, b.id.clone(), 1.0, None).await);
             let bad = checkout_core(
                 &state,
                 CheckoutInput {
@@ -4126,6 +4486,155 @@ mod tests {
             assert_eq!(invoices, 0);
             cleanup(&state).await;
         });
+    }
+
+    #[test]
+    fn cart_add_locks_batch_id_option_a() {
+        run(async {
+            let state = init_db(&temp_db("batch-lock")).await.expect("init_db");
+            let prod = add_ok(&state, "LOCK-1", 1000, 0, 10.0).await;
+            let batches = unwrap(list_product_batches_core(&state, &prod.id).await);
+            assert_eq!(batches.len(), 1);
+            let bid = batches[0].id.clone();
+            let cart = unwrap(cart_add_core(&state, prod.id.clone(), 2.0, Some(bid.clone())).await);
+            assert_eq!(cart[0].batch_id.as_deref(), Some(bid.as_str()));
+            // Unknown batch for this product -> typed not_found, cart unchanged.
+            let bad = cart_add_core(&state, prod.id.clone(), 1.0, Some("no-such-batch".into())).await;
+            assert_eq!(errcode(&bad), PosApiErrorCode::NotFound);
+            let cart = unwrap(cart_list_core(&state).await);
+            assert_eq!(cart[0].qty, 2.0);
+            // Hold + recall must preserve batch_id AND cost_price_paise.
+            let batch_cost = batches[0].cost_price_paise;
+            sqlx::query("UPDATE cart_items SET cost_price_paise = ? WHERE product_id = ?")
+                .bind(batch_cost).bind(&prod.id).execute(&state.pool).await.expect("set cost");
+            let held = unwrap(held_bill_hold_core(&state, "Locked".into(), None).await);
+            assert_eq!(held.items[0].batch_id.as_deref(), Some(bid.as_str()));
+            assert_eq!(held.items[0].cost_price_paise, Some(batch_cost));
+            let recalled = unwrap(held_bill_recall_core(&state, held.id.clone()).await);
+            assert_eq!(recalled.items[0].batch_id.as_deref(), Some(bid.as_str()));
+            assert_eq!(recalled.items[0].cost_price_paise, Some(batch_cost));
+            let cart = unwrap(cart_list_core(&state).await);
+            assert_eq!(cart[0].batch_id.as_deref(), Some(bid.as_str()), "batch_id must survive hold+recall");
+            assert_eq!(cart[0].cost_price_paise, Some(batch_cost), "cost_price_paise must survive hold+recall");
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b04_hardware_airlocks() {
+        run(async {
+            let state = init_db(&temp_db("b04-airlock")).await.expect("init_db");
+            let _ = unwrap(store_settings_get_core(&state).await);
+            // (a) store_settings_update_core rejects invalid hardware values.
+            let bad_type = store_settings_update_core(&state, NewStoreSettings {
+                shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
+                printer_type: Some("wifi".into()), printer_name: None, printer_address: None,
+                paper_width_mm: None, auto_print: None,
+            }).await;
+            assert_eq!(errcode(&bad_type), PosApiErrorCode::InvalidAmount);
+            let bad_width = store_settings_update_core(&state, NewStoreSettings {
+                shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
+                printer_type: None, printer_name: None, printer_address: None,
+                paper_width_mm: Some(99), auto_print: None,
+            }).await;
+            assert_eq!(errcode(&bad_width), PosApiErrorCode::InvalidAmount);
+            // printer_address shell/flag injection + over-length (sanitized seam).
+            for bad_addr in ["-dEvil", "queue; rm -rf /", "a".repeat(300).as_str(), "bad|pipe"] {
+                let bad = store_settings_update_core(&state, NewStoreSettings {
+                    shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
+                    printer_type: Some("usb".into()), printer_name: None,
+                    printer_address: Some(bad_addr.to_string()),
+                    paper_width_mm: None, auto_print: None,
+                }).await;
+                assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount, "addr={bad_addr}");
+            }
+            // (b) Migration 0004 triggers abort invalid direct-SQL updates.
+            let r1 = sqlx::query("UPDATE store_settings SET paper_width_mm = 99 WHERE id = '1'")
+                .execute(&state.pool).await;
+            assert!(r1.is_err(), "paper_width trigger must abort");
+            let r2 = sqlx::query("UPDATE store_settings SET printer_type = 'wifi' WHERE id = '1'")
+                .execute(&state.pool).await;
+            assert!(r2.is_err(), "printer_type trigger must abort");
+            // Valid direct update still works.
+            sqlx::query("UPDATE store_settings SET paper_width_mm = 80, printer_type = 'usb' WHERE id = '1'")
+                .execute(&state.pool).await.expect("valid update");
+            let cur = unwrap(store_settings_get_core(&state).await);
+            assert_eq!(cur.paper_width_mm, 80);
+            assert_eq!(cur.printer_type, "usb");
+            // Reset to unconfigured for (c).
+            sqlx::query("UPDATE store_settings SET printer_type = 'none', printer_address = '' WHERE id = '1'")
+                .execute(&state.pool).await.expect("reset unconfigured");
+            // (c) print cores return PrinterNotConfigured when printer_type == "none".
+            assert_eq!(
+                errcode(&print_receipt_core(&state, "missing-invoice").await),
+                PosApiErrorCode::PrinterNotConfigured
+            );
+            assert_eq!(
+                errcode(&print_test_receipt_core(&state).await),
+                PosApiErrorCode::PrinterNotConfigured
+            );
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn scan_resolution_wire_casing_camel_case() {
+        let batch = ScanResolution::Batch {
+            product_id: "p1".into(), product_name: "Tata Salt 1kg".into(), sku: "SKU-002".into(),
+            batch_id: "b1".into(), batch_code: "SKU-002-B01".into(),
+        };
+        let bv = serde_json::to_value(&batch).unwrap();
+        assert_eq!(bv["type"], "batch");
+        assert_eq!(bv["productId"], "p1");
+        assert_eq!(bv["productName"], "Tata Salt 1kg");
+        assert_eq!(bv["batchId"], "b1");
+        assert_eq!(bv["batchCode"], "SKU-002-B01");
+        assert!(bv.get("product_id").is_none(), "snake_case leaked: {bv}");
+        let product = ScanResolution::Product {
+            product_id: "p2".into(), product_name: "Sugar 1kg".into(), sku: "SKU-006".into(),
+            batch_id: None, batch_code: None,
+        };
+        let pv = serde_json::to_value(&product).unwrap();
+        assert_eq!(pv["type"], "product");
+        assert_eq!(pv["productId"], "p2");
+        assert_eq!(pv["productName"], "Sugar 1kg");
+        assert_eq!(pv["batchId"], serde_json::Value::Null);
+        assert_eq!(pv["batchCode"], serde_json::Value::Null);
+        let variant = ScanResolution::Variant { products: vec![ScanVariantItem {
+            product_id: "p3".into(), product_name: "Cola".into(), sku: "SKU-010".into(),
+            stock_qty: 10.0, unit_price_paise: 2800, unit: "pcs".into(),
+        }]};
+        let vv = serde_json::to_value(&variant).unwrap();
+        assert_eq!(vv["type"], "variant");
+        assert_eq!(vv["products"][0]["productId"], "p3");
+        assert_eq!(vv["products"][0]["unitPricePaise"], 2800);
+        assert_eq!(vv["products"][0]["stockQty"], 10.0);
+        assert_eq!(vv["products"][0]["unit"], "pcs");
+        let nf = serde_json::to_value(&ScanResolution::NotFound { code: "X1".into() }).unwrap();
+        assert_eq!(nf, serde_json::json!({"type": "not_found", "code": "X1"}));
+        // Round-trip.
+        let back: ScanResolution = serde_json::from_value(bv.clone()).unwrap();
+        assert_eq!(back, batch);
+    }
+
+    #[test]
+    fn auto_print_payload_unwraps_to_print_result() {
+        let mut settings = StoreSettings {
+            id: "1".into(), shop_name: "S".into(), upi_id: None, phone: None, address: None,
+            gstin: None, updated_at: "t".into(), printer_type: "none".into(),
+            printer_name: String::new(), printer_address: String::new(), paper_width_mm: 58, auto_print: true,
+        };
+        let p = auto_print_payload(&settings, PosResult::err(PosApiErrorCode::PrinterNotConfigured, "x"));
+        assert!(!p.success);
+        assert!(p.message.unwrap().contains("no printer is configured"));
+        settings.printer_type = "usb".into();
+        let okp = auto_print_payload(&settings, PosResult::ok(PrintResult { success: true, message: None }));
+        assert!(okp.success);
+        let badp = auto_print_payload(&settings, PosResult::err(PosApiErrorCode::InvalidAmount, "offline"));
+        assert!(!badp.success);
+        assert_eq!(badp.message.as_deref(), Some("offline"));
+        let wire = serde_json::to_string(&okp).unwrap();
+        assert_eq!(wire, r#"{"success":true,"message":null}"#);
     }
 
     #[test]
@@ -4154,8 +4663,9 @@ mod tests {
             (PosApiErrorCode::MaxHeldBills, "max_held_bills"),
             (PosApiErrorCode::MaxProducts, "max_products"),
             (PosApiErrorCode::NotImplemented, "not_implemented"),
+            (PosApiErrorCode::PrinterNotConfigured, "printer_not_configured"),
         ];
-        assert_eq!(codes.len(), 11);
+        assert_eq!(codes.len(), 12);
         for (variant, expected) in &codes {
             assert_eq!(wire(variant), format!("\"{expected}\""), "code {expected}");
             assert_eq!(
@@ -4563,7 +5073,7 @@ mod tests {
             let mut p1_np = new_product("EXACT-1", 3_002_399_751_580_331, 0, 100.0);
             p1_np.cost_paise = 3_002_399_751_580_329;
             let p1 = unwrap(product_add_core(&state, p1_np).await);
-            unwrap(cart_add_core(&state, p1.id.clone(), 3.0).await);
+            unwrap(cart_add_core(&state, p1.id.clone(), 3.0, None).await);
             let inv1 = unwrap(
                 checkout_core(
                     &state,
@@ -4583,7 +5093,7 @@ mod tests {
             p2_np.unit = Unit::Kg;
             p2_np.cost_paise = 10_000_000_000_000_001; // * 1.5 = 15_000_000_000_000_001.5 -> 15_000_000_000_000_002
             let p2 = unwrap(product_add_core(&state, p2_np).await);
-            unwrap(cart_add_core(&state, p2.id.clone(), 1.5).await);
+            unwrap(cart_add_core(&state, p2.id.clone(), 1.5, None).await);
             unwrap(
                 checkout_core(
                     &state,
@@ -4611,7 +5121,7 @@ mod tests {
             p3_np.cost_paise = 1;
             let p3 = unwrap(product_add_core(&state, p3_np).await);
             for _ in 0..2 {
-                unwrap(cart_add_core(&state, p3.id.clone(), 1.0).await);
+                unwrap(cart_add_core(&state, p3.id.clone(), 1.0, None).await);
                 unwrap(
                     checkout_core(
                         &state,
@@ -4658,10 +5168,10 @@ mod tests {
             assert_eq!(purchases, 0);
 
             // cart_add overflow: 1e308 + 1e308 = inf -> InvalidQty, cart qty unchanged.
-            let cart = unwrap(cart_add_core(&state, p.id.clone(), 1e308).await);
+            let cart = unwrap(cart_add_core(&state, p.id.clone(), 1e308, None).await);
             assert_eq!(cart[0].qty, 1e308);
             assert_eq!(
-                errcode(&cart_add_core(&state, p.id.clone(), 1e308).await),
+                errcode(&cart_add_core(&state, p.id.clone(), 1e308, None).await),
                 PosApiErrorCode::InvalidQty
             );
             let cart_after = unwrap(cart_list_core(&state).await);
@@ -4687,7 +5197,7 @@ mod tests {
             let mut np = new_product("HOLD-INF", 100, 0, 10.0);
             np.unit = Unit::Kg;
             let p = unwrap(product_add_core(&state, np).await);
-            unwrap(cart_add_core(&state, p.id.clone(), 1.0).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
             // Simulate a corrupt non-finite qty already in cart_items (SQLite 1e999 -> +Inf).
             sqlx::query("UPDATE cart_items SET qty = 1e999 WHERE product_id = ?")
                 .bind(&p.id)
@@ -4725,7 +5235,7 @@ mod tests {
             for i in 0..210 {
                 let s = state.clone();
                 handles.push(tauri::async_runtime::spawn(async move {
-                    cart_add_core(&s, format!("cc-{i}"), 1.0).await
+                    cart_add_core(&s, format!("cc-{i}"), 1.0, None).await
                 }));
             }
             let (mut ok_count, mut capped) = (0, 0);
@@ -4746,7 +5256,7 @@ mod tests {
             let state = Arc::new(init_db(&temp_db("capheldatomic")).await.expect("init_db"));
             let p = add_ok(&state, "CHA-0", 100, 0, 100.0).await;
             for i in 0..2 {
-                unwrap(cart_add_core(&state, p.id.clone(), 1.0).await);
+                unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
                 unwrap(held_bill_hold_core(&state, format!("pre-{i}"), None).await);
             }
             {
@@ -4762,7 +5272,7 @@ mod tests {
             for i in 0..4 {
                 let s = state.clone();
                 handles.push(tauri::async_runtime::spawn(async move {
-                    let _ = cart_add_core(&s, format!("ch-{i}"), 1.0).await;
+                    let _ = cart_add_core(&s, format!("ch-{i}"), 1.0, None).await;
                     held_bill_hold_core(&s, format!("race-{i}"), None).await
                 }));
             }
@@ -4787,7 +5297,7 @@ mod tests {
             // yields typed not_found, cart preserved, no invoice written.
             let state = init_db(&temp_db("precommit-prod")).await.expect("init_db");
             let p = add_ok(&state, "PRE-1", 1000, 0, 0.0).await;
-            unwrap(cart_add_core(&state, p.id.clone(), 1.0).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
             {
                 let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", state.db_path.display()))
                     .unwrap().foreign_keys(false);
@@ -4808,7 +5318,7 @@ mod tests {
             let state = init_db(&temp_db("precommit-cust")).await.expect("init_db");
             insert_customer(&state, "pre-cust", 0).await;
             let p = add_ok(&state, "PRE-2", 1000, 0, 10.0).await;
-            unwrap(cart_add_core(&state, p.id.clone(), 1.0).await);
+            unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
             sqlx::query("DELETE FROM customers WHERE id = ?").bind("pre-cust").execute(&state.pool).await.unwrap();
             let bad = checkout_core(&state, CheckoutInput {
                 payment_mode: "credit_khata".into(), discount_paise: None, round_off_paise: None,
@@ -4818,6 +5328,148 @@ mod tests {
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
             let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices").fetch_one(&state.pool).await.unwrap();
             assert_eq!(n, 0);
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b031_roundoff_bound_formula_negative_airlock_and_barcode_normalization() {
+        run(async {
+            let state = init_db(&temp_db("b031")).await.expect("init_db");
+            // Barcode "" -> NULL on add; duplicate/empty barcodes allowed.
+            let mut np = new_product("B031-A", 10000, 1800, 10.0);
+            np.barcode = Some("".into());
+            let a = unwrap(product_add_core(&state, np).await);
+            assert_eq!(a.barcode, None);
+            let mut np2 = new_product("B031-B", 5000, 0, 10.0);
+            np2.barcode = Some("DUP-1".into());
+            let b = unwrap(product_add_core(&state, np2.clone()).await);
+            let mut np3 = new_product("B031-C", 5000, 0, 10.0);
+            np3.barcode = Some("DUP-1".into());
+            let c = unwrap(product_add_core(&state, np3).await);
+            assert_eq!(b.barcode.as_deref(), Some("DUP-1"));
+            assert_eq!(c.barcode.as_deref(), Some("DUP-1"));
+            // Update with "" clears barcode to NULL.
+            let cleared = unwrap(product_update_core(&state, b.id.clone(), ProductPatch {
+                barcode: Some("".into()), ..Default::default()
+            }).await);
+            assert_eq!(cleared.barcode, None);
+            // stock_in_core accepts no barcode and persists normalize_barcode:
+            // a legacy '' written directly must not survive a restock.
+            sqlx::query("UPDATE products SET barcode = '' WHERE id = ?")
+                .bind(&a.id).execute(&state.pool).await.unwrap();
+            let restocked = unwrap(stock_in_core(&state, a.id.clone(), 1.0).await);
+            assert_eq!(restocked.barcode, None);
+
+            // Formula: total = subtotal - discount + roundOff (subtotal tax-inclusive).
+            unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
+            let inv = unwrap(checkout_core(&state, CheckoutInput {
+                payment_mode: "cash".into(), discount_paise: Some(100), round_off_paise: Some(50), customer_id: None,
+            }).await);
+            assert_eq!(inv.subtotal_paise, 10000);
+            assert_eq!(inv.total_paise, 10000 - 100 + 50);
+            assert_eq!(inv.gst_paise, 1525);
+            assert_eq!(inv.cgst_paise + inv.sgst_paise, inv.gst_paise);
+
+            // Round-off bound: ±99 ok, ±100 ₹1.00 rejected.
+            for ro in [100i64, -100, 124000] {
+                unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
+                let bad = checkout_core(&state, CheckoutInput {
+                    payment_mode: "cash".into(), discount_paise: None, round_off_paise: Some(ro), customer_id: None,
+                }).await;
+                assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount, "roundOff {ro}");
+                unwrap(cart_clear_core(&state).await);
+            }
+            for ro in [99i64, -99] {
+                unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
+                let ok_inv = unwrap(checkout_core(&state, CheckoutInput {
+                    payment_mode: "cash".into(), discount_paise: None, round_off_paise: Some(ro), customer_id: None,
+                }).await);
+                assert_eq!(ok_inv.total_paise, 10000 + ro);
+            }
+
+            // Negative-total airlocks: discount > subtotal; roundOff making total < 0.
+            unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
+            let bad = checkout_core(&state, CheckoutInput {
+                payment_mode: "cash".into(), discount_paise: Some(10001), round_off_paise: None, customer_id: None,
+            }).await;
+            assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount);
+            let bad = checkout_core(&state, CheckoutInput {
+                payment_mode: "cash".into(), discount_paise: Some(10000), round_off_paise: Some(-99), customer_id: None,
+            }).await;
+            assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount);
+            assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b031_migration_0003_idempotent_and_normalizes_empty_barcode() {
+        run(async {
+            // Part A: exercise REAL pre-v3 data. Apply 0001+0002 by hand,
+            // insert a product with barcode='' plus a UNIQUE index on
+            // barcode, then run migration 0003 itself.
+            let path = temp_db("b031-mig-pre");
+            let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
+                .unwrap().create_if_missing(true).foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            sqlx::raw_sql(include_str!("../migrations/0001_init.sql")).execute(&pool).await.unwrap();
+            sqlx::raw_sql(include_str!("../migrations/0002_batches_settings_images.sql")).execute(&pool).await.unwrap();
+            let ins = |id: &'static str, sku: &'static str, barcode: &'static str| {
+                let pool = pool.clone();
+                async move {
+                    sqlx::query("INSERT INTO products (id, name, sku, unit, unit_price_paise, mrp_paise, gst_rate_bps, stock_qty, low_threshold, cost_paise, updated_at, device_id, barcode) VALUES (?, ?, ?, 'pcs', 100, 100, 0, 1, 0, 50, '2026-01-01T00:00:00Z', 'local-device', ?)")
+                        .bind(id).bind(format!("Item {sku}")).bind(sku).bind(barcode)
+                        .execute(&pool).await
+                }
+            };
+            ins("pre-1", "PRE3-1", "").await.unwrap();
+            ins("pre-2", "PRE3-2", "SHARED-1").await.unwrap();
+            sqlx::query("CREATE UNIQUE INDEX idx_products_barcode ON products(barcode)")
+                .execute(&pool).await.unwrap();
+            let idx_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_products_barcode'")
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(idx_before, 1);
+            // The pre-v3 UNIQUE index really forbids a second SHARED-1.
+            assert!(ins("pre-dup", "PRE3-DUP", "SHARED-1").await.is_err());
+
+            // Run migration 0003 (twice: idempotency).
+            sqlx::raw_sql(include_str!("../migrations/0003_non_unique_barcode.sql")).execute(&pool).await.unwrap();
+            sqlx::raw_sql(include_str!("../migrations/0003_non_unique_barcode.sql")).execute(&pool).await.unwrap();
+
+            let idx_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_products_barcode'")
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(idx_after, 0, "0003 must drop idx_products_barcode");
+            let empty: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM products WHERE barcode = ''")
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(empty, 0, "0003 must normalize '' -> NULL");
+            let bc1: Option<String> = sqlx::query_scalar("SELECT barcode FROM products WHERE id='pre-1'")
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(bc1, None);
+            // A second product with the same non-empty barcode now inserts cleanly.
+            ins("pre-3", "PRE3-3", "SHARED-1").await.unwrap();
+            let shared: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM products WHERE barcode='SHARED-1'")
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(shared, 2);
+            pool.close().await;
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+            let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+
+            // Part B: full migrate! path reaches v3 and is re-runnable.
+            let state = init_db(&temp_db("b031-mig")).await.expect("init_db");
+            let mut np = new_product("B031-MIG", 100, 0, 1.0);
+            np.barcode = Some("  ".into());
+            let p = unwrap(product_add_core(&state, np).await);
+            assert_eq!(p.barcode, None);
+            run_migrations(&state.pool).await.expect("re-run migrations");
+            run_migrations(&state.pool).await.expect("re-run migrations again");
+            let empty: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM products WHERE barcode = ''")
+                .fetch_one(&state.pool).await.unwrap();
+            assert_eq!(empty, 0);
+            let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+                .fetch_one(&state.pool).await.unwrap();
+            assert_eq!(version, 4);
             cleanup(&state).await;
         });
     }

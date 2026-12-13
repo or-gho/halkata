@@ -81,7 +81,7 @@ test("MockPosApi checkout invariants hold for arbitrary valid sales", async () =
       gstRateBps: fc.constantFrom(...GST),
       qty: fc.integer({ min: 1, max: 20 }),
       discountPaise: fc.integer({ min: 0, max: 5000 }),
-      roundOffPaise: fc.integer({ min: -500, max: 500 }),
+      roundOffPaise: fc.integer({ min: -99, max: 99 }),
     }),
     async (sale) => {
       const created = await api.addProduct({
@@ -95,14 +95,21 @@ test("MockPosApi checkout invariants hold for arbitrary valid sales", async () =
       const added = await api.addToCart(created.value.id, sale.qty);
       expect(added.ok).toBe(true);
       const inv = await api.checkout({ paymentMode: "cash", discountPaise: sale.discountPaise, roundOffPaise: sale.roundOffPaise });
+      const gross = Math.round(sale.price * sale.qty);
+      // b-03.1 airlocks: discount > subtotal or negative total -> invalid_amount.
+      if (sale.discountPaise > gross || gross - sale.discountPaise + sale.roundOffPaise < 0) {
+        expect(inv.ok).toBe(false);
+        if (!inv.ok) expect(inv.error.code).toBe("invalid_amount");
+        await api.clearCart();
+        return;
+      }
       expect(inv.ok).toBe(true);
       if (!inv.ok) return;
-      const gross = Math.round(sale.price * sale.qty);
       const gst = Math.round((gross * sale.gstRateBps) / (10000 + sale.gstRateBps));
       expect(inv.value.subtotalPaise).toBe(gross);
       expect(inv.value.gstPaise).toBe(gst);
       expect(inv.value.cgstPaise + inv.value.sgstPaise).toBe(inv.value.gstPaise);
-      expect(inv.value.totalPaise).toBe(Math.max(0, gross - sale.discountPaise + sale.roundOffPaise));
+      expect(inv.value.totalPaise).toBe(gross - sale.discountPaise + sale.roundOffPaise);
     },
   ), { numRuns: 50 });
 });
@@ -220,8 +227,15 @@ test("signed roundOffPaise accepted (negative/zero/positive), discountPaise < 0 
       expect(fractional.ok).toBe(false);
       if (!fractional.ok) expect(fractional.error.code).toBe("invalid_amount");
       const inv = await api.checkout({ paymentMode: "cash", roundOffPaise });
-      expect(inv.ok).toBe(true);
-      if (inv.ok) expect(inv.value.totalPaise).toBe(Math.max(0, 100000 + roundOffPaise));
+      // b-03.1 D4: only |roundOffPaise| <= 99 is accepted.
+      if (Math.abs(roundOffPaise) <= 99) {
+        expect(inv.ok).toBe(true);
+        if (inv.ok) expect(inv.value.totalPaise).toBe(100000 + roundOffPaise);
+      } else {
+        expect(inv.ok).toBe(false);
+        if (!inv.ok) expect(inv.error.code).toBe("invalid_amount");
+        await api.clearCart();
+      }
     },
   ), { numRuns: 30 });
   // Explicit zero round-off.

@@ -9,7 +9,8 @@ export type Result<T, E = PosApiError> =
 export type PosApiErrorCode =
   | 'invalid_qty' | 'invalid_amount' | 'invalid_gst_rate' | 'invalid_payment_mode'
   | 'not_found' | 'empty_cart' | 'customer_required'
-  | 'max_cart_items' | 'max_held_bills' | 'max_products' | 'not_implemented';
+  | 'max_cart_items' | 'max_held_bills' | 'max_products' | 'not_implemented'
+  | 'printer_not_configured';
 
 export interface PosApiError { readonly code: PosApiErrorCode; readonly message: string; }
 
@@ -26,6 +27,31 @@ export interface CartItem {
   costPricePaise: number | null;
 }
 
+export type PrinterDeviceType = 'bluetooth' | 'usb';
+export type PrinterType = 'none' | 'bluetooth' | 'usb';
+export type PaperWidth = 58 | 80;
+
+export interface PrinterInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly type: PrinterDeviceType;
+  readonly address: string;
+  readonly paperWidth: PaperWidth;
+}
+
+export interface StoreSettingsHardware {
+  readonly printerType: PrinterType;
+  readonly printerName: string;
+  readonly printerAddress: string;
+  readonly paperWidth: PaperWidth;
+  readonly autoPrint: boolean;
+}
+
+export interface PrintResult {
+  readonly success: boolean;
+  readonly message?: string;
+}
+
 export interface StoreSettings {
   readonly id: string;
   readonly shopName: string;
@@ -34,6 +60,7 @@ export interface StoreSettings {
   readonly address: string | null;
   readonly gstin: string | null;
   readonly updatedAt: string;
+  readonly hardware: StoreSettingsHardware;
 }
 
 export interface ProductBatch {
@@ -47,13 +74,19 @@ export interface ProductBatch {
   readonly createdAt: string;
 }
 
-export interface ScanResult {
-  readonly type: 'batch' | 'product';
+export type ScanResolution =
+  | { type: 'batch'; productId: string; productName: string; sku: string; batchId: string; batchCode: string }
+  | { type: 'product'; productId: string; productName: string; sku: string; batchId: null; batchCode: null }
+  | { type: 'variant'; products: readonly ScanVariantItem[] }
+  | { type: 'not_found'; code: string };
+
+export interface ScanVariantItem {
   readonly productId: string;
   readonly productName: string;
   readonly sku: string;
-  readonly batchId: string | null;
-  readonly batchCode: string | null;
+  readonly stockQty: number;
+  readonly unitPricePaise: number;
+  readonly unit: string;
 }
 
 export interface ImportProduct {
@@ -148,7 +181,7 @@ export interface PosApi {
   recordPayment(customerId: string, amountPaise: number, note?: string): Promise<Result<KhataEntry>>;
   listKhata(customerId: string): Promise<Result<KhataEntry[]>>;
   listCart(): Promise<Result<CartItem[]>>;
-  addToCart(productId: string, qty: number): Promise<Result<CartItem[]>>;
+  addToCart(productId: string, qty: number, batchId?: string | null): Promise<Result<CartItem[]>>;
   updateCartItem(productId: string, qty: number): Promise<Result<CartItem[]>>;
   removeCartItem(productId: string): Promise<Result<CartItem[]>>;
   clearCart(): Promise<Result<void>>;
@@ -159,11 +192,18 @@ export interface PosApi {
   checkout(input: { paymentMode: Invoice['paymentMode']; discountPaise?: number; roundOffPaise?: number; customerId?: string }): Promise<Result<Invoice>>;
   listInsights(): Promise<Result<StockInsight[]>>;
   getStoreSettings(): Promise<Result<StoreSettings>>;
-  updateStoreSettings(input: { shopName?: string; upiId?: string | null; phone?: string | null; address?: string | null; gstin?: string | null }): Promise<Result<StoreSettings>>;
+  updateStoreSettings(input: {
+    shopName?: string; upiId?: string | null; phone?: string | null;
+    address?: string | null; gstin?: string | null;
+    hardware?: Partial<StoreSettingsHardware>;
+  }): Promise<Result<StoreSettings>>;
   bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>>;
   saveProductImage(productId: string, base64Webp: string): Promise<Result<string>>;
   listProductBatches(productId: string): Promise<Result<ProductBatch[]>>;
-  resolveScanCode(code: string): Promise<Result<ScanResult>>;
+  resolveScanCode(code: string): Promise<Result<ScanResolution>>;
+  listPrinters(): Promise<Result<readonly PrinterInfo[]>>;
+  printReceipt(invoiceId: string): Promise<Result<PrintResult>>;
+  printTestReceipt(): Promise<Result<PrintResult>>;
 }
 
 type PosResult<T> = Result<T>;
@@ -172,17 +212,18 @@ type PosResult<T> = Result<T>;
 export interface RustStoreSettings {
   id: string; shop_name: string; upi_id: string | null; phone: string | null;
   address: string | null; gstin: string | null; updated_at: string;
+  printer_type: string; printer_name: string; printer_address: string;
+  paper_width_mm: number; auto_print: boolean;
 }
 export interface RustNewStoreSettings {
-  shop_name?: string; upi_id?: string | null; phone?: string | null; address?: string | null; gstin?: string | null;
+  shop_name?: string; upi_id?: string | null; phone?: string | null;
+  address?: string | null; gstin?: string | null;
+  printer_type?: string; printer_name?: string; printer_address?: string;
+  paper_width_mm?: number; auto_print?: boolean;
 }
 export interface RustProductBatch {
   id: string; product_id: string; batch_code: string; cost_price_paise: number;
   qty_received: number; qty_remaining: number; expiry_date: string | null; created_at: string;
-}
-export interface RustScanResult {
-  type: 'batch' | 'product'; product_id: string; product_name: string; sku: string;
-  batch_id: string | null; batch_code: string | null;
 }
 export interface RustImportProduct {
   name: string; selling_price_rupees: number; cost_price_rupees: number; stock_qty: number;
@@ -195,31 +236,46 @@ export interface RustImportResult { imported: number; errors: RustImportRowResul
 
 export function toStoreSettings(r: RustStoreSettings): StoreSettings {
   return {
-    id: r.id, shopName: r.shop_name, upiId: r.upi_id, phone: r.phone,
-    address: r.address, gstin: r.gstin, updatedAt: r.updated_at,
+    id: r.id,
+    shopName: r.shop_name,
+    upiId: r.upi_id,
+    phone: r.phone,
+    address: r.address,
+    gstin: r.gstin,
+    updatedAt: r.updated_at,
+    hardware: {
+      printerType: (r.printer_type === 'bluetooth' || r.printer_type === 'usb') ? r.printer_type : 'none',
+      printerName: r.printer_name ?? '',
+      printerAddress: r.printer_address ?? '',
+      paperWidth: r.paper_width_mm === 80 ? 80 : 58,
+      autoPrint: r.auto_print === true,
+    },
   };
 }
-export function fromNewStoreSettings(
-  ts: { shopName?: string; upiId?: string | null; phone?: string | null; address?: string | null; gstin?: string | null },
-): RustNewStoreSettings {
+
+export function fromNewStoreSettings(ts: {
+  shopName?: string; upiId?: string | null; phone?: string | null;
+  address?: string | null; gstin?: string | null;
+  hardware?: Partial<StoreSettingsHardware>;
+}): RustNewStoreSettings {
   const out: RustNewStoreSettings = {};
   if ('shopName' in ts && ts.shopName !== undefined) out.shop_name = ts.shopName;
   if ('upiId' in ts) out.upi_id = ts.upiId ?? null;
   if ('phone' in ts) out.phone = ts.phone ?? null;
   if ('address' in ts) out.address = ts.address ?? null;
   if ('gstin' in ts) out.gstin = ts.gstin ?? null;
+  const h = ts.hardware;
+  if (h && 'printerType' in h && h.printerType !== undefined) out.printer_type = h.printerType;
+  if (h && 'printerName' in h && h.printerName !== undefined) out.printer_name = h.printerName;
+  if (h && 'printerAddress' in h && h.printerAddress !== undefined) out.printer_address = h.printerAddress;
+  if (h && 'paperWidth' in h && h.paperWidth !== undefined) out.paper_width_mm = h.paperWidth;
+  if (h && 'autoPrint' in h && h.autoPrint !== undefined) out.auto_print = h.autoPrint;
   return out;
 }
 export function toProductBatch(r: RustProductBatch): ProductBatch {
   return {
     id: r.id, productId: r.product_id, batchCode: r.batch_code, costPricePaise: r.cost_price_paise,
     qtyReceived: r.qty_received, qtyRemaining: r.qty_remaining, expiryDate: r.expiry_date, createdAt: r.created_at,
-  };
-}
-export function toScanResult(r: RustScanResult): ScanResult {
-  return {
-    type: r.type, productId: r.product_id, productName: r.product_name, sku: r.sku,
-    batchId: r.batch_id, batchCode: r.batch_code,
   };
 }
 export function fromImportProduct(ts: ImportProduct): RustImportProduct {
@@ -285,7 +341,7 @@ export function fromNewProduct(p: Omit<Product, 'id'>) {
     name: p.name, sku: p.sku, unit: p.unit,
     unit_price_paise: p.unitPricePaise, mrp_paise: p.mrpPaise, gst_rate_bps: p.gstRateBps,
     stock_qty: p.stockQty, low_threshold: p.lowThreshold, cost_paise: p.costPaise,
-    barcode: p.barcode ?? null,
+    barcode: p.barcode && p.barcode.trim() !== '' ? p.barcode.trim() : null,
   };
 }
 export function fromProductPatch(patch: Partial<Product>) {
@@ -339,7 +395,7 @@ export class TauriPosApi implements PosApi {
   recordPayment(customerId: string, amountPaise: number, note?: string): Promise<Result<KhataEntry>> { return this.invokeCommand<PosResult<KhataEntry>>('payment_record', { customerId, amountPaise, note: note ?? null }); }
   listKhata(customerId: string): Promise<Result<KhataEntry[]>> { return this.invokeCommand<PosResult<KhataEntry[]>>('khata_list', { customerId }); }
   async listCart(): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_list', {}); return mapResult(r, (rows) => rows.map(toCartItem)); }
-  async addToCart(productId: string, qty: number): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_add', { productId, qty }); return mapResult(r, (rows) => rows.map(toCartItem)); }
+  async addToCart(productId: string, qty: number, batchId?: string | null): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_add', { productId, qty, batchId: batchId ?? null }); return mapResult(r, (rows) => rows.map(toCartItem)); }
   async updateCartItem(productId: string, qty: number): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_update', { productId, qty }); return mapResult(r, (rows) => rows.map(toCartItem)); }
   async removeCartItem(productId: string): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_remove', { productId }); return mapResult(r, (rows) => rows.map(toCartItem)); }
   clearCart(): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('cart_clear', {}); }
@@ -353,7 +409,11 @@ export class TauriPosApi implements PosApi {
     const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_get', {});
     return mapResult(r, toStoreSettings);
   }
-  async updateStoreSettings(input: { shopName?: string; upiId?: string | null; phone?: string | null; address?: string | null; gstin?: string | null }): Promise<Result<StoreSettings>> {
+  async updateStoreSettings(input: {
+    shopName?: string; upiId?: string | null; phone?: string | null;
+    address?: string | null; gstin?: string | null;
+    hardware?: Partial<StoreSettingsHardware>;
+  }): Promise<Result<StoreSettings>> {
     const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_update', { input: fromNewStoreSettings(input) });
     return mapResult(r, toStoreSettings);
   }
@@ -368,9 +428,22 @@ export class TauriPosApi implements PosApi {
     const r = await this.invokeCommand<PosResult<RustProductBatch[]>>('list_product_batches', { productId });
     return mapResult(r, (rows) => rows.map(toProductBatch));
   }
-  async resolveScanCode(code: string): Promise<Result<ScanResult>> {
-    const r = await this.invokeCommand<PosResult<RustScanResult>>('resolve_scan_code', { code });
-    return mapResult(r, toScanResult);
+  // Rust wire is already camelCase fields + "type" tag, matching TS ScanResolution 1:1.
+  async resolveScanCode(code: string): Promise<Result<ScanResolution>> {
+    const r = await this.invokeCommand<PosResult<ScanResolution>>('resolve_scan_code', { code });
+    return r;
+  }
+  async listPrinters(): Promise<Result<readonly PrinterInfo[]>> {
+    const r = await this.invokeCommand<PosResult<PrinterInfo[]>>('list_printers', {});
+    return r;
+  }
+  async printReceipt(invoiceId: string): Promise<Result<PrintResult>> {
+    const r = await this.invokeCommand<PosResult<PrintResult>>('print_receipt', { invoiceId });
+    return r;
+  }
+  async printTestReceipt(): Promise<Result<PrintResult>> {
+    const r = await this.invokeCommand<PosResult<PrintResult>>('print_test_receipt', {});
+    return r;
   }
 }
 
@@ -429,8 +502,13 @@ function defaultStoreSettings(): StoreSettings {
   return {
     id: '1', shopName: 'Hal-Khata', upiId: null, phone: null, address: null, gstin: null,
     updatedAt: new Date().toISOString(),
+    hardware: { printerType: 'none', printerName: '', printerAddress: '', paperWidth: 58, autoPrint: false },
   };
 }
+const MOCK_PRINTERS: PrinterInfo[] = [
+  { id: 'mock-bt-1', name: 'RPP02N (Mock)', type: 'bluetooth', address: '00:11:22:33:44:55', paperWidth: 58 },
+  { id: 'mock-usb-1', name: 'USB Printer (Mock)', type: 'usb', address: '/dev/ttyUSB0', paperWidth: 80 },
+];
 
 function normalizeState(raw: MockState): MockState {
   const state: MockState = {
@@ -444,9 +522,13 @@ function normalizeState(raw: MockState): MockState {
     storeSettings: raw.storeSettings ?? defaultStoreSettings(),
     invoiceSeq: typeof raw.invoiceSeq === 'number' ? raw.invoiceSeq : (raw.invoices?.length ?? 0),
   };
+  { const hw = { ...defaultStoreSettings().hardware, ...(state.storeSettings?.hardware ?? {}) };
+    if (hw.paperWidth !== 80) hw.paperWidth = 58;
+    if (!['none', 'bluetooth', 'usb'].includes(hw.printerType)) hw.printerType = 'none';
+    state.storeSettings = { ...defaultStoreSettings(), ...state.storeSettings, hardware: hw }; }
   for (const p of state.products) {
     p.imagePath = p.imagePath ?? null;
-    p.barcode = p.barcode ?? null;
+    p.barcode = normalizeBarcode(p.barcode);
   }
   for (const item of state.cart) {
     item.batchId = item.batchId ?? null;
@@ -555,6 +637,14 @@ function validatePaiseFields(fields: Array<[string, number | undefined]>): { cod
 }
 function clone<T>(v: T): T { return JSON.parse(JSON.stringify(v)) as T; }
 
+// Barcode normalization (b-03.1 D6): trim, "" -> NULL. Barcodes are
+// non-unique (duplicates allowed); sku remains the canonical unique key.
+function normalizeBarcode(barcode: string | null | undefined): string | null {
+  if (barcode === undefined || barcode === null) return null;
+  const t = barcode.trim();
+  return t === '' ? null : t;
+}
+
 export class MockPosApi implements PosApi {
   private state: MockState;
   constructor() { this.state = this.load(); }
@@ -603,7 +693,7 @@ export class MockPosApi implements PosApi {
     const sku = p.sku && p.sku.trim() !== '' ? p.sku : this.uniqueSku(p.name);
     const product: Product = {
       ...clone(p), id: uid('p'), sku,
-      imagePath: p.imagePath ?? null, barcode: p.barcode ?? null,
+      imagePath: p.imagePath ?? null, barcode: normalizeBarcode(p.barcode),
     };
     this.state.products.push(product);
     this.createInitialBatch(product);
@@ -618,6 +708,7 @@ export class MockPosApi implements PosApi {
     if (paiseErr) return err(paiseErr.code, paiseErr.message);
     // SKU immutable once set (spec §6.5): any patch.sku silently ignored.
     const merged: Product = { ...this.state.products[idx], ...patch, id, sku: this.state.products[idx].sku };
+    merged.barcode = patch.barcode !== undefined ? normalizeBarcode(patch.barcode) : normalizeBarcode(merged.barcode);
     if (!GST_RATES_BPS.includes(merged.gstRateBps)) return err('invalid_gst_rate', 'GST rate must be one of 0, 500, 1200, 1800, 2800 bps');
     if (merged.unitPricePaise > merged.mrpPaise) return err('invalid_amount', 'unitPricePaise must be <= mrpPaise');
     if (!Number.isFinite(merged.stockQty) || merged.stockQty < 0 || (merged.unit === 'pcs' && !Number.isInteger(merged.stockQty)))
@@ -669,15 +760,19 @@ export class MockPosApi implements PosApi {
 
   async listCart(): Promise<Result<CartItem[]>> { return ok(clone(this.state.cart)); }
 
-  async addToCart(productId: string, qty: number): Promise<Result<CartItem[]>> {
+  async addToCart(productId: string, qty: number, batchId?: string | null): Promise<Result<CartItem[]>> {
     const p = this.state.products.find((x) => x.id === productId);
     if (!p) return err('not_found', 'Product not found');
     const qErr = validateQty(qty, p.unit);
     if (qErr) return err(qErr.code, qErr.message);
+    // Option A (batch locking): a scanned batch QR locks its batchId (must belong to this product).
+    if (batchId) {
+      if (!this.state.batches.some((b) => b.id === batchId && b.productId === productId)) return err('not_found', 'Batch not found');
+    }
     const existing = this.state.cart.find((i) => i.productId === productId);
     if (!existing && this.state.cart.length >= MAX_CART_ITEMS) return err('max_cart_items', 'Cart is full (max 200 distinct lines)');
-    if (existing) { existing.qty += qty; existing.unitPricePaise = p.unitPricePaise; }
-    else this.state.cart.push({ productId, qty, unitPricePaise: p.unitPricePaise, batchId: null, costPricePaise: null });
+    if (existing) { existing.qty += qty; existing.unitPricePaise = p.unitPricePaise; if (batchId) existing.batchId = batchId; }
+    else this.state.cart.push({ productId, qty, unitPricePaise: p.unitPricePaise, batchId: batchId ?? null, costPricePaise: null });
     this.save();
     return ok(clone(this.state.cart));
   }
@@ -734,6 +829,8 @@ export class MockPosApi implements PosApi {
     if (!Number.isSafeInteger(discountPaise)) return err('invalid_amount', 'discountPaise must be a safe integer (paise)');
     if (!Number.isSafeInteger(roundOffPaise)) return err('invalid_amount', 'roundOffPaise must be a safe integer (paise)');
     if (discountPaise < 0) return err('invalid_amount', 'discountPaise must not be negative');
+    // b-03.1 D4: |roundOffPaise| < 100 (reject >= ₹1 round-off).
+    if (Math.abs(roundOffPaise) > 99) return err('invalid_amount', 'roundOffPaise must be between -99 and 99');
     if (input.paymentMode !== 'cash' && input.paymentMode !== 'upi' && input.paymentMode !== 'credit_khata')
       return err('invalid_payment_mode', 'Invalid payment mode');
     if (this.state.cart.length === 0) return err('empty_cart', 'Cart is empty');
@@ -755,7 +852,11 @@ export class MockPosApi implements PosApi {
     }
     const cgstPaise = Math.floor(gstPaise / 2);
     const sgstPaise = gstPaise - cgstPaise;
-    const totalPaise = Math.max(0, subtotalPaise - discountPaise + roundOffPaise);
+    // Paired airlocks (b-03.1 B5): reject instead of clamping to zero.
+    if (discountPaise > subtotalPaise) return err('invalid_amount', 'discountPaise exceeds subtotal');
+    if (subtotalPaise - discountPaise + roundOffPaise < 0) return err('invalid_amount', 'roundOffPaise makes total negative');
+    // Formula: total = subtotal - discount + roundOff (subtotal tax-inclusive).
+    const totalPaise = subtotalPaise - discountPaise + roundOffPaise;
     // Internal post-calculation asserts (never boundary errors).
     assertInvariant(cgstPaise + sgstPaise === gstPaise, 'cgstPaise + sgstPaise === gstPaise');
     assertInvariant(totalPaise >= 0, 'totalPaise >= 0');
@@ -848,7 +949,11 @@ export class MockPosApi implements PosApi {
     return ok(clone(this.state.storeSettings));
   }
 
-  async updateStoreSettings(input: { shopName?: string; upiId?: string | null; phone?: string | null; address?: string | null; gstin?: string | null }): Promise<Result<StoreSettings>> {
+  async updateStoreSettings(input: {
+    shopName?: string; upiId?: string | null; phone?: string | null;
+    address?: string | null; gstin?: string | null;
+    hardware?: Partial<StoreSettingsHardware>;
+  }): Promise<Result<StoreSettings>> {
     if (!this.state.storeSettings) this.state.storeSettings = defaultStoreSettings();
     const cur = this.state.storeSettings;
     if ('shopName' in input && input.shopName !== undefined && input.shopName.trim() === '') {
@@ -856,6 +961,12 @@ export class MockPosApi implements PosApi {
     }
     const nullable = (v: string | null | undefined, c: string | null): string | null =>
       v === undefined ? c : (v === '' ? null : v);
+    if (input.hardware?.printerType !== undefined && !['none', 'bluetooth', 'usb'].includes(input.hardware.printerType)) {
+      return err('invalid_amount', 'printer_type must be one of none, bluetooth, usb');
+    }
+    if (input.hardware?.paperWidth !== undefined && input.hardware.paperWidth !== 58 && input.hardware.paperWidth !== 80) {
+      return err('invalid_amount', 'paper_width_mm must be 58 or 80');
+    }
     const next: StoreSettings = {
       id: cur.id,
       shopName: input.shopName !== undefined ? input.shopName : cur.shopName,
@@ -864,6 +975,7 @@ export class MockPosApi implements PosApi {
       address: nullable(input.address, cur.address),
       gstin: nullable(input.gstin, cur.gstin),
       updatedAt: new Date().toISOString(),
+      hardware: { ...cur.hardware, ...(input.hardware ?? {}) },
     };
     this.state.storeSettings = next; this.save();
     return ok(clone(next));
@@ -874,7 +986,6 @@ export class MockPosApi implements PosApi {
     const gstPercents: number[] = [0, 5, 12, 18, 28];
     const errors: ImportRowResult[] = [];
     const valid: Array<{ index: number; item: ImportProduct }> = [];
-    const seenBarcodes = new Set<string>();
     items.forEach((item, index) => {
       let message: string | null = null;
       if (!item.name || item.name.trim() === '') message = 'name is required';
@@ -883,10 +994,7 @@ export class MockPosApi implements PosApi {
       else if (!Number.isFinite(item.stockQty) || item.stockQty < 0) message = 'stockQty must be finite and >= 0';
       else if (!['pcs', 'kg', 'g', 'ltr'].includes(item.unit)) message = 'unit must be one of pcs, kg, g, ltr';
       else if (!gstPercents.includes(item.gstRatePercent)) message = 'gstRatePercent must be one of 0, 5, 12, 18, 28';
-      else if (item.barcode) {
-        if (seenBarcodes.has(item.barcode) || this.state.products.some((p) => p.barcode === item.barcode)) message = 'duplicate barcode';
-        else seenBarcodes.add(item.barcode);
-      }
+      // b-03.1 D6: barcodes are non-unique; "" normalizes to NULL on insert.
       if (message) errors.push({ index, valid: false, product: null, error: message });
       else valid.push({ index, item });
     });
@@ -899,7 +1007,7 @@ export class MockPosApi implements PosApi {
         unitPricePaise, mrpPaise: unitPricePaise,
         gstRateBps: (item.gstRatePercent * 100) as Product['gstRateBps'],
         stockQty: item.stockQty, lowThreshold: 0, costPaise,
-        imagePath: null, barcode: item.barcode ?? null,
+        imagePath: null, barcode: normalizeBarcode(item.barcode),
       };
       this.state.products.push(product);
       this.createInitialBatch(product);
@@ -935,8 +1043,9 @@ export class MockPosApi implements PosApi {
     return ok(clone(rows));
   }
 
-  async resolveScanCode(code: string): Promise<Result<ScanResult>> {
+  async resolveScanCode(code: string): Promise<Result<ScanResolution>> {
     const trimmed = code.trim();
+    if (trimmed === '') return err('not_found', 'Scan code not found');
     const batch = this.state.batches.find((b) => b.batchCode === trimmed);
     if (batch) {
       const product = this.state.products.find((p) => p.id === batch.productId);
@@ -944,10 +1053,45 @@ export class MockPosApi implements PosApi {
         return ok({ type: 'batch', productId: product.id, productName: product.name, sku: product.sku, batchId: batch.id, batchCode: batch.batchCode });
       }
     }
-    const product = this.state.products.find((p) => p.barcode === trimmed || p.sku === trimmed);
-    if (product) {
+    const bySku = this.state.products.find((p) => p.sku === trimmed);
+    if (bySku) {
+      return ok({ type: 'product', productId: bySku.id, productName: bySku.name, sku: bySku.sku, batchId: null, batchCode: null });
+    }
+    const byBarcode = this.state.products.filter((p) => p.barcode === trimmed);
+    if (byBarcode.length === 0) {
+      return ok({ type: 'not_found', code: trimmed });
+    }
+    if (byBarcode.length === 1) {
+      const product = byBarcode[0];
       return ok({ type: 'product', productId: product.id, productName: product.name, sku: product.sku, batchId: null, batchCode: null });
     }
-    return err('not_found', 'Scan code not found');
+    return ok({
+      type: 'variant',
+      products: byBarcode.map((p) => ({
+        productId: p.id, productName: p.name, sku: p.sku, stockQty: p.stockQty,
+        unitPricePaise: p.unitPricePaise, unit: p.unit,
+      })),
+    });
+  }
+
+  async listPrinters(): Promise<Result<readonly PrinterInfo[]>> {
+    return ok(clone(MOCK_PRINTERS));
+  }
+
+  async printReceipt(invoiceId: string): Promise<Result<PrintResult>> {
+    const hw = this.state.storeSettings.hardware;
+    if (hw.printerType === 'none' || hw.printerAddress.trim() === '') {
+      return err('printer_not_configured', 'Printer not configured. Select a printer in Store Settings.');
+    }
+    if (!this.state.invoices.some((i) => i.id === invoiceId)) return err('not_found', 'Invoice not found');
+    return ok({ success: true });
+  }
+
+  async printTestReceipt(): Promise<Result<PrintResult>> {
+    const hw = this.state.storeSettings.hardware;
+    if (hw.printerType === 'none' || hw.printerAddress.trim() === '') {
+      return err('printer_not_configured', 'Printer not configured. Select a printer in Store Settings.');
+    }
+    return ok({ success: true });
   }
 }

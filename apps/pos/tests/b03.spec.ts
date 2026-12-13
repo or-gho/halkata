@@ -98,8 +98,8 @@ test("MockPosApi: factory barcode FIFO deduction across batches", async () => {
     expect(byBatch.value.batchId).not.toBeNull();
   }
   const missing = await api.resolveScanCode("NOPE-404");
-  expect(missing.ok).toBe(false);
-  if (!missing.ok) expect(missing.error.code).toBe("not_found");
+  expect(missing.ok).toBe(true);
+  if (missing.ok) expect(missing.value).toEqual({ type: "not_found", code: "NOPE-404" });
 
   // Sell 125: drains B01 (120) then 5 from B02 (FEFO/FIFO).
   expect((await api.addToCart(tata.id, 125)).ok).toBe(true);
@@ -130,8 +130,9 @@ test("MockPosApi: bulk import row errors, settings bounds, image bounds", async 
   const res = await api.bulkImportProducts([valid, dup, badGst]);
   expect(res.ok).toBe(true);
   if (res.ok) {
-    expect(res.value.imported).toBe(1);
-    expect(res.value.errors.map((e) => e.index)).toEqual([1, 2]);
+    // b-03.1: duplicate barcodes are allowed; only the bad-GST row errors.
+    expect(res.value.imported).toBe(2);
+    expect(res.value.errors.map((e) => e.index)).toEqual([2]);
   }
   const products = await api.listProducts();
   expect(products.ok).toBe(true);
@@ -267,7 +268,7 @@ test("WhatsApp PNG receipt: download + wa.me popup, New Bill resets", async ({ p
 
   const downloadPromise = page.waitForEvent("download");
   const popupPromise = page.waitForEvent("popup");
-  await page.getByRole("button", { name: "Share receipt on WhatsApp" }).click();
+  await page.getByRole("button", { name: "Share on WhatsApp" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe("receipt-INV-0001.png");
   const popup = await popupPromise;
@@ -333,8 +334,8 @@ test("stock: bulk JSON import with live validation and atomic row errors", async
   await page.getByLabel(/Products JSON/).fill(payload);
   await expect(page.getByText("Valid").first()).toBeVisible();
   await expect(page.getByText(/name is required/)).toBeVisible();
-  await page.getByRole("button", { name: "Import products" }).click();
-  await expect(page.getByText(/Imported 1 products/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Import 1 Valid Items" }).click();
+  await expect(page.getByText(/Imported 1 Valid Items, 1 row errors/).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByLabel(/Search inventory/).fill("Imported Atta");
   await expect(page.getByText(/Imported Atta 5kg/).first()).toBeVisible();

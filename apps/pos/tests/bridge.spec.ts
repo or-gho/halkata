@@ -6,6 +6,8 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
   const snakeSettings = {
     id: "1", shop_name: "Hal-Khata", upi_id: "shop@okicici", phone: null,
     address: null, gstin: null, updated_at: "2026-01-01T00:00:00Z",
+    printer_type: "usb", printer_name: "USB Printer (Mock)", printer_address: "/dev/ttyUSB0",
+    paper_width_mm: 80, auto_print: true,
   };
   const snakeBatch = {
     id: "b1", product_id: "p1", batch_code: "TS1K-0001-B01", cost_price_paise: 2400,
@@ -49,8 +51,8 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
         return okVal([snakeBatch]) as T;
       case "resolve_scan_code":
         return okVal({
-          type: "batch", product_id: "p1", product_name: "Tata Salt 1kg",
-          sku: "TS1K-0001", batch_id: "b1", batch_code: "TS1K-0001-B01",
+          type: "batch", productId: "p1", productName: "Tata Salt 1kg",
+          sku: "TS1K-0001", batchId: "b1", batchCode: "TS1K-0001-B01",
         }) as T;
       case "product_list":
         return okVal([snakeProduct]) as T;
@@ -73,6 +75,14 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
         return okVal(snakeHeldBill) as T;
       case "checkout":
         return okVal(snakeInvoice) as T;
+      case "list_printers":
+        return okVal([{
+          id: "bt-00:11:22:33:44:55", name: "RPP02N", type: "bluetooth",
+          address: "00:11:22:33:44:55", paperWidth: 58,
+        }]) as T;
+      case "print_receipt":
+      case "print_test_receipt":
+        return okVal({ success: true, message: null }) as T;
       default:
         return okVal(undefined) as T;
     }
@@ -124,6 +134,11 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
     api.saveProductImage("p1", "aGVsbG8="),
     api.listProductBatches("p1"),
     api.resolveScanCode("TS1K-0001-B01"),
+    api.listPrinters(),
+    api.printReceipt("inv1"),
+    api.printTestReceipt(),
+    api.updateStoreSettings({ hardware: { printerType: "usb", printerName: "USB Printer (Mock)", printerAddress: "/dev/ttyUSB0", paperWidth: 80, autoPrint: true } }),
+    api.addToCart("p1", 1, "b1"),
   ]);
 
   // Extended-struct mappers: snake_case (Rust) -> camelCase (TS), §4.2 fields.
@@ -161,6 +176,7 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
   expect(settingsRes.ok && settingsRes.value).toEqual({
     id: "1", shopName: "Hal-Khata", upiId: "shop@okicici", phone: null,
     address: null, gstin: null, updatedAt: "2026-01-01T00:00:00Z",
+    hardware: { printerType: "usb", printerName: "USB Printer (Mock)", printerAddress: "/dev/ttyUSB0", paperWidth: 80, autoPrint: true },
   });
   const importRes = results[21];
   expect(importRes.ok && importRes.value).toEqual({ imported: 1, errors: [] });
@@ -169,6 +185,20 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
     id: "b1", productId: "p1", batchCode: "TS1K-0001-B01", costPricePaise: 2400,
     qtyReceived: 10, qtyRemaining: 8, expiryDate: null, createdAt: "2026-01-01T00:00:00Z",
   }]);
+  // b-04 printer IPC: camelCase wire passes through 1:1.
+  const printersRes = results[25];
+  expect(printersRes.ok && printersRes.value).toEqual([{
+    id: "bt-00:11:22:33:44:55", name: "RPP02N", type: "bluetooth",
+    address: "00:11:22:33:44:55", paperWidth: 58,
+  }]);
+  const printRes = results[26];
+  expect(printRes.ok && printRes.value).toEqual({ success: true, message: null });
+  const testPrintRes = results[27];
+  expect(testPrintRes.ok && testPrintRes.value).toEqual({ success: true, message: null });
+  const hwSettingsRes = results[28];
+  expect(hwSettingsRes.ok && hwSettingsRes.value.hardware).toEqual({
+    printerType: "usb", printerName: "USB Printer (Mock)", printerAddress: "/dev/ttyUSB0", paperWidth: 80, autoPrint: true,
+  });
   const scanRes = results[24];
   expect(scanRes.ok && scanRes.value).toEqual({
     type: "batch", productId: "p1", productName: "Tata Salt 1kg",
@@ -197,7 +227,7 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
     { command: "payment_record", args: { customerId: "c1", amountPaise: 100, note: "note" } },
     { command: "khata_list", args: { customerId: "c1" } },
     { command: "cart_list", args: {} },
-    { command: "cart_add", args: { productId: "p1", qty: 2 } },
+    { command: "cart_add", args: { productId: "p1", qty: 2, batchId: null } },
     { command: "cart_update", args: { productId: "p1", qty: 3 } },
     { command: "cart_remove", args: { productId: "p1" } },
     { command: "cart_clear", args: {} },
@@ -221,5 +251,18 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
     { command: "save_product_image", args: { productId: "p1", base64Webp: "aGVsbG8=" } },
     { command: "list_product_batches", args: { productId: "p1" } },
     { command: "resolve_scan_code", args: { code: "TS1K-0001-B01" } },
+    { command: "list_printers", args: {} },
+    { command: "print_receipt", args: { invoiceId: "inv1" } },
+    { command: "print_test_receipt", args: {} },
+    {
+      command: "store_settings_update",
+      args: {
+        input: {
+          printer_type: "usb", printer_name: "USB Printer (Mock)", printer_address: "/dev/ttyUSB0",
+          paper_width_mm: 80, auto_print: true,
+        },
+      },
+    },
+    { command: "cart_add", args: { productId: "p1", qty: 1, batchId: "b1" } },
   ]);
 });

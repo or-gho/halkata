@@ -1,0 +1,10 @@
+- **Verdict:** `PASS`
+- **Reviewed:** `.agent/plan/b-04-spec.md` (Pass-6), `.agent/plan/b-04-scout.md`, `.agent/skill/pos-ui-astryx/SKILL.md`, `apps/pos/AGENTS.md`
+- **Comprehension (3 bullets):**
+  - Covers `apps/pos` counter hardware end-to-end: Migration `0004` (sole source of 5 `store_settings` hardware columns, 8-column `ensure_columns`), pure Rust `escpos.rs` (32/48-col wrapping + `₹`→`Rs.` ASCII fallback), `printer.rs` (`serialport` v4 USB CDC/ACM + OS raw + Android BT SPP JNI), `list_printers`/`print_receipt`/`print_test_receipt` commands, and 4-variant `resolve_scan_code`.
+  - Frontend adds `posApi.ts` / `MockPosApi` + `toStoreSettings`/`fromNewStoreSettings` mappers, `useHidScanner` desktop wedge hook (gated off when modals open), imperative `@tauri-apps/plugin-barcode-scanner` overlay, `Variant` sheet with `unit`, Counter Hardware settings card, and App-level `printer:auto-print-result` listener receiving normalized `PrintResult`.
+  - Verification gates match repo recipes: `just check`, `npm run build && npx astryx doctor --built dist`, `just verify`, and `com.halkhata.pos` identifier check.
+- **Blocking Defects:** None
+- **Non-Blocking Notes:**
+  - `Sec 4.4 L449`: `std::os::android::net::BluetoothSocket` is not a Rust `std` type — store the MAC string/JNI handle in `BluetoothSppTransport` and delegate RFCOMM I/O to the Kotlin helper (`L462`).
+  - `Sec 7.3 L782`: Keep the mobile scanning overlay container transparent (style only the Cancel card/button with Astryx surface tokens) so `background="surface"` does not obscure the camera preview behind the transparent WebView.

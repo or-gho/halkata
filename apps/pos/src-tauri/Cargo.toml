@@ -24,9 +24,18 @@ log = "0.4"
 tauri = { version = "2.13.0", features = ["protocol-asset"] }
 tauri-plugin-log = "2"
 tauri-plugin-sharekit = "0.4.0-rc.8"
+tauri-plugin-opener = "2"
+tauri-plugin-fs = "2"
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate"] }
 # Bundled SQLite (spec §5 Task 3): sqlx 0.8 exposes the bundled libsqlite3-sys
 # feature on sqlx-sqlite only; feature unification enables it for sqlx's sqlite.
 sqlx-sqlite = { version = "0.8", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 rust_decimal = "1"
+serialport = "4"
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-barcode-scanner = "2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
