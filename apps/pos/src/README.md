@@ -7,7 +7,7 @@ React 19 + Meta Astryx UI views, components, and client-side state for the POS.
 Never calls `__TAURI__` / Tauri IPC directly; all backend access goes through `src/services/posApi.ts`.
 
 ## Depends On
-`src/services/posApi.ts`, `@astryxdesign/core`, `@astryxdesign/theme-neutral`, `@stylexjs/stylex`, `react`.
+`src/services/posApi.ts`, `@astryxdesign/core`, `@astryxdesign/theme-stone`, `@stylexjs/stylex`, `react`.
 
 ## Local Skills
 .agent/skill/pos-ui-astryx/SKILL.md

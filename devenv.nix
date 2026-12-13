@@ -24,8 +24,8 @@ in
 
   android = {
     enable = true;
-    platforms.version = [ "35" ];
-    buildTools.version = [ "35.0.0" ];
+    platforms.version = [ "35" "36" ];
+    buildTools.version = [ "35.0.0" "36.0.0" ];
     ndk.enable = true;
     ndk.version = [ "27.2.12479018" ];
   };

@@ -13,8 +13,7 @@
   },
   "dependencies": {
     "@astryxdesign/core": "^0.7.22",
-    "@astryxdesign/theme-neutral": "^0.7.22",
-    "@astryxdesign/theme-y2k": "^0.7.22",
+    "@astryxdesign/theme-stone": "^0.7.22",
     "@choochmeque/tauri-plugin-sharekit-api": "^0.4.0-rc.8",
     "@stylexjs/stylex": "^0.19.2",
     "@tauri-apps/api": "^2.13.0",

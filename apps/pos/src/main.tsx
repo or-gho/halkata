@@ -6,13 +6,13 @@ import { Theme, defineTheme } from "@astryxdesign/core/theme";
 import { App } from "./App";
 import { themes, defaultThemeSlug } from "./astryx-themes";
 
-// Theme: @astryxdesign/theme-y2k (defaultThemeSlug "y2k" in astryx-themes.ts).
-// This Astryx version has no `density` prop on <Theme>; theme-y2k itself ships
+// Theme: @astryxdesign/theme-stone (defaultThemeSlug "stone" in astryx-themes.ts).
+// This Astryx version has no `density` prop on <Theme>; theme-stone itself ships
 // the comfortable density preset (spacing base + element size tokens), which
 // is the density="comfortable" equivalent required by b-03 D1.
 // Decision D2: >=44px tap targets via theme tokens. Extended here (not in the
 // generated astryx-themes.ts, whose exact module shape astryx doctor checks)
-// from the generated y2k theme: md/lg element heights become 2.8rem, so
+// from the generated stone theme: md/lg element heights become 2.8rem, so
 // quantity steppers, held-bill tabs, payment-mode selectors, and the sticky
 // checkout CTA meet the >=44px rule through size="lg" controls.
 const posTheme = defineTheme({
