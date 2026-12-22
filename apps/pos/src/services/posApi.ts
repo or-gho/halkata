@@ -11,7 +11,8 @@ export type PosApiErrorCode =
   | 'invalid_qty' | 'invalid_amount' | 'invalid_gst_rate' | 'invalid_payment_mode'
   | 'not_found' | 'empty_cart' | 'customer_required'
   | 'max_cart_items' | 'max_held_bills' | 'max_products' | 'not_implemented'
-  | 'printer_not_configured';
+  | 'printer_not_configured'
+  | 'insufficient_dues' | 'insufficient_stock' | 'idempotency_conflict';
 
 export interface PosApiError { readonly code: PosApiErrorCode; readonly message: string; }
 
@@ -190,11 +191,51 @@ export interface Invoice {
 }
 export interface StockInsight { productId: string; revenuePaise: number; grossMarginPaise: number; daysLeft: number | null; lastSoldAt?: string; }
 
+export interface Supplier {
+  id: string; name: string; phone: string | null; gstin: string | null;
+  creditBalancePaise: number; updatedAt: string; deviceId: string;
+}
+export interface NewSupplier {
+  name: string; phone?: string | null; gstin?: string | null;
+}
+export interface SupplierDuesEntry {
+  id: string; supplierId: string; amountPaise: number;
+  kind: 'charge' | 'payment'; note: string; createdAt: string;
+}
+export interface NewPurchaseOrderItem {
+  productId: string; batchId?: string | null; qty: number;
+  costPricePaise: number; gstRateBps: 0 | 500 | 1200 | 1800 | 2800;
+}
+export interface NewPurchaseOrder {
+  supplierId: string; idempotencyKey?: string | null;
+  items: NewPurchaseOrderItem[];
+}
+export interface PurchaseOrder {
+  id: string; supplierId: string; subtotalPaise: number; gstPaise: number;
+  totalPaise: number; idempotencyKey: string | null; createdAt: string;
+}
+export interface NewDebitNoteItem {
+  productId: string; batchId: string; qty: number;
+  costPricePaise: number; gstRateBps: 0 | 500 | 1200 | 1800 | 2800;
+}
+export interface NewDebitNote {
+  supplierId: string; purchaseOrderId?: string | null;
+  idempotencyKey?: string | null; items: NewDebitNoteItem[];
+}
+export interface DebitNote {
+  id: string; supplierId: string; purchaseOrderId: string | null;
+  subtotalPaise: number; gstPaise: number; totalPaise: number;
+  idempotencyKey: string | null; createdAt: string;
+}
+
 export const MAX_HELD_BILLS = 3;
 export const MAX_CART_ITEMS = 200;
 export const MAX_PRODUCTS = 10000;
 export const MAX_INVOICES = 1000;
 export const MAX_BATCHES_PER_PRODUCT = 100;
+export const MAX_SUPPLIER_QTY = 1000000;
+export const MAX_SUPPLIER_ITEMS = 500;
+export const MAX_IDEMPOTENCY_KEY_LEN = 128;
 export const MAX_IMPORT_ROWS = 1000;
 export const MAX_IMAGE_SIZE_BYTES = 5242880;
 export const MAX_BACKUP_ARCHIVE_BYTES = 52428800;
@@ -286,6 +327,14 @@ export interface PosApi {
   listPrinters(): Promise<Result<readonly PrinterInfo[]>>;
   printReceipt(invoiceId: string): Promise<Result<PrintResult>>;
   printTestReceipt(): Promise<Result<PrintResult>>;
+  listSuppliers(): Promise<Result<Supplier[]>>;
+  addSupplier(input: NewSupplier): Promise<Result<Supplier>>;
+  listSupplierDues(supplierId: string): Promise<Result<SupplierDuesEntry[]>>;
+  recordSupplierPayment(supplierId: string, amountPaise: number, note?: string): Promise<Result<SupplierDuesEntry>>;
+  createPurchaseOrder(input: NewPurchaseOrder): Promise<Result<PurchaseOrder>>;
+  listPurchaseOrders(): Promise<Result<PurchaseOrder[]>>;
+  createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>>;
+  listDebitNotes(): Promise<Result<DebitNote[]>>;
 }
 
 type PosResult<T> = Result<T>;
@@ -420,6 +469,94 @@ export interface RustInvoice {
   subtotal_paise: number; gst_paise: number; cgst_paise: number; sgst_paise: number;
   total_paise: number; round_off_paise: number; discount_paise: number;
   payment_mode: Invoice['paymentMode']; customer_id?: string; created_at: string;
+}
+
+export interface RustSupplier {
+  id: string; name: string; phone: string | null; gstin: string | null;
+  credit_balance_paise: number; updated_at: string; device_id: string;
+}
+export interface RustNewSupplier {
+  name: string; phone?: string | null; gstin?: string | null;
+}
+export interface RustSupplierDuesEntry {
+  id: string; supplier_id: string; amount_paise: number;
+  kind: 'charge' | 'payment'; note: string; created_at: string;
+}
+export interface RustNewPurchaseOrderItem {
+  product_id: string; batch_id: string | null; qty: number;
+  cost_price_paise: number; gst_rate_bps: number;
+}
+export interface RustNewPurchaseOrder {
+  supplier_id: string; idempotency_key: string | null;
+  items: RustNewPurchaseOrderItem[];
+}
+export interface RustPurchaseOrder {
+  id: string; supplier_id: string; subtotal_paise: number; gst_paise: number;
+  total_paise: number; idempotency_key: string | null; created_at: string;
+}
+export interface RustNewDebitNoteItem {
+  product_id: string; batch_id: string; qty: number;
+  cost_price_paise: number; gst_rate_bps: number;
+}
+export interface RustNewDebitNote {
+  supplier_id: string; purchase_order_id: string | null;
+  idempotency_key: string | null; items: RustNewDebitNoteItem[];
+}
+export interface RustDebitNote {
+  id: string; supplier_id: string; purchase_order_id: string | null;
+  subtotal_paise: number; gst_paise: number; total_paise: number;
+  idempotency_key: string | null; created_at: string;
+}
+
+export function toSupplier(r: RustSupplier): Supplier {
+  return {
+    id: r.id, name: r.name, phone: r.phone, gstin: r.gstin,
+    creditBalancePaise: r.credit_balance_paise, updatedAt: r.updated_at, deviceId: r.device_id,
+  };
+}
+export function fromNewSupplier(input: NewSupplier): RustNewSupplier {
+  return { name: input.name, phone: input.phone ?? null, gstin: input.gstin ?? null };
+}
+export function toSupplierDuesEntry(r: RustSupplierDuesEntry): SupplierDuesEntry {
+  return {
+    id: r.id, supplierId: r.supplier_id, amountPaise: r.amount_paise,
+    kind: r.kind, note: r.note, createdAt: r.created_at,
+  };
+}
+export function fromNewPurchaseOrder(input: NewPurchaseOrder): RustNewPurchaseOrder {
+  return {
+    supplier_id: input.supplierId,
+    idempotency_key: input.idempotencyKey ?? null,
+    items: input.items.map((it) => ({
+      product_id: it.productId, batch_id: it.batchId ?? null,
+      qty: it.qty, cost_price_paise: it.costPricePaise, gst_rate_bps: it.gstRateBps,
+    })),
+  };
+}
+export function toPurchaseOrder(r: RustPurchaseOrder): PurchaseOrder {
+  return {
+    id: r.id, supplierId: r.supplier_id, subtotalPaise: r.subtotal_paise,
+    gstPaise: r.gst_paise, totalPaise: r.total_paise,
+    idempotencyKey: r.idempotency_key, createdAt: r.created_at,
+  };
+}
+export function fromNewDebitNote(input: NewDebitNote): RustNewDebitNote {
+  return {
+    supplier_id: input.supplierId,
+    purchase_order_id: input.purchaseOrderId ?? null,
+    idempotency_key: input.idempotencyKey ?? null,
+    items: input.items.map((it) => ({
+      product_id: it.productId, batch_id: it.batchId,
+      qty: it.qty, cost_price_paise: it.costPricePaise, gst_rate_bps: it.gstRateBps,
+    })),
+  };
+}
+export function toDebitNote(r: RustDebitNote): DebitNote {
+  return {
+    id: r.id, supplierId: r.supplier_id, purchaseOrderId: r.purchase_order_id,
+    subtotalPaise: r.subtotal_paise, gstPaise: r.gst_paise, totalPaise: r.total_paise,
+    idempotencyKey: r.idempotency_key, createdAt: r.created_at,
+  };
 }
 
 export function toProduct(r: RustProduct): Product {
@@ -575,6 +712,14 @@ export class TauriPosApi implements PosApi {
   async googleDriveListBackups(): Promise<Result<readonly GoogleDriveBackupInfo[]>> { const r = await this.invokeCommand<PosResult<RustGoogleDriveBackupInfo[]>>('google_drive_list_backups_cmd', {}); return mapResult(r, (rows) => rows.map(toGoogleDriveBackupInfo)); }
   async googleDriveRestore(fileId: string, cacheDir?: string): Promise<Result<RestoreResult>> { const r = await this.invokeCommand<PosResult<RustRestoreResult>>('google_drive_restore_cmd', { fileId, cacheDir: await this.resolveDir(cacheDir) }); return mapResult(r, toRestoreResult); }
   async getInsightsSummary(): Promise<Result<InsightsReport>> { const r = await this.invokeCommand<PosResult<RustInsightsReport>>('insights_summary', {}); return mapResult(r, toInsightsReport); }
+  async listSuppliers(): Promise<Result<Supplier[]>> { const r = await this.invokeCommand<PosResult<RustSupplier[]>>('supplier_list', {}); return mapResult(r, (rows) => rows.map(toSupplier)); }
+  async addSupplier(input: NewSupplier): Promise<Result<Supplier>> { const r = await this.invokeCommand<PosResult<RustSupplier>>('supplier_add', { input: fromNewSupplier(input) }); return mapResult(r, toSupplier); }
+  async listSupplierDues(supplierId: string): Promise<Result<SupplierDuesEntry[]>> { const r = await this.invokeCommand<PosResult<RustSupplierDuesEntry[]>>('supplier_dues_list', { supplierId }); return mapResult(r, (rows) => rows.map(toSupplierDuesEntry)); }
+  async recordSupplierPayment(supplierId: string, amountPaise: number, note?: string): Promise<Result<SupplierDuesEntry>> { const r = await this.invokeCommand<PosResult<RustSupplierDuesEntry>>('supplier_payment_record', { supplierId, amountPaise, note: note ?? null }); return mapResult(r, toSupplierDuesEntry); }
+  async createPurchaseOrder(input: NewPurchaseOrder): Promise<Result<PurchaseOrder>> { const r = await this.invokeCommand<PosResult<RustPurchaseOrder>>('purchase_order_create', { input: fromNewPurchaseOrder(input) }); return mapResult(r, toPurchaseOrder); }
+  async listPurchaseOrders(): Promise<Result<PurchaseOrder[]>> { const r = await this.invokeCommand<PosResult<RustPurchaseOrder[]>>('purchase_order_list', {}); return mapResult(r, (rows) => rows.map(toPurchaseOrder)); }
+  async createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>> { const r = await this.invokeCommand<PosResult<RustDebitNote>>('debit_note_create', { input: fromNewDebitNote(input) }); return mapResult(r, toDebitNote); }
+  async listDebitNotes(): Promise<Result<DebitNote[]>> { const r = await this.invokeCommand<PosResult<RustDebitNote[]>>('debit_note_list', {}); return mapResult(r, (rows) => rows.map(toDebitNote)); }
 }
 
 // MockPosApi when VITE_POS_MODE=mock, else TauriPosApi
@@ -636,6 +781,11 @@ interface MockState {
   backupPath?: string;
   googleBackups?: GoogleDriveBackupInfo[];
   lastReportCsv?: string;
+  suppliers?: Supplier[];
+  supplierDues?: SupplierDuesEntry[];
+  purchaseOrders?: PurchaseOrder[];
+  debitNotes?: DebitNote[];
+  idempotencyKeys?: Array<{ domain: 'purchase_order' | 'debit_note'; key: string; payloadHash: string; referenceId: string }>;
 }
 
 function defaultStoreSettings(): StoreSettings {
@@ -666,6 +816,11 @@ function normalizeState(raw: MockState): MockState {
     backupBlob: raw.backupBlob, backupPath: raw.backupPath,
     googleBackups: Array.isArray(raw.googleBackups) ? raw.googleBackups : [],
     lastReportCsv: raw.lastReportCsv,
+    suppliers: Array.isArray(raw.suppliers) ? raw.suppliers : [],
+    supplierDues: Array.isArray(raw.supplierDues) ? raw.supplierDues : [],
+    purchaseOrders: Array.isArray(raw.purchaseOrders) ? raw.purchaseOrders : [],
+    debitNotes: Array.isArray(raw.debitNotes) ? raw.debitNotes : [],
+    idempotencyKeys: Array.isArray(raw.idempotencyKeys) ? raw.idempotencyKeys : [],
   };
   { const hw = { ...defaultStoreSettings().hardware, ...(state.storeSettings?.hardware ?? {}) };
     if (hw.paperWidth !== 80) hw.paperWidth = 58;
@@ -1408,5 +1563,160 @@ export class MockPosApi implements PosApi {
     const grossMargin = items.reduce((s, i) => s + i.grossMarginPaise, 0);
     const discountRateBps = expected > 0 ? Math.round((discount * 10000) / expected) : 0;
     return ok({ items, expected_revenue_paise: expected, expectedRevenuePaise: expected, collected_revenue_paise: collected, collectedRevenuePaise: collected, total_discount_paise: discount, totalDiscountPaise: discount, discount_rate_bps: discountRateBps, discountRateBps, net_margin_after_discount_paise: grossMargin - discount, netMarginAfterDiscountPaise: grossMargin - discount });
+  }
+  async listSuppliers(): Promise<Result<Supplier[]>> {
+    return ok(clone(this.state.suppliers ?? []));
+  }
+  async addSupplier(input: NewSupplier): Promise<Result<Supplier>> {
+    if (!input.name || input.name.trim() === '') return err('invalid_amount', 'Supplier name is required');
+    const supplier: Supplier = {
+      id: uid('sup'), name: input.name.trim(), phone: input.phone ?? null, gstin: input.gstin ?? null,
+      creditBalancePaise: 0, updatedAt: new Date().toISOString(), deviceId: 'mock-device',
+    };
+    this.state.suppliers = [...(this.state.suppliers ?? []), supplier];
+    this.save();
+    return ok(clone(supplier));
+  }
+  async listSupplierDues(supplierId: string): Promise<Result<SupplierDuesEntry[]>> {
+    if (!(this.state.suppliers ?? []).some((s) => s.id === supplierId)) return err('not_found', 'Supplier not found');
+    return ok(clone((this.state.supplierDues ?? []).filter((d) => d.supplierId === supplierId)));
+  }
+  async recordSupplierPayment(supplierId: string, amountPaise: number, note = ''): Promise<Result<SupplierDuesEntry>> {
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return err('invalid_amount', 'amountPaise must be a positive safe integer');
+    const s = (this.state.suppliers ?? []).find((x) => x.id === supplierId);
+    if (!s) return err('not_found', 'Supplier not found');
+    if (amountPaise > s.creditBalancePaise) return err('insufficient_dues', 'Payment exceeds outstanding supplier dues');
+    s.creditBalancePaise -= amountPaise;
+    s.updatedAt = new Date().toISOString();
+    const entry: SupplierDuesEntry = {
+      id: uid('sd'), supplierId, amountPaise, kind: 'payment', note: note ?? '', createdAt: s.updatedAt,
+    };
+    this.state.supplierDues = [...(this.state.supplierDues ?? []), entry];
+    this.save();
+    return ok(clone(entry));
+  }
+  private mockCanonicalPayloadHash(obj: unknown): string {
+    const sortKeys = (v: unknown): unknown => {
+      if (Array.isArray(v)) return v.map(sortKeys);
+      if (v && typeof v === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const k of Object.keys(v as Record<string, unknown>).sort()) out[k] = sortKeys((v as Record<string, unknown>)[k]);
+        return out;
+      }
+      return v;
+    };
+    return this.mockHash(JSON.stringify(sortKeys(obj)));
+  }
+  async createPurchaseOrder(input: NewPurchaseOrder): Promise<Result<PurchaseOrder>> {
+    if (!input.items || input.items.length === 0 || input.items.length > MAX_SUPPLIER_ITEMS) return err('invalid_amount', 'items must be non-empty and <= 500');
+    const key = input.idempotencyKey ?? null;
+    if (key !== null && (key.length < 1 || key.length > MAX_IDEMPOTENCY_KEY_LEN)) return err('invalid_amount', 'idempotency_key length out of bounds');
+    const payloadHash = this.mockCanonicalPayloadHash({ supplierId: input.supplierId, items: input.items });
+    if (key !== null) {
+      const existingKey = (this.state.idempotencyKeys ?? []).find((k) => k.domain === 'purchase_order' && k.key === key);
+      if (existingKey) {
+        if (existingKey.payloadHash !== payloadHash) return err('idempotency_conflict', 'idempotency_key reused with different payload');
+        const po = (this.state.purchaseOrders ?? []).find((p) => p.id === existingKey.referenceId);
+        if (po) return ok(clone(po));
+      }
+    }
+    const supplier = (this.state.suppliers ?? []).find((s) => s.id === input.supplierId);
+    if (!supplier) return err('not_found', 'Supplier not found');
+    let subtotalPaise = 0; let gstPaise = 0;
+    for (const it of input.items) {
+      const prod = this.state.products.find((p) => p.id === it.productId);
+      if (!prod) return err('not_found', 'Product not found');
+      if (!Number.isFinite(it.qty) || it.qty <= 0 || it.qty > MAX_SUPPLIER_QTY || (prod.unit === 'pcs' && !Number.isInteger(it.qty))) return err('invalid_qty', 'Invalid item qty');
+      if (!Number.isSafeInteger(it.costPricePaise) || it.costPricePaise < 0) return err('invalid_amount', 'Invalid costPricePaise');
+      if (!GST_RATES_BPS.includes(it.gstRateBps)) return err('invalid_gst_rate', 'Invalid gstRateBps');
+      if (it.batchId && !this.state.batches.some((b) => b.id === it.batchId && b.productId === it.productId)) return err('not_found', 'Batch not found');
+      const lineSub = Math.round(it.qty * it.costPricePaise);
+      const lineGst = Math.round((lineSub * it.gstRateBps) / 10000);
+      subtotalPaise += lineSub; gstPaise += lineGst;
+    }
+    const pendingBatchCounts = new Map<string, number>();
+    for (const it of input.items) {
+      const prod = this.state.products.find((p) => p.id === it.productId)!;
+      if (!it.batchId) {
+        const cur = pendingBatchCounts.get(prod.id) ?? this.state.batches.filter((x) => x.productId === prod.id).length;
+        if (cur >= MAX_BATCHES_PER_PRODUCT) return err('invalid_amount', 'Maximum batches per product reached (100)');
+        pendingBatchCounts.set(prod.id, cur + 1);
+      }
+    }
+    const totalPaise = subtotalPaise + gstPaise;
+    const now = new Date().toISOString();
+    const po: PurchaseOrder = { id: uid('po'), supplierId: supplier.id, subtotalPaise, gstPaise, totalPaise, idempotencyKey: key, createdAt: now };
+    for (const it of input.items) {
+      const prod = this.state.products.find((p) => p.id === it.productId)!;
+      prod.stockQty += it.qty;
+      if (it.batchId) {
+        const b = this.state.batches.find((x) => x.id === it.batchId)!;
+        (b as unknown as { qtyRemaining: number }).qtyRemaining += it.qty;
+      } else {
+        const count = this.state.batches.filter((x) => x.productId === prod.id).length;
+        this.state.batches.push({ id: uid('b'), productId: prod.id, batchCode: generateBatchCode(prod.sku, count + 1), costPricePaise: it.costPricePaise, qtyReceived: it.qty, qtyRemaining: it.qty, expiryDate: null, createdAt: now });
+      }
+    }
+    supplier.creditBalancePaise += totalPaise;
+    supplier.updatedAt = now;
+    this.state.supplierDues = [...(this.state.supplierDues ?? []), { id: uid('sd'), supplierId: supplier.id, amountPaise: totalPaise, kind: 'charge', note: `PO ${po.id}`, createdAt: now }];
+    this.state.purchaseOrders = [...(this.state.purchaseOrders ?? []), po];
+    if (key !== null) this.state.idempotencyKeys = [...(this.state.idempotencyKeys ?? []), { domain: 'purchase_order', key, payloadHash, referenceId: po.id }];
+    this.save();
+    return ok(clone(po));
+  }
+  async listPurchaseOrders(): Promise<Result<PurchaseOrder[]>> {
+    return ok(clone(this.state.purchaseOrders ?? []));
+  }
+  async createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>> {
+    if (!input.items || input.items.length === 0 || input.items.length > MAX_SUPPLIER_ITEMS) return err('invalid_amount', 'items must be non-empty and <= 500');
+    const key = input.idempotencyKey ?? null;
+    if (key !== null && (key.length < 1 || key.length > MAX_IDEMPOTENCY_KEY_LEN)) return err('invalid_amount', 'idempotency_key length out of bounds');
+    const payloadHash = this.mockCanonicalPayloadHash({ supplierId: input.supplierId, purchaseOrderId: input.purchaseOrderId ?? null, items: input.items });
+    if (key !== null) {
+      const existingKey = (this.state.idempotencyKeys ?? []).find((k) => k.domain === 'debit_note' && k.key === key);
+      if (existingKey) {
+        if (existingKey.payloadHash !== payloadHash) return err('idempotency_conflict', 'idempotency_key reused with different payload');
+        const dn = (this.state.debitNotes ?? []).find((d) => d.id === existingKey.referenceId);
+        if (dn) return ok(clone(dn));
+      }
+    }
+    const supplier = (this.state.suppliers ?? []).find((s) => s.id === input.supplierId);
+    if (!supplier) return err('not_found', 'Supplier not found');
+    if (input.purchaseOrderId && !(this.state.purchaseOrders ?? []).some((p) => p.id === input.purchaseOrderId && p.supplierId === input.supplierId)) {
+      return err('not_found', 'Purchase order not found for supplier');
+    }
+    let subtotalPaise = 0; let gstPaise = 0;
+    for (const it of input.items) {
+      const prod = this.state.products.find((p) => p.id === it.productId);
+      if (!prod) return err('not_found', 'Product not found');
+      if (!Number.isFinite(it.qty) || it.qty <= 0 || it.qty > MAX_SUPPLIER_QTY || (prod.unit === 'pcs' && !Number.isInteger(it.qty))) return err('invalid_qty', 'Invalid item qty');
+      if (!Number.isSafeInteger(it.costPricePaise) || it.costPricePaise < 0) return err('invalid_amount', 'Invalid costPricePaise');
+      if (!GST_RATES_BPS.includes(it.gstRateBps)) return err('invalid_gst_rate', 'Invalid gstRateBps');
+      const b = this.state.batches.find((x) => x.id === it.batchId && x.productId === it.productId);
+      if (!b) return err('not_found', 'Batch not found');
+      if (it.qty > b.qtyRemaining) return err('insufficient_stock', 'Return qty exceeds batch qtyRemaining');
+      const lineSub = Math.round(it.qty * it.costPricePaise);
+      const lineGst = Math.round((lineSub * it.gstRateBps) / 10000);
+      subtotalPaise += lineSub; gstPaise += lineGst;
+    }
+    const totalPaise = subtotalPaise + gstPaise;
+    if (totalPaise > supplier.creditBalancePaise) return err('insufficient_dues', 'Debit note exceeds supplier outstanding dues');
+    const now = new Date().toISOString();
+    const dn: DebitNote = { id: uid('dn'), supplierId: supplier.id, purchaseOrderId: input.purchaseOrderId ?? null, subtotalPaise, gstPaise, totalPaise, idempotencyKey: key, createdAt: now };
+    for (const it of input.items) {
+      const prod = this.state.products.find((p) => p.id === it.productId)!;
+      const b = this.state.batches.find((x) => x.id === it.batchId)!;
+      prod.stockQty -= it.qty; (b as unknown as { qtyRemaining: number }).qtyRemaining -= it.qty;
+    }
+    supplier.creditBalancePaise -= totalPaise; supplier.updatedAt = now;
+    this.state.supplierDues = [...(this.state.supplierDues ?? []), { id: uid('sd'), supplierId: supplier.id, amountPaise: totalPaise, kind: 'payment', note: `DN ${dn.id}`, createdAt: now }];
+    this.state.debitNotes = [...(this.state.debitNotes ?? []), dn];
+    if (key !== null) this.state.idempotencyKeys = [...(this.state.idempotencyKeys ?? []), { domain: 'debit_note', key, payloadHash, referenceId: dn.id }];
+    this.save();
+    return ok(clone(dn));
+  }
+  async listDebitNotes(): Promise<Result<DebitNote[]>> {
+    return ok(clone(this.state.debitNotes ?? []));
   }
 }

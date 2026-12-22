@@ -1,6 +1,6 @@
 ---
 batch_id: b-06
-status: IN_PROGRESS
+status: DONE
 scout_digest: "migrations-0001-to-0005-inspected; paise-integer; stock_ledger-khata_ledger atomic patterns observed; suppliers/dues/debit-notes are new domain"
 referenced_skills: [".agent/skill/khata-supplier-verify/SKILL.md", ".agent/skill/pos-ui-astryx/SKILL.md"]
 term_bindings:
@@ -328,4 +328,4 @@ New TS types mirror Rust structs with camelCase fields (snake_case wire types + 
 
 T1_schema → (T2_rust_types || T3_ts_contract) → T4_tauri_commands → T5_integration_seam
 
-status: IN_PROGRESS
+status: DONE

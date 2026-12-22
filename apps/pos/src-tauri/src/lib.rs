@@ -15,7 +15,10 @@ pub mod printer;
 pub const MAX_HELD_BILLS: i64 = 3;
 pub const MAX_CART_ITEMS: i64 = 200;
 pub const MAX_PRODUCTS: i64 = 10000;
-pub const MAX_MIGRATION_VERSION: i64 = 5;
+pub const MAX_MIGRATION_VERSION: i64 = 6;
+pub const MAX_SUPPLIER_QTY: f64 = 1_000_000.0;
+pub const MAX_SUPPLIER_ITEMS: usize = 500;
+pub const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
 pub const MAX_BACKUP_ARCHIVE_BYTES: usize = 52_428_800;
 pub const MAX_BACKUP_DECOMPRESSED_BYTES: usize = 134_217_728;
 pub const MAX_BATCHES_PER_PRODUCT: i64 = 100;
@@ -56,6 +59,9 @@ pub enum PosApiErrorCode {
     MaxProducts,
     NotImplemented,
     PrinterNotConfigured,
+    InsufficientDues,
+    InsufficientStock,
+    IdempotencyConflict,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +79,129 @@ pub struct PosResult<T> {
     pub value: Option<T>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<PosApiError>,
+}
+
+// ---------- b-06 Supplier, Purchase Order & Debit Note types ----------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SupplierErrorCode {
+    InvalidQty,
+    InvalidAmount,
+    InvalidGstRate,
+    NotFound,
+    InsufficientDues,
+    InsufficientStock,
+    IdempotencyConflict,
+}
+
+impl From<SupplierErrorCode> for PosApiErrorCode {
+    fn from(code: SupplierErrorCode) -> Self {
+        match code {
+            SupplierErrorCode::InvalidQty => PosApiErrorCode::InvalidQty,
+            SupplierErrorCode::InvalidAmount => PosApiErrorCode::InvalidAmount,
+            SupplierErrorCode::InvalidGstRate => PosApiErrorCode::InvalidGstRate,
+            SupplierErrorCode::NotFound => PosApiErrorCode::NotFound,
+            SupplierErrorCode::InsufficientDues => PosApiErrorCode::InsufficientDues,
+            SupplierErrorCode::InsufficientStock => PosApiErrorCode::InsufficientStock,
+            SupplierErrorCode::IdempotencyConflict => PosApiErrorCode::IdempotencyConflict,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct Supplier {
+    pub id: String,
+    pub name: String,
+    pub phone: Option<String>,
+    pub gstin: Option<String>,
+    pub credit_balance_paise: i64,
+    pub updated_at: String,
+    pub device_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct NewSupplier {
+    pub name: String,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub gstin: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct SupplierDuesEntry {
+    pub id: String,
+    pub supplier_id: String,
+    pub amount_paise: i64,
+    pub kind: String, // 'charge' | 'payment'
+    pub note: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct NewPurchaseOrder {
+    pub supplier_id: String,
+    pub idempotency_key: Option<String>,
+    pub items: Vec<NewPurchaseOrderItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct NewPurchaseOrderItem {
+    pub product_id: String,
+    pub batch_id: Option<String>,
+    pub qty: f64,
+    pub cost_price_paise: i64,
+    pub gst_rate_bps: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct PurchaseOrder {
+    pub id: String,
+    pub supplier_id: String,
+    pub subtotal_paise: i64,
+    pub gst_paise: i64,
+    pub total_paise: i64,
+    pub idempotency_key: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct NewDebitNote {
+    pub supplier_id: String,
+    pub purchase_order_id: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub items: Vec<NewDebitNoteItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct NewDebitNoteItem {
+    pub product_id: String,
+    pub batch_id: String,
+    pub qty: f64,
+    pub cost_price_paise: i64,
+    pub gst_rate_bps: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct DebitNote {
+    pub id: String,
+    pub supplier_id: String,
+    pub purchase_order_id: Option<String>,
+    pub subtotal_paise: i64,
+    pub gst_paise: i64,
+    pub total_paise: i64,
+    pub idempotency_key: Option<String>,
+    pub created_at: String,
 }
 
 impl<T> PosResult<T> {
@@ -4138,6 +4267,1221 @@ async fn product_get(
     let state = app.state::<DbState>();
     Ok(product_get_core(&state, id).await)
 }
+// ---------- b-06 Supplier, Purchase Order & Debit Note handlers ----------
+
+fn canonicalize_json(val: &serde_json::Value) -> serde_json::Value {
+    match val {
+        serde_json::Value::Array(arr) => {
+            serde_json::Value::Array(arr.iter().map(canonicalize_json).collect())
+        }
+        serde_json::Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let mut sorted = serde_json::Map::new();
+            for k in keys {
+                sorted.insert(k.clone(), canonicalize_json(&map[k]));
+            }
+            serde_json::Value::Object(sorted)
+        }
+        other => other.clone(),
+    }
+}
+
+fn canonical_sha256_hex(val: &serde_json::Value) -> String {
+    let canonical = canonicalize_json(val);
+    let serialized = serde_json::to_string(&canonical).unwrap_or_default();
+    let mut hasher = Sha256::new();
+    hasher.update(serialized.as_bytes());
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+fn validate_supplier_qty(qty: f64, unit: Unit) -> Option<PosApiError> {
+    if !qty.is_finite() || qty <= 0.0 || qty > MAX_SUPPLIER_QTY {
+        return Some(err_code(
+            PosApiErrorCode::InvalidQty,
+            "Qty must be finite, > 0, and <= 1000000",
+        ));
+    }
+    if unit == Unit::Pcs && qty.fract() != 0.0 {
+        return Some(err_code(
+            PosApiErrorCode::InvalidQty,
+            "Qty must be an integer for pcs items",
+        ));
+    }
+    None
+}
+
+fn validate_idempotency_key(key: &Option<String>) -> Option<PosApiError> {
+    if let Some(k) = key {
+        if k.is_empty() || k.len() > MAX_IDEMPOTENCY_KEY_LEN {
+            return Some(err_code(
+                PosApiErrorCode::InvalidAmount,
+                "idempotency_key length must be between 1 and 128",
+            ));
+        }
+    }
+    None
+}
+
+fn compute_supplier_line_totals(
+    qty: f64,
+    cost_price_paise: i64,
+    gst_rate_bps: i64,
+) -> Result<(i64, i64, i64), PosApiError> {
+    if cost_price_paise < 0 {
+        return Err(err_code(
+            PosApiErrorCode::InvalidAmount,
+            "cost_price_paise must not be negative",
+        ));
+    }
+    if !GST_RATES_BPS.contains(&gst_rate_bps) {
+        return Err(err_code(
+            PosApiErrorCode::InvalidGstRate,
+            "GST rate must be one of 0, 500, 1200, 1800, 2800 bps",
+        ));
+    }
+    let line_sub_f = (qty * cost_price_paise as f64).round();
+    if !line_sub_f.is_finite() || line_sub_f < 0.0 || line_sub_f > (i64::MAX as f64) {
+        return Err(err_code(
+            PosApiErrorCode::InvalidAmount,
+            "line subtotal exceeds representable paise",
+        ));
+    }
+    let line_sub = line_sub_f as i64;
+    let line_gst_i128 = ((line_sub as i128 * gst_rate_bps as i128) + 5_000) / 10_000;
+    if line_gst_i128 < 0 || line_gst_i128 > i64::MAX as i128 {
+        return Err(err_code(
+            PosApiErrorCode::InvalidAmount,
+            "line GST exceeds representable paise",
+        ));
+    }
+    let line_gst = line_gst_i128 as i64;
+    let line_total = line_sub.checked_add(line_gst).ok_or_else(|| {
+        err_code(
+            PosApiErrorCode::InvalidAmount,
+            "line total exceeds representable paise",
+        )
+    })?;
+    Ok((line_sub, line_gst, line_total))
+}
+
+async fn supplier_list_core(state: &DbState) -> PosResult<Vec<Supplier>> {
+    let rows: Result<Vec<(String, String, Option<String>, Option<String>, i64, String, String)>, sqlx::Error> =
+        sqlx::query_as(
+            "SELECT id, name, phone, gstin, credit_balance_paise, updated_at, device_id \
+             FROM suppliers ORDER BY name ASC, id ASC",
+        )
+        .fetch_all(&state.pool_snapshot().await)
+        .await;
+    match rows {
+        Ok(list) => PosResult::ok(
+            list.into_iter()
+                .map(|(id, name, phone, gstin, credit_balance_paise, updated_at, device_id)| Supplier {
+                    id,
+                    name,
+                    phone,
+                    gstin,
+                    credit_balance_paise,
+                    updated_at,
+                    device_id,
+                })
+                .collect(),
+        ),
+        Err(e) => db_err(e),
+    }
+}
+
+async fn supplier_add_core(state: &DbState, input: NewSupplier) -> PosResult<Supplier> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "Supplier name is required");
+    }
+    let supplier = Supplier {
+        id: new_id(),
+        name,
+        phone: input.phone.and_then(|p| {
+            let t = p.trim().to_string();
+            if t.is_empty() { None } else { Some(t) }
+        }),
+        gstin: input.gstin.and_then(|g| {
+            let t = g.trim().to_string();
+            if t.is_empty() { None } else { Some(t) }
+        }),
+        credit_balance_paise: 0,
+        updated_at: now_iso(),
+        device_id: DEVICE_ID.to_string(),
+    };
+    let res = sqlx::query(
+        "INSERT INTO suppliers (id, name, phone, gstin, credit_balance_paise, updated_at, device_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&supplier.id)
+    .bind(&supplier.name)
+    .bind(&supplier.phone)
+    .bind(&supplier.gstin)
+    .bind(supplier.credit_balance_paise)
+    .bind(&supplier.updated_at)
+    .bind(&supplier.device_id)
+    .execute(&state.pool_snapshot().await)
+    .await;
+    match res {
+        Ok(_) => PosResult::ok(supplier),
+        Err(e) => db_err(e),
+    }
+}
+
+async fn supplier_dues_list_core(
+    state: &DbState,
+    supplier_id: String,
+) -> PosResult<Vec<SupplierDuesEntry>> {
+    let pool = state.pool_snapshot().await;
+    let count: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM suppliers WHERE id = ?")
+        .bind(&supplier_id)
+        .fetch_one(&pool)
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => return db_err(e),
+    };
+    if count == 0 {
+        return PosResult::err(PosApiErrorCode::NotFound, "Supplier not found");
+    }
+    let rows: Result<Vec<(String, String, i64, String, String, String)>, sqlx::Error> =
+        sqlx::query_as(
+            "SELECT id, supplier_id, amount_paise, kind, note, created_at \
+             FROM supplier_dues_khata WHERE supplier_id = ? ORDER BY created_at DESC, id DESC",
+        )
+        .bind(&supplier_id)
+        .fetch_all(&pool)
+        .await;
+    match rows {
+        Ok(list) => PosResult::ok(
+            list.into_iter()
+                .map(|(id, supplier_id, amount_paise, kind, note, created_at)| SupplierDuesEntry {
+                    id,
+                    supplier_id,
+                    amount_paise,
+                    kind,
+                    note,
+                    created_at,
+                })
+                .collect(),
+        ),
+        Err(e) => db_err(e),
+    }
+}
+
+async fn supplier_payment_record_core(
+    state: &DbState,
+    supplier_id: String,
+    amount_paise: i64,
+    note: Option<String>,
+) -> PosResult<SupplierDuesEntry> {
+    if amount_paise <= 0 {
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            "amount_paise must be greater than 0",
+        );
+    }
+    let pool = state.pool_snapshot().await;
+    let mut conn = match pool.acquire().await {
+        Ok(c) => c,
+        Err(e) => return db_err(e),
+    };
+    if let Err(e) = sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await {
+        return db_err(e);
+    }
+    let bal_row: Result<Option<i64>, sqlx::Error> =
+        sqlx::query_scalar("SELECT credit_balance_paise FROM suppliers WHERE id = ?")
+            .bind(&supplier_id)
+            .fetch_optional(&mut *conn)
+            .await;
+    let credit_balance = match bal_row {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return PosResult::err(PosApiErrorCode::NotFound, "Supplier not found");
+        }
+        Err(e) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+    };
+    if amount_paise > credit_balance {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return PosResult::err(
+            PosApiErrorCode::InsufficientDues,
+            "Payment exceeds outstanding supplier dues",
+        );
+    }
+    let now = now_iso();
+    let entry = SupplierDuesEntry {
+        id: new_id(),
+        supplier_id: supplier_id.clone(),
+        amount_paise,
+        kind: "payment".to_string(),
+        note: note.unwrap_or_default(),
+        created_at: now.clone(),
+    };
+    if let Err(e) = sqlx::query(
+        "UPDATE suppliers SET credit_balance_paise = credit_balance_paise - ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(amount_paise)
+    .bind(&now)
+    .bind(&supplier_id)
+    .execute(&mut *conn)
+    .await
+    {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return db_err(e);
+    }
+    if let Err(e) = sqlx::query(
+        "INSERT INTO supplier_dues_khata (id, supplier_id, amount_paise, kind, note, created_at, device_id) \
+         VALUES (?, ?, ?, 'payment', ?, ?, ?)",
+    )
+    .bind(&entry.id)
+    .bind(&entry.supplier_id)
+    .bind(entry.amount_paise)
+    .bind(&entry.note)
+    .bind(&entry.created_at)
+    .bind(DEVICE_ID)
+    .execute(&mut *conn)
+    .await
+    {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return db_err(e);
+    }
+    if let Err(e) = sqlx::query("COMMIT").execute(&mut *conn).await {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return db_err(e);
+    }
+    PosResult::ok(entry)
+}
+
+async fn purchase_order_create_core(
+    state: &DbState,
+    input: NewPurchaseOrder,
+) -> PosResult<PurchaseOrder> {
+    if input.items.is_empty() || input.items.len() > MAX_SUPPLIER_ITEMS {
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            "items must be non-empty and <= 500",
+        );
+    }
+    if let Some(e) = validate_idempotency_key(&input.idempotency_key) {
+        return PosResult::err(e.code, e.message);
+    }
+    let payload_val = serde_json::json!({
+        "supplier_id": input.supplier_id,
+        "items": input.items,
+    });
+    let payload_hash = canonical_sha256_hex(&payload_val);
+
+    let pool = state.pool_snapshot().await;
+    let mut conn = match pool.acquire().await {
+        Ok(c) => c,
+        Err(e) => return db_err(e),
+    };
+    if let Err(e) = sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await {
+        return db_err(e);
+    }
+
+    if let Some(ref key) = input.idempotency_key {
+        let existing: Result<Option<(String, String)>, sqlx::Error> = sqlx::query_as(
+            "SELECT payload_hash, reference_id FROM idempotency_keys WHERE domain = 'purchase_order' AND key = ?",
+        )
+        .bind(key)
+        .fetch_optional(&mut *conn)
+        .await;
+        match existing {
+            Ok(Some((stored_hash, ref_id))) => {
+                if stored_hash != payload_hash {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return PosResult::err(
+                        PosApiErrorCode::IdempotencyConflict,
+                        "idempotency_key reused with different payload",
+                    );
+                }
+                let po_row: Result<Option<(String, String, i64, i64, i64, Option<String>, String)>, sqlx::Error> =
+                    sqlx::query_as(
+                        "SELECT id, supplier_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at \
+                         FROM purchase_orders WHERE id = ?",
+                    )
+                    .bind(&ref_id)
+                    .fetch_optional(&mut *conn)
+                    .await;
+                let _ = sqlx::query("COMMIT").execute(&mut *conn).await;
+                return match po_row {
+                    Ok(Some((id, supplier_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at))) => {
+                        PosResult::ok(PurchaseOrder {
+                            id,
+                            supplier_id,
+                            subtotal_paise,
+                            gst_paise,
+                            total_paise,
+                            idempotency_key,
+                            created_at,
+                        })
+                    }
+                    Ok(None) => PosResult::err(PosApiErrorCode::NotFound, "Referenced purchase order not found"),
+                    Err(e) => db_err(e),
+                };
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return db_err(e);
+            }
+        }
+    }
+
+    let sup_exists: Result<i64, sqlx::Error> =
+        sqlx::query_scalar("SELECT COUNT(*) FROM suppliers WHERE id = ?")
+            .bind(&input.supplier_id)
+            .fetch_one(&mut *conn)
+            .await;
+    match sup_exists {
+        Ok(0) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return PosResult::err(PosApiErrorCode::NotFound, "Supplier not found");
+        }
+        Err(e) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+        Ok(_) => {}
+    }
+
+    struct ValidatedPoItem {
+        product_id: String,
+        sku: String,
+        batch_id: Option<String>,
+        qty: f64,
+        cost_price_paise: i64,
+        gst_rate_bps: i64,
+        line_total_paise: i64,
+    }
+    let mut validated: Vec<ValidatedPoItem> = Vec::with_capacity(input.items.len());
+    let mut subtotal_paise: i64 = 0;
+    let mut gst_paise: i64 = 0;
+    let mut pending_new_batches: std::collections::HashMap<String, i64> =
+        std::collections::HashMap::new();
+
+    for item in &input.items {
+        let prod_row: Result<Option<(String, String)>, sqlx::Error> =
+            sqlx::query_as("SELECT sku, unit FROM products WHERE id = ?")
+                .bind(&item.product_id)
+                .fetch_optional(&mut *conn)
+                .await;
+        let (sku, unit_str) = match prod_row {
+            Ok(Some(pair)) => pair,
+            Ok(None) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(PosApiErrorCode::NotFound, "Product not found");
+            }
+            Err(e) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return db_err(e);
+            }
+        };
+        if let Some(e) = validate_supplier_qty(item.qty, Unit::from_db(&unit_str)) {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return PosResult::err(e.code, e.message);
+        }
+        let (line_sub, line_gst, line_total) =
+            match compute_supplier_line_totals(item.qty, item.cost_price_paise, item.gst_rate_bps) {
+                Ok(t) => t,
+                Err(e) => {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return PosResult::err(e.code, e.message);
+                }
+            };
+        if let Some(ref bid) = item.batch_id {
+            let b_exists: Result<i64, sqlx::Error> = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM product_batches WHERE id = ? AND product_id = ?",
+            )
+            .bind(bid)
+            .bind(&item.product_id)
+            .fetch_one(&mut *conn)
+            .await;
+            match b_exists {
+                Ok(0) => {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return PosResult::err(PosApiErrorCode::NotFound, "Batch not found for product");
+                }
+                Err(e) => {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return db_err(e);
+                }
+                Ok(_) => {}
+            }
+        } else {
+            let existing_batches: i64 = match sqlx::query_scalar(
+                "SELECT COUNT(*) FROM product_batches WHERE product_id = ?",
+            )
+            .bind(&item.product_id)
+            .fetch_one(&mut *conn)
+            .await
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return db_err(e);
+                }
+            };
+            let entry = pending_new_batches
+                .entry(item.product_id.clone())
+                .or_insert(0);
+            if existing_batches + *entry >= MAX_BATCHES_PER_PRODUCT {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(
+                    PosApiErrorCode::InvalidAmount,
+                    "Maximum batches per product reached (100)",
+                );
+            }
+            *entry += 1;
+        }
+        subtotal_paise = match subtotal_paise.checked_add(line_sub) {
+            Some(v) => v,
+            None => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(PosApiErrorCode::InvalidAmount, "subtotal overflow");
+            }
+        };
+        gst_paise = match gst_paise.checked_add(line_gst) {
+            Some(v) => v,
+            None => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(PosApiErrorCode::InvalidAmount, "gst overflow");
+            }
+        };
+        validated.push(ValidatedPoItem {
+            product_id: item.product_id.clone(),
+            sku,
+            batch_id: item.batch_id.clone(),
+            qty: item.qty,
+            cost_price_paise: item.cost_price_paise,
+            gst_rate_bps: item.gst_rate_bps,
+            line_total_paise: line_total,
+        });
+    }
+
+    let total_paise = match subtotal_paise.checked_add(gst_paise) {
+        Some(v) => v,
+        None => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "total overflow");
+        }
+    };
+
+    let now = now_iso();
+    let po = PurchaseOrder {
+        id: new_id(),
+        supplier_id: input.supplier_id.clone(),
+        subtotal_paise,
+        gst_paise,
+        total_paise,
+        idempotency_key: input.idempotency_key.clone(),
+        created_at: now.clone(),
+    };
+
+    if let Err(e) = sqlx::query(
+        "INSERT INTO purchase_orders (id, supplier_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at, device_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&po.id)
+    .bind(&po.supplier_id)
+    .bind(po.subtotal_paise)
+    .bind(po.gst_paise)
+    .bind(po.total_paise)
+    .bind(&po.idempotency_key)
+    .bind(&po.created_at)
+    .bind(DEVICE_ID)
+    .execute(&mut *conn)
+    .await
+    {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return db_err(e);
+    }
+
+    for item in validated {
+        let final_batch_id = if let Some(bid) = item.batch_id {
+            if let Err(e) = sqlx::query(
+                "UPDATE product_batches SET qty_remaining = qty_remaining + ?, qty_received = qty_received + ? WHERE id = ?",
+            )
+            .bind(item.qty)
+            .bind(item.qty)
+            .bind(&bid)
+            .execute(&mut *conn)
+            .await
+            {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return db_err(e);
+            }
+            bid
+        } else {
+            let mut seq: i64 = match sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM product_batches WHERE product_id = ?",
+            )
+            .bind(&item.product_id)
+            .fetch_one(&mut *conn)
+            .await
+            {
+                Ok(c) => c + 1,
+                Err(e) => {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return db_err(e);
+                }
+            };
+            let batch_code = loop {
+                let candidate = generate_batch_code(&item.sku, seq as u32);
+                let taken: i64 = match sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM product_batches WHERE batch_code = ?",
+                )
+                .bind(&candidate)
+                .fetch_one(&mut *conn)
+                .await
+                {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                        return db_err(e);
+                    }
+                };
+                if taken == 0 {
+                    break candidate;
+                }
+                seq += 1;
+            };
+            let bid = new_id();
+            if let Err(e) = sqlx::query(
+                "INSERT INTO product_batches (id, product_id, batch_code, cost_price_paise, qty_received, qty_remaining, expiry_date, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
+            )
+            .bind(&bid)
+            .bind(&item.product_id)
+            .bind(&batch_code)
+            .bind(item.cost_price_paise)
+            .bind(item.qty)
+            .bind(item.qty)
+            .bind(&now)
+            .execute(&mut *conn)
+            .await
+            {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return db_err(e);
+            }
+            bid
+        };
+
+        if let Err(e) = sqlx::query(
+            "UPDATE products SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(item.qty)
+        .bind(&now)
+        .bind(&item.product_id)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+
+        if let Err(e) = sqlx::query(
+            "INSERT INTO purchase_order_items (id, purchase_order_id, product_id, batch_id, qty, cost_price_paise, gst_rate_bps, line_total_paise) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(new_id())
+        .bind(&po.id)
+        .bind(&item.product_id)
+        .bind(&final_batch_id)
+        .bind(item.qty)
+        .bind(item.cost_price_paise)
+        .bind(item.gst_rate_bps)
+        .bind(item.line_total_paise)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+
+        if let Err(e) = sqlx::query(
+            "INSERT INTO stock_ledger (id, product_id, delta_qty, kind, ref_id, created_at, device_id) \
+             VALUES (?, ?, ?, 'purchase', ?, ?, ?)",
+        )
+        .bind(new_id())
+        .bind(&item.product_id)
+        .bind(item.qty)
+        .bind(&po.id)
+        .bind(&now)
+        .bind(DEVICE_ID)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+    }
+
+    if let Err(e) = sqlx::query(
+        "UPDATE suppliers SET credit_balance_paise = credit_balance_paise + ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(po.total_paise)
+    .bind(&now)
+    .bind(&po.supplier_id)
+    .execute(&mut *conn)
+    .await
+    {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return db_err(e);
+    }
+
+    if po.total_paise > 0 {
+        if let Err(e) = sqlx::query(
+            "INSERT INTO supplier_dues_khata (id, supplier_id, amount_paise, kind, note, created_at, device_id) \
+             VALUES (?, ?, ?, 'charge', ?, ?, ?)",
+        )
+        .bind(new_id())
+        .bind(&po.supplier_id)
+        .bind(po.total_paise)
+        .bind(format!("PO {}", po.id))
+        .bind(&now)
+        .bind(DEVICE_ID)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+    }
+
+    if let Some(ref key) = po.idempotency_key {
+        if let Err(e) = sqlx::query(
+            "INSERT INTO idempotency_keys (domain, key, payload_hash, reference_id, created_at) \
+             VALUES ('purchase_order', ?, ?, ?, ?)",
+        )
+        .bind(key)
+        .bind(&payload_hash)
+        .bind(&po.id)
+        .bind(&now)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+    }
+
+    if let Err(e) = sqlx::query("COMMIT").execute(&mut *conn).await {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return db_err(e);
+    }
+    PosResult::ok(po)
+}
+
+async fn purchase_order_list_core(state: &DbState) -> PosResult<Vec<PurchaseOrder>> {
+    let rows: Result<Vec<(String, String, i64, i64, i64, Option<String>, String)>, sqlx::Error> =
+        sqlx::query_as(
+            "SELECT id, supplier_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at \
+             FROM purchase_orders ORDER BY created_at DESC, id DESC",
+        )
+        .fetch_all(&state.pool_snapshot().await)
+        .await;
+    match rows {
+        Ok(list) => PosResult::ok(
+            list.into_iter()
+                .map(|(id, supplier_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at)| {
+                    PurchaseOrder {
+                        id,
+                        supplier_id,
+                        subtotal_paise,
+                        gst_paise,
+                        total_paise,
+                        idempotency_key,
+                        created_at,
+                    }
+                })
+                .collect(),
+        ),
+        Err(e) => db_err(e),
+    }
+}
+
+async fn debit_note_create_core(
+    state: &DbState,
+    input: NewDebitNote,
+) -> PosResult<DebitNote> {
+    if input.items.is_empty() || input.items.len() > MAX_SUPPLIER_ITEMS {
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            "items must be non-empty and <= 500",
+        );
+    }
+    if let Some(e) = validate_idempotency_key(&input.idempotency_key) {
+        return PosResult::err(e.code, e.message);
+    }
+    let payload_val = serde_json::json!({
+        "supplier_id": input.supplier_id,
+        "purchase_order_id": input.purchase_order_id,
+        "items": input.items,
+    });
+    let payload_hash = canonical_sha256_hex(&payload_val);
+
+    let pool = state.pool_snapshot().await;
+    let mut conn = match pool.acquire().await {
+        Ok(c) => c,
+        Err(e) => return db_err(e),
+    };
+    if let Err(e) = sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await {
+        return db_err(e);
+    }
+
+    if let Some(ref key) = input.idempotency_key {
+        let existing: Result<Option<(String, String)>, sqlx::Error> = sqlx::query_as(
+            "SELECT payload_hash, reference_id FROM idempotency_keys WHERE domain = 'debit_note' AND key = ?",
+        )
+        .bind(key)
+        .fetch_optional(&mut *conn)
+        .await;
+        match existing {
+            Ok(Some((stored_hash, ref_id))) => {
+                if stored_hash != payload_hash {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return PosResult::err(
+                        PosApiErrorCode::IdempotencyConflict,
+                        "idempotency_key reused with different payload",
+                    );
+                }
+                let dn_row: Result<Option<(String, String, Option<String>, i64, i64, i64, Option<String>, String)>, sqlx::Error> =
+                    sqlx::query_as(
+                        "SELECT id, supplier_id, purchase_order_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at \
+                         FROM debit_notes WHERE id = ?",
+                    )
+                    .bind(&ref_id)
+                    .fetch_optional(&mut *conn)
+                    .await;
+                let _ = sqlx::query("COMMIT").execute(&mut *conn).await;
+                return match dn_row {
+                    Ok(Some((id, supplier_id, purchase_order_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at))) => {
+                        PosResult::ok(DebitNote {
+                            id,
+                            supplier_id,
+                            purchase_order_id,
+                            subtotal_paise,
+                            gst_paise,
+                            total_paise,
+                            idempotency_key,
+                            created_at,
+                        })
+                    }
+                    Ok(None) => PosResult::err(PosApiErrorCode::NotFound, "Referenced debit note not found"),
+                    Err(e) => db_err(e),
+                };
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return db_err(e);
+            }
+        }
+    }
+
+    let sup_bal: Result<Option<i64>, sqlx::Error> =
+        sqlx::query_scalar("SELECT credit_balance_paise FROM suppliers WHERE id = ?")
+            .bind(&input.supplier_id)
+            .fetch_optional(&mut *conn)
+            .await;
+    let credit_balance_paise = match sup_bal {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return PosResult::err(PosApiErrorCode::NotFound, "Supplier not found");
+        }
+        Err(e) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+    };
+
+    if let Some(ref po_id) = input.purchase_order_id {
+        let po_sup: Result<Option<String>, sqlx::Error> =
+            sqlx::query_scalar("SELECT supplier_id FROM purchase_orders WHERE id = ?")
+                .bind(po_id)
+                .fetch_optional(&mut *conn)
+                .await;
+        match po_sup {
+            Ok(Some(sid)) if sid == input.supplier_id => {}
+            Ok(_) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(
+                    PosApiErrorCode::NotFound,
+                    "Purchase order not found for supplier",
+                );
+            }
+            Err(e) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return db_err(e);
+            }
+        }
+    }
+
+    struct ValidatedDnItem {
+        product_id: String,
+        batch_id: String,
+        qty: f64,
+        cost_price_paise: i64,
+        gst_rate_bps: i64,
+        line_total_paise: i64,
+    }
+    let mut validated: Vec<ValidatedDnItem> = Vec::with_capacity(input.items.len());
+    let mut subtotal_paise: i64 = 0;
+    let mut gst_paise: i64 = 0;
+    let mut batch_deductions: std::collections::HashMap<String, f64> =
+        std::collections::HashMap::new();
+
+    for item in &input.items {
+        let unit_opt: Result<Option<String>, sqlx::Error> =
+            sqlx::query_scalar("SELECT unit FROM products WHERE id = ?")
+                .bind(&item.product_id)
+                .fetch_optional(&mut *conn)
+                .await;
+        let unit_str = match unit_opt {
+            Ok(Some(u)) => u,
+            Ok(None) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(PosApiErrorCode::NotFound, "Product not found");
+            }
+            Err(e) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return db_err(e);
+            }
+        };
+        if let Some(e) = validate_supplier_qty(item.qty, Unit::from_db(&unit_str)) {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return PosResult::err(e.code, e.message);
+        }
+        let (line_sub, line_gst, line_total) =
+            match compute_supplier_line_totals(item.qty, item.cost_price_paise, item.gst_rate_bps) {
+                Ok(t) => t,
+                Err(e) => {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return PosResult::err(e.code, e.message);
+                }
+            };
+        let qty_rem_opt: Result<Option<f64>, sqlx::Error> = sqlx::query_scalar(
+            "SELECT qty_remaining FROM product_batches WHERE id = ? AND product_id = ?",
+        )
+        .bind(&item.batch_id)
+        .bind(&item.product_id)
+        .fetch_optional(&mut *conn)
+        .await;
+        let qty_remaining = match qty_rem_opt {
+            Ok(Some(q)) => q,
+            Ok(None) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(PosApiErrorCode::NotFound, "Batch not found for product");
+            }
+            Err(e) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return db_err(e);
+            }
+        };
+        let total_deduct = batch_deductions
+            .entry(item.batch_id.clone())
+            .or_insert(0.0);
+        *total_deduct += item.qty;
+        if *total_deduct > qty_remaining {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return PosResult::err(
+                PosApiErrorCode::InsufficientStock,
+                "Return qty exceeds batch qty_remaining",
+            );
+        }
+        subtotal_paise = match subtotal_paise.checked_add(line_sub) {
+            Some(v) => v,
+            None => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(PosApiErrorCode::InvalidAmount, "subtotal overflow");
+            }
+        };
+        gst_paise = match gst_paise.checked_add(line_gst) {
+            Some(v) => v,
+            None => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(PosApiErrorCode::InvalidAmount, "gst overflow");
+            }
+        };
+        validated.push(ValidatedDnItem {
+            product_id: item.product_id.clone(),
+            batch_id: item.batch_id.clone(),
+            qty: item.qty,
+            cost_price_paise: item.cost_price_paise,
+            gst_rate_bps: item.gst_rate_bps,
+            line_total_paise: line_total,
+        });
+    }
+
+    let total_paise = match subtotal_paise.checked_add(gst_paise) {
+        Some(v) => v,
+        None => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "total overflow");
+        }
+    };
+    if total_paise > credit_balance_paise {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return PosResult::err(
+            PosApiErrorCode::InsufficientDues,
+            "Debit note exceeds supplier outstanding dues",
+        );
+    }
+
+    let now = now_iso();
+    let dn = DebitNote {
+        id: new_id(),
+        supplier_id: input.supplier_id.clone(),
+        purchase_order_id: input.purchase_order_id.clone(),
+        subtotal_paise,
+        gst_paise,
+        total_paise,
+        idempotency_key: input.idempotency_key.clone(),
+        created_at: now.clone(),
+    };
+
+    if let Err(e) = sqlx::query(
+        "INSERT INTO debit_notes (id, supplier_id, purchase_order_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at, device_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&dn.id)
+    .bind(&dn.supplier_id)
+    .bind(&dn.purchase_order_id)
+    .bind(dn.subtotal_paise)
+    .bind(dn.gst_paise)
+    .bind(dn.total_paise)
+    .bind(&dn.idempotency_key)
+    .bind(&dn.created_at)
+    .bind(DEVICE_ID)
+    .execute(&mut *conn)
+    .await
+    {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return db_err(e);
+    }
+
+    for item in validated {
+        if let Err(e) = sqlx::query(
+            "UPDATE product_batches SET qty_remaining = qty_remaining - ? WHERE id = ?",
+        )
+        .bind(item.qty)
+        .bind(&item.batch_id)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+
+        if let Err(e) = sqlx::query(
+            "UPDATE products SET stock_qty = stock_qty - ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(item.qty)
+        .bind(&now)
+        .bind(&item.product_id)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+
+        if let Err(e) = sqlx::query(
+            "INSERT INTO debit_note_items (id, debit_note_id, product_id, batch_id, qty, cost_price_paise, gst_rate_bps, line_total_paise) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(new_id())
+        .bind(&dn.id)
+        .bind(&item.product_id)
+        .bind(&item.batch_id)
+        .bind(item.qty)
+        .bind(item.cost_price_paise)
+        .bind(item.gst_rate_bps)
+        .bind(item.line_total_paise)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+
+        if let Err(e) = sqlx::query(
+            "INSERT INTO stock_ledger (id, product_id, delta_qty, kind, ref_id, created_at, device_id) \
+             VALUES (?, ?, ?, 'return', ?, ?, ?)",
+        )
+        .bind(new_id())
+        .bind(&item.product_id)
+        .bind(-item.qty)
+        .bind(&dn.id)
+        .bind(&now)
+        .bind(DEVICE_ID)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+    }
+
+    if let Err(e) = sqlx::query(
+        "UPDATE suppliers SET credit_balance_paise = credit_balance_paise - ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(dn.total_paise)
+    .bind(&now)
+    .bind(&dn.supplier_id)
+    .execute(&mut *conn)
+    .await
+    {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return db_err(e);
+    }
+
+    if dn.total_paise > 0 {
+        if let Err(e) = sqlx::query(
+            "INSERT INTO supplier_dues_khata (id, supplier_id, amount_paise, kind, note, created_at, device_id) \
+             VALUES (?, ?, ?, 'payment', ?, ?, ?)",
+        )
+        .bind(new_id())
+        .bind(&dn.supplier_id)
+        .bind(dn.total_paise)
+        .bind(format!("DN {}", dn.id))
+        .bind(&now)
+        .bind(DEVICE_ID)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+    }
+
+    if let Some(ref key) = dn.idempotency_key {
+        if let Err(e) = sqlx::query(
+            "INSERT INTO idempotency_keys (domain, key, payload_hash, reference_id, created_at) \
+             VALUES ('debit_note', ?, ?, ?, ?)",
+        )
+        .bind(key)
+        .bind(&payload_hash)
+        .bind(&dn.id)
+        .bind(&now)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+    }
+
+    if let Err(e) = sqlx::query("COMMIT").execute(&mut *conn).await {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return db_err(e);
+    }
+    PosResult::ok(dn)
+}
+
+async fn debit_note_list_core(state: &DbState) -> PosResult<Vec<DebitNote>> {
+    let rows: Result<Vec<(String, String, Option<String>, i64, i64, i64, Option<String>, String)>, sqlx::Error> =
+        sqlx::query_as(
+            "SELECT id, supplier_id, purchase_order_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at \
+             FROM debit_notes ORDER BY created_at DESC, id DESC",
+        )
+        .fetch_all(&state.pool_snapshot().await)
+        .await;
+    match rows {
+        Ok(list) => PosResult::ok(
+            list.into_iter()
+                .map(|(id, supplier_id, purchase_order_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at)| {
+                    DebitNote {
+                        id,
+                        supplier_id,
+                        purchase_order_id,
+                        subtotal_paise,
+                        gst_paise,
+                        total_paise,
+                        idempotency_key,
+                        created_at,
+                    }
+                })
+                .collect(),
+        ),
+        Err(e) => db_err(e),
+    }
+}
+
+#[tauri::command]
+async fn supplier_list(app: tauri::AppHandle) -> Result<PosResult<Vec<Supplier>>, String> {
+    let state = app.state::<DbState>();
+    Ok(supplier_list_core(&state).await)
+}
+#[tauri::command]
+async fn supplier_add(
+    app: tauri::AppHandle,
+    input: NewSupplier,
+) -> Result<PosResult<Supplier>, String> {
+    let state = app.state::<DbState>();
+    Ok(supplier_add_core(&state, input).await)
+}
+#[tauri::command]
+async fn supplier_dues_list(
+    app: tauri::AppHandle,
+    supplier_id: String,
+) -> Result<PosResult<Vec<SupplierDuesEntry>>, String> {
+    let state = app.state::<DbState>();
+    Ok(supplier_dues_list_core(&state, supplier_id).await)
+}
+#[tauri::command]
+async fn supplier_payment_record(
+    app: tauri::AppHandle,
+    supplier_id: String,
+    amount_paise: i64,
+    note: Option<String>,
+) -> Result<PosResult<SupplierDuesEntry>, String> {
+    let state = app.state::<DbState>();
+    Ok(supplier_payment_record_core(&state, supplier_id, amount_paise, note).await)
+}
+#[tauri::command]
+async fn purchase_order_create(
+    app: tauri::AppHandle,
+    input: NewPurchaseOrder,
+) -> Result<PosResult<PurchaseOrder>, String> {
+    let state = app.state::<DbState>();
+    Ok(purchase_order_create_core(&state, input).await)
+}
+#[tauri::command]
+async fn purchase_order_list(
+    app: tauri::AppHandle,
+) -> Result<PosResult<Vec<PurchaseOrder>>, String> {
+    let state = app.state::<DbState>();
+    Ok(purchase_order_list_core(&state).await)
+}
+#[tauri::command]
+async fn debit_note_create(
+    app: tauri::AppHandle,
+    input: NewDebitNote,
+) -> Result<PosResult<DebitNote>, String> {
+    let state = app.state::<DbState>();
+    Ok(debit_note_create_core(&state, input).await)
+}
+#[tauri::command]
+async fn debit_note_list(app: tauri::AppHandle) -> Result<PosResult<Vec<DebitNote>>, String> {
+    let state = app.state::<DbState>();
+    Ok(debit_note_list_core(&state).await)
+}
+
 #[tauri::command]
 async fn stock_in(
     app: tauri::AppHandle,
@@ -4477,7 +5821,15 @@ pub fn run() {
             google_drive_restore_cmd,
             insights_summary,
             invoice_list,
-            invoice_get
+            invoice_get,
+            supplier_list,
+            supplier_add,
+            supplier_dues_list,
+            supplier_payment_record,
+            purchase_order_create,
+            purchase_order_list,
+            debit_note_create,
+            debit_note_list
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -4541,7 +5893,7 @@ mod tests {
     fn migrations_apply_with_pragmas_and_version_cap() {
         run(async {
             let state = init_db(&temp_db("mig")).await.expect("init_db");
-            assert_eq!(MAX_MIGRATION_VERSION, 5);
+            assert_eq!(MAX_MIGRATION_VERSION, 6);
             let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
                 .fetch_one(&state.pool_snapshot().await)
                 .await
@@ -4557,7 +5909,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(version <= MAX_MIGRATION_VERSION);
-            assert_eq!(version, 5);
+            assert_eq!(version, 6);
             let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != '_sqlx_migrations' ORDER BY name")
                 .fetch_all(&state.pool_snapshot().await).await.unwrap();
             assert_eq!(
@@ -4565,14 +5917,21 @@ mod tests {
                 vec![
                     "cart_items",
                     "customers",
+                    "debit_note_items",
+                    "debit_notes",
                     "held_bills",
+                    "idempotency_keys",
                     "invoice_items",
                     "invoices",
                     "khata_ledger",
                     "product_batches",
                     "products",
+                    "purchase_order_items",
+                    "purchase_orders",
                     "stock_ledger",
-                    "store_settings"
+                    "store_settings",
+                    "supplier_dues_khata",
+                    "suppliers"
                 ]
             );
             cleanup(&state).await;
@@ -6773,7 +8132,7 @@ mod tests {
             assert_eq!(empty, 0);
             let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
                 .fetch_one(&state.pool_snapshot().await).await.unwrap();
-            assert_eq!(version, 5);
+            assert_eq!(version, 6);
             cleanup(&state).await;
         });
     }
@@ -7097,6 +8456,438 @@ mod tests {
             assert!(bad.error.unwrap().message.contains("5242880"));
             let _ = std::fs::remove_dir_all(&dir);
             cleanup(&state).await;
+        });
+    }
+
+    // ---------- b-06 Khata-Supplier real-boundary :memory: SQLite tests ----------
+
+    async fn khata_supplier_mem_db() -> DbState {
+        let opts = SqliteConnectOptions::from_str("sqlite::memory:")
+            .expect("memory sqlite opts")
+            .foreign_keys(true);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(opts)
+            .await
+            .expect("connect :memory:");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("migrate :memory:");
+        DbState {
+            pool: std::sync::Arc::new(tokio::sync::RwLock::new(pool)),
+            db_path: PathBuf::from(":memory:"),
+        }
+    }
+
+    async fn khata_supplier_table_counts(pool: &SqlitePool) -> (i64, i64, i64, i64, i64, i64, i64, i64, i64) {
+        let q = |t: &str| {
+            let sql = format!("SELECT COUNT(*) FROM {t}");
+            async move { sqlx::query_scalar::<_, i64>(&sql).fetch_one(pool).await.unwrap() }
+        };
+        (
+            q("suppliers").await,
+            q("supplier_dues_khata").await,
+            q("purchase_orders").await,
+            q("purchase_order_items").await,
+            q("debit_notes").await,
+            q("debit_note_items").await,
+            q("product_batches").await,
+            q("stock_ledger").await,
+            q("idempotency_keys").await,
+        )
+    }
+
+    #[test]
+    fn khata_supplier_schema_constraints_and_fk_enforced() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys").fetch_one(&pool).await.unwrap();
+            assert_eq!(fk, 1);
+
+            // CHECK (credit_balance_paise >= 0)
+            let neg_sup = sqlx::query(
+                "INSERT INTO suppliers (id, name, credit_balance_paise, updated_at, device_id) VALUES ('s1', 'A', -1, '2026-01-01', 'd')"
+            ).execute(&pool).await;
+            assert!(neg_sup.is_err(), "negative credit_balance_paise must fail CHECK");
+
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Apex Wholesale".into(), phone: Some("9999999999".into()), gstin: None }).await);
+            assert_eq!(sup.credit_balance_paise, 0);
+
+            // CHECK (amount_paise > 0) and CHECK (kind IN ('charge','payment'))
+            let zero_due = sqlx::query(
+                "INSERT INTO supplier_dues_khata (id, supplier_id, amount_paise, kind, note, created_at, device_id) VALUES ('d1', ?, 0, 'charge', 'x', '2026-01-01', 'd')"
+            ).bind(&sup.id).execute(&pool).await;
+            assert!(zero_due.is_err(), "zero amount_paise must fail CHECK");
+            let bad_kind = sqlx::query(
+                "INSERT INTO supplier_dues_khata (id, supplier_id, amount_paise, kind, note, created_at, device_id) VALUES ('d2', ?, 100, 'refund', 'x', '2026-01-01', 'd')"
+            ).bind(&sup.id).execute(&pool).await;
+            assert!(bad_kind.is_err(), "invalid kind must fail CHECK");
+
+            // CHECK (total_paise = subtotal_paise + gst_paise)
+            let bad_po = sqlx::query(
+                "INSERT INTO purchase_orders (id, supplier_id, subtotal_paise, gst_paise, total_paise, created_at, device_id) VALUES ('po1', ?, 1000, 180, 1200, '2026-01-01', 'd')"
+            ).bind(&sup.id).execute(&pool).await;
+            assert!(bad_po.is_err(), "mismatched total_paise must fail CHECK");
+
+            // FK enforcement
+            let bad_fk = sqlx::query(
+                "INSERT INTO purchase_orders (id, supplier_id, subtotal_paise, gst_paise, total_paise, created_at, device_id) VALUES ('po2', 'nonexistent', 100, 0, 100, '2026-01-01', 'd')"
+            ).execute(&pool).await;
+            assert!(bad_fk.is_err(), "nonexistent supplier FK must fail");
+
+            // idempotency_keys domain CHECK + composite PK (domain, key)
+            let bad_dom = sqlx::query(
+                "INSERT INTO idempotency_keys (domain, key, payload_hash, reference_id, created_at) VALUES ('other', 'k1', 'h', 'r1', '2026-01-01')"
+            ).execute(&pool).await;
+            assert!(bad_dom.is_err(), "invalid idempotency domain must fail CHECK");
+            sqlx::query(
+                "INSERT INTO idempotency_keys (domain, key, payload_hash, reference_id, created_at) VALUES ('purchase_order', 'k1', 'h', 'r1', '2026-01-01')"
+            ).execute(&pool).await.unwrap();
+            let dup_pk = sqlx::query(
+                "INSERT INTO idempotency_keys (domain, key, payload_hash, reference_id, created_at) VALUES ('purchase_order', 'k1', 'h', 'r2', '2026-01-01')"
+            ).execute(&pool).await;
+            assert!(dup_pk.is_err(), "duplicate (domain, key) must fail PRIMARY KEY");
+        });
+    }
+
+    #[test]
+    fn khata_supplier_po_atomic_and_dues_and_stock_delta() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Factory A".into(), phone: None, gstin: Some("27AABCU9603R1ZM".into()) }).await);
+            let p_pcs = add_ok(&state, "SUP-PCS", 5000, 1200, 0.0).await;
+            let p_kg = unwrap(product_add_core(&state, NewProduct {
+                name: "Loose Dal".into(), sku: "SUP-KG".into(), unit: Unit::Kg,
+                unit_price_paise: 12000, mrp_paise: 13000, gst_rate_bps: 500,
+                stock_qty: 0.0, low_threshold: 1.0, cost_paise: 10000, barcode: None,
+            }).await);
+
+            let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(),
+                idempotency_key: Some("po-key-001".into()),
+                items: vec![
+                    NewPurchaseOrderItem { product_id: p_pcs.id.clone(), batch_id: None, qty: 10.0, cost_price_paise: 2500, gst_rate_bps: 1200 },
+                    NewPurchaseOrderItem { product_id: p_kg.id.clone(), batch_id: None, qty: 2.5, cost_price_paise: 10000, gst_rate_bps: 500 },
+                ],
+            }).await);
+
+            // Item 1: 10 * 2500 = 25000, gst 12% = 3000
+            // Item 2: 2.5 * 10000 = 25000, gst 5% = 1250
+            assert_eq!(po.subtotal_paise, 50000);
+            assert_eq!(po.gst_paise, 4250);
+            assert_eq!(po.total_paise, 54250);
+
+            let suppliers = unwrap(supplier_list_core(&state).await);
+            assert_eq!(suppliers.len(), 1);
+            assert_eq!(suppliers[0].credit_balance_paise, 54250);
+
+            let dues = unwrap(supplier_dues_list_core(&state, sup.id.clone()).await);
+            assert_eq!(dues.len(), 1);
+            assert_eq!(dues[0].kind, "charge");
+            assert_eq!(dues[0].amount_paise, 54250);
+
+            let ledger_sum_pcs: f64 = sqlx::query_scalar("SELECT SUM(delta_qty) FROM stock_ledger WHERE product_id = ? AND kind = 'purchase'")
+                .bind(&p_pcs.id).fetch_one(&pool).await.unwrap();
+            let batch_pcs: (f64, f64) = sqlx::query_as("SELECT qty_remaining, qty_received FROM product_batches WHERE product_id = ?")
+                .bind(&p_pcs.id).fetch_one(&pool).await.unwrap();
+            assert_eq!(ledger_sum_pcs, 10.0);
+            assert_eq!(batch_pcs.0, 10.0);
+            assert!(batch_pcs.0 <= batch_pcs.1);
+
+            let batch_kg: (f64, f64) = sqlx::query_as("SELECT qty_remaining, qty_received FROM product_batches WHERE product_id = ?")
+                .bind(&p_kg.id).fetch_one(&pool).await.unwrap();
+            assert_eq!(batch_kg.0, 2.5);
+            assert!(batch_kg.0 <= batch_kg.1);
+
+            let pos = unwrap(purchase_order_list_core(&state).await);
+            assert_eq!(pos.len(), 1);
+            assert_eq!(pos[0].id, po.id);
+        });
+    }
+
+    #[test]
+    fn khata_supplier_po_validation_bounds_and_rollback() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Factory B".into(), phone: None, gstin: None }).await);
+            let p = add_ok(&state, "SUP-VAL", 2000, 500, 0.0).await;
+            let before = khata_supplier_table_counts(&pool).await;
+
+            // 0 qty
+            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 0.0, cost_price_paise: 100, gst_rate_bps: 0 }],
+            }).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvalidQty);
+
+            // fractional qty for pcs
+            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.5, cost_price_paise: 100, gst_rate_bps: 0 }],
+            }).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvalidQty);
+
+            // > max_qty (1_000_000)
+            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1_000_001.0, cost_price_paise: 100, gst_rate_bps: 0 }],
+            }).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvalidQty);
+
+            // invalid gst_rate_bps
+            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 2.0, cost_price_paise: 100, gst_rate_bps: 700 }],
+            }).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvalidGstRate);
+
+            // negative cost_price_paise
+            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 2.0, cost_price_paise: -10, gst_rate_bps: 0 }],
+            }).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
+
+            // empty items & 501 items
+            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: None, items: vec![],
+            }).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
+
+            let too_many = (0..501).map(|_| NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 }).collect();
+            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: None, items: too_many,
+            }).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
+
+            // idempotency_key length bounds (0 and 129)
+            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: Some("".into()),
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 }],
+            }).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
+            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: Some("k".repeat(129)),
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 }],
+            }).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
+
+            // valid 1st item + invalid 2nd item => full rollback (0 delta across all 9 tables)
+            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: Some("rollback-key".into()),
+                items: vec![
+                    NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 1000, gst_rate_bps: 0 },
+                    NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: Some("missing-batch".into()), qty: 1.0, cost_price_paise: 1000, gst_rate_bps: 0 },
+                ],
+            }).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::NotFound);
+
+            let after = khata_supplier_table_counts(&pool).await;
+            assert_eq!(before, after, "rollback must produce 0 delta across all 9 tables");
+        });
+    }
+
+    #[test]
+    fn khata_supplier_payment_overpayment_rejected() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Factory Pay".into(), phone: None, gstin: None }).await);
+            let p = add_ok(&state, "SUP-PAY", 1000, 0, 0.0).await;
+            let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 2000, gst_rate_bps: 0 }],
+            }).await);
+            assert_eq!(po.total_paise, 10000);
+
+            // 0 and negative rejected
+            assert_eq!(errcode(&supplier_payment_record_core(&state, sup.id.clone(), 0, None).await), PosApiErrorCode::InvalidAmount);
+            assert_eq!(errcode(&supplier_payment_record_core(&state, sup.id.clone(), -500, None).await), PosApiErrorCode::InvalidAmount);
+
+            // Overpayment rejected
+            assert_eq!(errcode(&supplier_payment_record_core(&state, sup.id.clone(), 10001, None).await), PosApiErrorCode::InsufficientDues);
+            let s1 = unwrap(supplier_list_core(&state).await);
+            assert_eq!(s1[0].credit_balance_paise, 10000);
+
+            // Partial payment
+            let pay1 = unwrap(supplier_payment_record_core(&state, sup.id.clone(), 4000, Some("NEFT".into())).await);
+            assert_eq!(pay1.amount_paise, 4000);
+            assert_eq!(pay1.kind, "payment");
+            let s2 = unwrap(supplier_list_core(&state).await);
+            assert_eq!(s2[0].credit_balance_paise, 6000);
+
+            // Exact payoff
+            let _ = unwrap(supplier_payment_record_core(&state, sup.id.clone(), 6000, None).await);
+            let s3 = unwrap(supplier_list_core(&state).await);
+            assert_eq!(s3[0].credit_balance_paise, 0);
+
+            // Further payment rejected
+            assert_eq!(errcode(&supplier_payment_record_core(&state, sup.id.clone(), 1, None).await), PosApiErrorCode::InsufficientDues);
+        });
+    }
+
+    #[test]
+    fn khata_supplier_debit_note_atomic_overreturn_and_overdues() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup1 = unwrap(supplier_add_core(&state, NewSupplier { name: "Sup1".into(), phone: None, gstin: None }).await);
+            let sup2 = unwrap(supplier_add_core(&state, NewSupplier { name: "Sup2".into(), phone: None, gstin: None }).await);
+            let p = add_ok(&state, "SUP-DN", 5000, 1800, 0.0).await;
+
+            let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup1.id.clone(), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 10.0, cost_price_paise: 1000, gst_rate_bps: 1800 }],
+            }).await);
+            assert_eq!(po.total_paise, 11800);
+            let batch_id: String = sqlx::query_scalar("SELECT id FROM product_batches WHERE product_id = ?")
+                .bind(&p.id).fetch_one(&pool).await.unwrap();
+
+            // Wrong supplier PO reference => NotFound
+            let bad_po = debit_note_create_core(&state, NewDebitNote {
+                supplier_id: sup2.id.clone(), purchase_order_id: Some(po.id.clone()), idempotency_key: None,
+                items: vec![NewDebitNoteItem { product_id: p.id.clone(), batch_id: batch_id.clone(), qty: 1.0, cost_price_paise: 1000, gst_rate_bps: 1800 }],
+            }).await;
+            assert_eq!(errcode(&bad_po), PosApiErrorCode::NotFound);
+
+            let before = khata_supplier_table_counts(&pool).await;
+            // Over-return single line (11 > 10)
+            let r1 = debit_note_create_core(&state, NewDebitNote {
+                supplier_id: sup1.id.clone(), purchase_order_id: Some(po.id.clone()), idempotency_key: None,
+                items: vec![NewDebitNoteItem { product_id: p.id.clone(), batch_id: batch_id.clone(), qty: 11.0, cost_price_paise: 1000, gst_rate_bps: 1800 }],
+            }).await;
+            assert_eq!(errcode(&r1), PosApiErrorCode::InsufficientStock);
+
+            // Over-return split across two lines referencing same batch (6 + 5 = 11 > 10)
+            let r2 = debit_note_create_core(&state, NewDebitNote {
+                supplier_id: sup1.id.clone(), purchase_order_id: Some(po.id.clone()), idempotency_key: None,
+                items: vec![
+                    NewDebitNoteItem { product_id: p.id.clone(), batch_id: batch_id.clone(), qty: 6.0, cost_price_paise: 1000, gst_rate_bps: 1800 },
+                    NewDebitNoteItem { product_id: p.id.clone(), batch_id: batch_id.clone(), qty: 5.0, cost_price_paise: 1000, gst_rate_bps: 1800 },
+                ],
+            }).await;
+            assert_eq!(errcode(&r2), PosApiErrorCode::InsufficientStock);
+
+            // Exceeds supplier dues (return cost 2000 * 10 = 20000 > 11800)
+            let r3 = debit_note_create_core(&state, NewDebitNote {
+                supplier_id: sup1.id.clone(), purchase_order_id: Some(po.id.clone()), idempotency_key: None,
+                items: vec![NewDebitNoteItem { product_id: p.id.clone(), batch_id: batch_id.clone(), qty: 10.0, cost_price_paise: 2000, gst_rate_bps: 0 }],
+            }).await;
+            assert_eq!(errcode(&r3), PosApiErrorCode::InsufficientDues);
+            assert_eq!(before, khata_supplier_table_counts(&pool).await);
+
+            // Valid debit note for 3 faulty items
+            let dn = unwrap(debit_note_create_core(&state, NewDebitNote {
+                supplier_id: sup1.id.clone(), purchase_order_id: Some(po.id.clone()), idempotency_key: Some("dn-001".into()),
+                items: vec![NewDebitNoteItem { product_id: p.id.clone(), batch_id: batch_id.clone(), qty: 3.0, cost_price_paise: 1000, gst_rate_bps: 1800 }],
+            }).await);
+            assert_eq!(dn.subtotal_paise, 3000);
+            assert_eq!(dn.gst_paise, 540);
+            assert_eq!(dn.total_paise, 3540);
+
+            let bal: i64 = sqlx::query_scalar("SELECT credit_balance_paise FROM suppliers WHERE id = ?")
+                .bind(&sup1.id).fetch_one(&pool).await.unwrap();
+            assert_eq!(bal, 11800 - 3540);
+            let rem: f64 = sqlx::query_scalar("SELECT qty_remaining FROM product_batches WHERE id = ?")
+                .bind(&batch_id).fetch_one(&pool).await.unwrap();
+            assert_eq!(rem, 7.0);
+            let net_ledger: f64 = sqlx::query_scalar("SELECT SUM(delta_qty) FROM stock_ledger WHERE product_id = ?")
+                .bind(&p.id).fetch_one(&pool).await.unwrap();
+            assert_eq!(net_ledger, 7.0);
+
+            let dns = unwrap(debit_note_list_core(&state).await);
+            assert_eq!(dns.len(), 1);
+            assert_eq!(dns[0].id, dn.id);
+        });
+    }
+
+    #[test]
+    fn khata_supplier_idempotency_replay_and_conflict() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Sup Idemp".into(), phone: None, gstin: None }).await);
+            let p = add_ok(&state, "SUP-IDM", 1000, 0, 0.0).await;
+
+            let req = NewPurchaseOrder {
+                supplier_id: sup.id.clone(),
+                idempotency_key: Some("shared-key".into()),
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 4.0, cost_price_paise: 1000, gst_rate_bps: 0 }],
+            };
+            let po1 = unwrap(purchase_order_create_core(&state, req.clone()).await);
+            let po2 = unwrap(purchase_order_create_core(&state, req).await);
+            assert_eq!(po1.id, po2.id);
+            let po_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM purchase_orders").fetch_one(&pool).await.unwrap();
+            assert_eq!(po_count, 1);
+
+            let diff_po = NewPurchaseOrder {
+                supplier_id: sup.id.clone(),
+                idempotency_key: Some("shared-key".into()),
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 1000, gst_rate_bps: 0 }],
+            };
+            assert_eq!(errcode(&purchase_order_create_core(&state, diff_po).await), PosApiErrorCode::IdempotencyConflict);
+
+            // Same key string works independently in debit_note domain
+            let batch_id: String = sqlx::query_scalar("SELECT id FROM product_batches WHERE product_id = ?")
+                .bind(&p.id).fetch_one(&pool).await.unwrap();
+            let dn_req = NewDebitNote {
+                supplier_id: sup.id.clone(),
+                purchase_order_id: Some(po1.id.clone()),
+                idempotency_key: Some("shared-key".into()),
+                items: vec![NewDebitNoteItem { product_id: p.id.clone(), batch_id: batch_id.clone(), qty: 1.0, cost_price_paise: 1000, gst_rate_bps: 0 }],
+            };
+            let dn1 = unwrap(debit_note_create_core(&state, dn_req.clone()).await);
+            let dn2 = unwrap(debit_note_create_core(&state, dn_req).await);
+            assert_eq!(dn1.id, dn2.id);
+
+            let diff_dn = NewDebitNote {
+                supplier_id: sup.id.clone(),
+                purchase_order_id: Some(po1.id.clone()),
+                idempotency_key: Some("shared-key".into()),
+                items: vec![NewDebitNoteItem { product_id: p.id.clone(), batch_id, qty: 2.0, cost_price_paise: 1000, gst_rate_bps: 0 }],
+            };
+            assert_eq!(errcode(&debit_note_create_core(&state, diff_dn).await), PosApiErrorCode::IdempotencyConflict);
+            let bal: i64 = sqlx::query_scalar("SELECT credit_balance_paise FROM suppliers WHERE id = ?")
+                .bind(&sup.id).fetch_one(&pool).await.unwrap();
+            assert_eq!(bal, 3000);
+        });
+    }
+
+    #[test]
+    fn khata_supplier_max_batches_per_product_enforced() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Sup Batch".into(), phone: None, gstin: None }).await);
+            let p = add_ok(&state, "SUP-MAXB", 1000, 0, 0.0).await;
+            let mut last_batch_id = String::new();
+            for i in 1..=MAX_BATCHES_PER_PRODUCT {
+                let bid = new_id();
+                sqlx::query(
+                    "INSERT INTO product_batches (id, product_id, batch_code, cost_price_paise, qty_received, qty_remaining, expiry_date, created_at) \
+                     VALUES (?, ?, ?, 500, 1.0, 1.0, NULL, '2026-01-01')"
+                )
+                .bind(&bid).bind(&p.id).bind(generate_batch_code(&p.sku, i as u32))
+                .execute(&pool).await.unwrap();
+                last_batch_id = bid;
+            }
+            let before = khata_supplier_table_counts(&pool).await;
+            let over = purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 500, gst_rate_bps: 0 }],
+            }).await;
+            assert_eq!(errcode(&over), PosApiErrorCode::InvalidAmount);
+            assert_eq!(before, khata_supplier_table_counts(&pool).await);
+
+            // Adding to an existing batch still succeeds
+            let ok_existing = unwrap(purchase_order_create_core(&state, NewPurchaseOrder {
+                supplier_id: sup.id.clone(), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: Some(last_batch_id), qty: 2.0, cost_price_paise: 500, gst_rate_bps: 0 }],
+            }).await);
+            assert_eq!(ok_existing.total_paise, 1000);
         });
     }
 }
