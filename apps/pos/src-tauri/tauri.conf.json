@@ -4,10 +4,10 @@
   "version": "0.1.0",
   "identifier": "com.halkhata.pos",
   "plugins": {
-    "sharekit": {},
+    "sharekit": null,
     "opener": {},
-    "fs": {},
-    "barcode-scanner": {}
+    "fs": null,
+    "barcode-scanner": null
   },
   "build": {
     "frontendDist": "../dist",
