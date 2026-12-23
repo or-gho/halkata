@@ -1,6 +1,6 @@
 ---
 batch_id: "b-07"
-status: "READY"
+status: "DONE"
 rule_precedence: ["Locked Spec Invariants", "Compiler/Type Signatures", "Local Domain Skill", "Global AGENTS.md"]
 scout_digest: ".agent/plan/b-07-scout.md"
 referenced_skills: [".agent/skill/pos-ui-astryx/SKILL.md"]
@@ -230,4 +230,4 @@ export type PosApiErrorCode =
 
 ---
 
-**Status:** READY — Spec factored into execution tasks. Goldfish Round 2 PASS; ready for Worker.
+**Status:** DONE — Worker verification passed: `just check` exit 0; build + `astryx doctor` pass 25/warn 0/fail 0; full Playwright 170 passed/4 skipped/0 failed (b07: 29 passed/1 skipped). D13/D6 customer creation BLOCKED to b-07b (no `PosApi.addCustomer`; Hard-Stop no signature changes) — UI fails closed inline. See Worker summary for other compat deviations.
