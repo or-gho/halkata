@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
-  "identifier": "mobile",
-  "description": "enables mobile-only permissions (barcode scanner camera)",
+  "identifier": "mobile-barcode",
+  "description": "Mobile barcode scanner camera permission",
   "windows": [
     "main"
   ],
