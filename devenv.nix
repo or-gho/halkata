@@ -33,6 +33,7 @@ in
   packages = with pkgs; [
     just
     pkg-config
+    systemd
     sqlx-cli
     cargo-tauri
     webkitgtk_4_1
