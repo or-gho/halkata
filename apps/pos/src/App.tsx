@@ -167,26 +167,6 @@ function sortCustomers(list: Customer[]): Customer[] {
     return a.name.localeCompare(b.name);
   });
 }
-// Customer creation is BLOCKED in b-07 (no PosApi.addCustomer exists and adding
-// one is a Hard-Stop signature change deferred to b-07b). Fail closed inline:
-// validate bounds, then only call the method if a future adapter provides it.
-async function tryAddCustomer(
-  api: PosApi,
-  name: string,
-  phone: string,
-): Promise<{ ok: true; customer: Customer } | { ok: false; error: string }> {
-  const trimmedName = name.trim().slice(0, 80);
-  if (name.trim() === "") return { ok: false, error: "Enter customer name" };
-  if (name.trim().length > 80) return { ok: false, error: "Name too long" };
-  const digits = phone.replace(/\D/g, "").slice(0, 15);
-  if (phone.trim() !== "" && digits.length < 10) return { ok: false, error: "Invalid phone" };
-  const maybeAdd = (api as unknown as { addCustomer?: unknown }).addCustomer;
-  if (typeof maybeAdd !== "function") return { ok: false, error: "Customer creation is not available yet" };
-  const res = await (maybeAdd as (n: string, p: string) => Promise<Result<Customer>>).call(api, trimmedName, digits);
-  if (!res.ok) return { ok: false, error: res.error.message };
-  return { ok: true, customer: res.value };
-}
-
 // Product image sources: data URLs (mock/web) pass through; absolute Tauri
 // paths load via the assetProtocol scope ($APPDATA/product_images/**).
 function productImageSrc(product: Product): string | undefined {
@@ -470,6 +450,7 @@ export function App() {
         onOpenSettings={() => { setCheckoutOpen(false); setSettingsOpen(true); }}
         isOpen={checkoutOpen} onOpenChange={setCheckoutOpen}
         onSuccess={(inv) => { setLastInvoice(inv); void refresh(); }}
+        refresh={refresh}
       />
       <StoreSettingsSheet
         api={api} settings={storeSettings}
@@ -607,6 +588,7 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
   const [printers, setPrinters] = useState<readonly PrinterInfo[]>([]);
   const [scannerTestValue, setScannerTestValue] = useState("");
   const [roundOffMode, setRoundOffMode] = useState<RoundOffMode>("customer");
+  const [invoicePrefix, setInvoicePrefix] = useState("");
   const { error, notice, setError, run } = useAction();
 
   // Rules of Hooks: unconditional, top-level call; `enabled` gates the listener.
@@ -624,6 +606,7 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
       setGstin(settings.gstin ?? "");
       setHardware(settings.hardware);
       setRoundOffMode(settings.roundOffMode ?? "customer");
+      setInvoicePrefix(settings.invoicePrefix);
       setError("");
     }
   }, [isOpen, settings, setError]);
@@ -650,6 +633,7 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
         <TextInput label="Phone" value={phone} onChange={(v) => setPhone(v)} />
         <TextInput label="Address" value={address} onChange={(v) => setAddress(v)} />
         <TextInput label="GSTIN" value={gstin} onChange={(v) => setGstin(v)} />
+        <TextInput label="Invoice Prefix" value={invoicePrefix} onChange={setInvoicePrefix} />
         <Selector label="Rounding mode" options={[
           { value: "customer", label: "Customer-Favored" },
           { value: "shop", label: "Shop-Favored" },
@@ -729,7 +713,7 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
         </Section>
         <Button label="Save settings" variant="primary" size="lg" onClick={async () => {
           const res = await run(() => api.updateStoreSettings({
-            shopName, upiId: upiId.trim(), phone: phone.trim(), address: address.trim(), gstin: gstin.trim(), hardware, roundOffMode,
+            shopName, upiId: upiId.trim(), phone: phone.trim(), address: address.trim(), gstin: gstin.trim(), hardware, roundOffMode, invoicePrefix,
           }), "Settings saved");
           if (res?.ok) { onSaved(); onOpenChange(false); }
         }} />
@@ -1034,10 +1018,11 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
   );
 }
 
-function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSettings, isOpen, onOpenChange, onSuccess }: {
+function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSettings, isOpen, onOpenChange, onSuccess, refresh }: {
   api: PosApi; products: Product[]; cart: CartItem[]; customers: Customer[]; storeSettings?: StoreSettings | null;
   onOpenSettings?: () => void;
   isOpen: boolean; onOpenChange: (open: boolean) => void; onSuccess: (inv: Invoice) => void;
+  refresh: () => Promise<void>;
 }) {
   const [mode, setMode] = useState<Invoice["paymentMode"]>("cash");
   // "__walkin__" is the explicit Walk-in sentinel; undefined = no selection yet.
@@ -1069,13 +1054,14 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
 
   const createCustomer = async () => {
     setAddCustomerError("");
-    const res = await tryAddCustomer(api, newCustomerName, newCustomerPhone);
-    if (!res.ok) { setAddCustomerError(res.error); return; }
-    setLocalCustomers((prev) => [...prev, res.customer]);
-    setCustomerSelection(res.customer.id);
+    const res = await api.addCustomer({ name: newCustomerName, phone: newCustomerPhone });
+    if (!res.ok) { setAddCustomerError(res.error.message); return; }
+    setLocalCustomers((prev) => [...prev, res.value]);
+    setCustomerSelection(res.value.id);
     setShowAddCustomer(false);
     setNewCustomerName("");
     setNewCustomerPhone("");
+    await refresh();
   };
 
   const confirm = async () => {
@@ -1635,8 +1621,8 @@ function CustomersScreen({ api, customers, refresh, isMobile }: {
 
   const createCustomer = async () => {
     setAddError("");
-    const res = await tryAddCustomer(api, newName, newPhone);
-    if (!res.ok) { setAddError(res.error); return; }
+    const res = await api.addCustomer({ name: newName, phone: newPhone });
+    if (!res.ok) { setAddError(res.error.message); return; }
     setShowAdd(false);
     setNewName("");
     setNewPhone("");

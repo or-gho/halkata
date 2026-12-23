@@ -15,7 +15,8 @@ pub mod printer;
 pub const MAX_HELD_BILLS: i64 = 3;
 pub const MAX_CART_ITEMS: i64 = 200;
 pub const MAX_PRODUCTS: i64 = 10000;
-pub const MAX_MIGRATION_VERSION: i64 = 6;
+pub const MAX_CUSTOMERS: i64 = 10000;
+pub const MAX_MIGRATION_VERSION: i64 = 7;
 pub const MAX_SUPPLIER_QTY: f64 = 1_000_000.0;
 pub const MAX_SUPPLIER_ITEMS: usize = 500;
 pub const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
@@ -57,6 +58,7 @@ pub enum PosApiErrorCode {
     MaxCartItems,
     MaxHeldBills,
     MaxProducts,
+    MaxCustomers,
     NotImplemented,
     PrinterNotConfigured,
     InsufficientDues,
@@ -394,13 +396,21 @@ pub struct HeldBill {
     pub customer_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Customer {
     pub id: String,
     pub name: String,
     pub phone: String,
     pub credit_balance_paise: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct NewCustomer {
+    pub name: String,
+    #[serde(default)]
+    pub phone: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -462,6 +472,8 @@ pub struct StoreSettings {
     pub address: Option<String>,
     pub gstin: Option<String>,
     pub updated_at: String,
+    #[serde(default = "default_invoice_prefix")]
+    pub invoice_prefix: String,
     // Hardware (b-04)
     pub printer_type: String,      // "none" | "bluetooth" | "usb"
     pub printer_name: String,
@@ -507,6 +519,12 @@ pub struct NewStoreSettings {
     pub clear_printer: Option<bool>, // clear printer settings to defaults
     #[serde(default)]
     pub clear_google_account: Option<bool>, // clear Google OAuth tokens
+    #[serde(default)]
+    pub invoice_prefix: Option<String>, // None = keep stored (partial merge, b-07b D4)
+}
+
+fn default_invoice_prefix() -> String {
+    "INV".to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1286,7 +1304,7 @@ pub async fn init_db(db_path: &Path) -> Result<DbState, String> {
 /// Idempotent column guard (spec D20): check `SELECT name FROM pragma_table_info('<table>')` before
 /// each `ALTER TABLE ... ADD COLUMN`; skip columns that already exist.
 async fn ensure_columns(pool: &SqlitePool) -> Result<(), String> {
-    let wanted: [(&str, &str, &str); 14] = [
+    let wanted: [(&str, &str, &str); 15] = [
         ("products", "image_path", "ALTER TABLE products ADD COLUMN image_path TEXT"),
         ("products", "barcode", "ALTER TABLE products ADD COLUMN barcode TEXT"),
         ("invoices", "invoice_no", "ALTER TABLE invoices ADD COLUMN invoice_no TEXT NOT NULL DEFAULT 'INV-0001'"),
@@ -1301,6 +1319,7 @@ async fn ensure_columns(pool: &SqlitePool) -> Result<(), String> {
         ("store_settings", "last_drive_backup_at", "ALTER TABLE store_settings ADD COLUMN last_drive_backup_at TEXT"),
         ("store_settings", "last_drive_backup_size_bytes", "ALTER TABLE store_settings ADD COLUMN last_drive_backup_size_bytes INTEGER"),
         ("store_settings", "google_client_id", "ALTER TABLE store_settings ADD COLUMN google_client_id TEXT"),
+        ("store_settings", "invoice_prefix", "ALTER TABLE store_settings ADD COLUMN invoice_prefix TEXT NOT NULL DEFAULT 'INV'"),
     ];
     for (table, column, ddl) in wanted {
         let names: Vec<String> = sqlx::query_scalar(&format!(
@@ -1670,6 +1689,75 @@ async fn customer_list_core(state: &DbState) -> PosResult<Vec<Customer>> {
         .await
     {
         Ok(rows) => PosResult::ok(rows.into_iter().map(Customer::from).collect()),
+        Err(e) => db_err(e),
+    }
+}
+
+/// §4.2 guards shared with MockPosApi: name trimmed 1..=80 code points;
+/// phone digits-only, empty -> "", else 10..=15 digits.
+fn normalize_new_customer(input: &NewCustomer) -> Result<(String, String), PosApiError> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err(err_code(PosApiErrorCode::InvalidAmount, "Customer name is required"));
+    }
+    if name.chars().count() > 80 {
+        return Err(err_code(PosApiErrorCode::InvalidAmount, "Customer name too long"));
+    }
+    let digits: String = input.phone.as_deref().unwrap_or("").chars().filter(|c| c.is_ascii_digit()).collect();
+    if !digits.is_empty() && !(10..=15).contains(&digits.len()) {
+        return Err(err_code(PosApiErrorCode::InvalidAmount, "Invalid phone"));
+    }
+    Ok((name, digits))
+}
+
+/// §4.2 prefix: trim -> uppercase; empty -> "INV"; else ^[A-Z0-9][A-Z0-9-]{0,15}$.
+fn normalize_invoice_prefix(raw: &str) -> Result<String, PosApiError> {
+    let upper = raw.trim().to_uppercase();
+    if upper.is_empty() {
+        return Ok(default_invoice_prefix());
+    }
+    let mut chars = upper.chars();
+    let first_ok = chars.next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false);
+    let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !first_ok || !rest_ok || upper.chars().count() > 16 {
+        return Err(err_code(PosApiErrorCode::InvalidAmount, "Invalid invoice prefix"));
+    }
+    Ok(upper)
+}
+
+async fn customer_add_core(state: &DbState, input: NewCustomer) -> PosResult<Customer> {
+    let (name, phone) = match normalize_new_customer(&input) {
+        Ok(v) => v,
+        Err(e) => return from_err(e),
+    };
+    let id = new_id();
+    let now = now_iso();
+    // Cap checked inside the same INSERT (atomic, no check-then-insert race).
+    let inserted = sqlx::query(
+        "INSERT INTO customers (id, name, phone, credit_balance_paise, updated_at, device_id) \
+         SELECT ?, ?, ?, 0, ?, ? WHERE (SELECT COUNT(*) FROM customers) < ?",
+    )
+    .bind(&id)
+    .bind(&name)
+    .bind(&phone)
+    .bind(&now)
+    .bind(DEVICE_ID)
+    .bind(MAX_CUSTOMERS)
+    .execute(&state.pool_snapshot().await)
+    .await;
+    match inserted {
+        Ok(r) if r.rows_affected() == 0 => {
+            return PosResult::err(PosApiErrorCode::MaxCustomers, "Maximum customers reached (10000)");
+        }
+        Ok(_) => {}
+        Err(e) => return db_err(e),
+    }
+    match sqlx::query_as::<_, CustomerRow>("SELECT * FROM customers WHERE id = ?")
+        .bind(&id)
+        .fetch_one(&state.pool_snapshot().await)
+        .await
+    {
+        Ok(row) => PosResult::ok(Customer::from(row)),
         Err(e) => db_err(e),
     }
 }
@@ -2271,7 +2359,17 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
             return tx_err(e);
         }
     };
-    let invoice_no = format!("INV-{:04}", invoice_count + 1);
+    // b-07b D6: prefix from persisted settings inside this transaction;
+    // sequence source (COUNT(*)+1) unchanged, prefix change never resets it.
+    let invoice_prefix = match fetch_store_settings(&mut *tx).await {
+        Ok(Some(s)) => {
+            let p = s.invoice_prefix.trim().to_uppercase();
+            if p.is_empty() { default_invoice_prefix() } else { p }
+        }
+        Ok(None) => default_invoice_prefix(),
+        Err(e) => { let _ = tx.rollback().await; return tx_err(e); }
+    };
+    let invoice_no = format!("{}-{:04}", invoice_prefix, invoice_count + 1);
     let r = sqlx::query("INSERT INTO invoices (id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(&invoice_id).bind(&invoice_no).bind(subtotal_paise).bind(gst_paise).bind(cgst_paise).bind(sgst_paise)
         .bind(total_paise).bind(round_off_paise).bind(discount_paise).bind(payment_mode.as_str())
@@ -2656,6 +2754,7 @@ async fn insights_list_core(state: &DbState) -> PosResult<Vec<StockInsight>> {
 struct StoreSettingsRow {
     id: String,
     shop_name: String,
+    invoice_prefix: String,
     upi_id: Option<String>,
     phone: Option<String>,
     address: Option<String>,
@@ -2679,6 +2778,7 @@ impl From<StoreSettingsRow> for StoreSettings {
         Self {
             id: r.id,
             shop_name: r.shop_name,
+            invoice_prefix: if r.invoice_prefix.trim().is_empty() { default_invoice_prefix() } else { r.invoice_prefix },
             upi_id: r.upi_id,
             phone: r.phone,
             address: r.address,
@@ -2704,7 +2804,7 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let row = sqlx::query_as::<_, StoreSettingsRow>(
-        "SELECT id, shop_name, upi_id, phone, address, gstin, updated_at, printer_type, printer_name, printer_address, paper_width_mm, auto_print, round_off_mode, google_email, google_refresh_token, google_client_id, last_drive_backup_at, last_drive_backup_size_bytes FROM store_settings WHERE id = '1'",
+        "SELECT id, shop_name, invoice_prefix, upi_id, phone, address, gstin, updated_at, printer_type, printer_name, printer_address, paper_width_mm, auto_print, round_off_mode, google_email, google_refresh_token, google_client_id, last_drive_backup_at, last_drive_backup_size_bytes FROM store_settings WHERE id = '1'",
     )
     .fetch_optional(exec)
     .await?;
@@ -2759,6 +2859,14 @@ async fn store_settings_update_core(
             return PosResult::err(PosApiErrorCode::InvalidAmount, "round_off_mode must be one of customer, shop, off");
         }
     }
+    // b-07b D4: validate/normalize prefix up front (settings unchanged on failure).
+    let normalized_prefix: Option<String> = match &input.invoice_prefix {
+        Some(raw) => match normalize_invoice_prefix(raw) {
+            Ok(p) => Some(p),
+            Err(e) => return from_err(e),
+        },
+        None => None,
+    };
     if let Some(addr) = &input.printer_address {
         if !addr.is_empty() && !printer::is_valid_printer_address(addr) {
             return PosResult::err(PosApiErrorCode::InvalidAmount, "printer_address is invalid");
@@ -2780,6 +2888,7 @@ async fn store_settings_update_core(
     let merged = StoreSettings {
         id: current.id.clone(),
         shop_name: input.shop_name.clone().unwrap_or_else(|| current.shop_name.clone()),
+        invoice_prefix: normalized_prefix.clone().unwrap_or_else(|| current.invoice_prefix.clone()),
         upi_id: nullable(&input.upi_id, &current.upi_id),
         phone: nullable(&input.phone, &current.phone),
         address: nullable(&input.address, &current.address),
@@ -2824,9 +2933,10 @@ async fn store_settings_update_core(
     }
     let auto_print_int = if merged.auto_print { 1 } else { 0 };
     let r = sqlx::query(
-        "UPDATE store_settings SET shop_name=?, upi_id=?, phone=?, address=?, gstin=?, updated_at=?, printer_type=?, printer_name=?, printer_address=?, paper_width_mm=?, auto_print=?, round_off_mode=?, google_email=?, google_refresh_token=?, google_client_id=? WHERE id='1'",
+        "UPDATE store_settings SET shop_name=?, invoice_prefix=?, upi_id=?, phone=?, address=?, gstin=?, updated_at=?, printer_type=?, printer_name=?, printer_address=?, paper_width_mm=?, auto_print=?, round_off_mode=?, google_email=?, google_refresh_token=?, google_client_id=? WHERE id='1'",
     )
     .bind(&merged.shop_name)
+    .bind(&merged.invoice_prefix)
     .bind(&merged.upi_id)
     .bind(&merged.phone)
     .bind(&merged.address)
@@ -3858,6 +3968,7 @@ async fn exchange_oauth_code(state: &DbState, client_id: &str, code: &str, verif
     let email = user_body.get("email").and_then(|v| v.as_str()).map(|s| s.to_string())
         .or_else(|| user_body.get("sub").and_then(|v| v.as_str()).map(|s| s.to_string()));
     let input = NewStoreSettings {
+        invoice_prefix: None,
         shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
         printer_type: None, printer_name: None, printer_address: None,
         paper_width_mm: None, auto_print: None, round_off_mode: None,
@@ -3987,6 +4098,7 @@ pub async fn google_drive_connect(state: &DbState, client_id: &str) -> PosResult
     // Persist the frontend-supplied client ID so later token refreshes do
     // not depend on process env vars.
     let persist = NewStoreSettings {
+        invoice_prefix: None,
         shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
         printer_type: None, printer_name: None, printer_address: None,
         paper_width_mm: None, auto_print: None, round_off_mode: None,
@@ -4031,6 +4143,7 @@ pub async fn google_drive_connect(state: &DbState, client_id: &str) -> PosResult
 
 pub async fn google_drive_disconnect(state: &DbState) -> PosResult<()> {
     let input = NewStoreSettings {
+        invoice_prefix: None,
         shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
         printer_type: None, printer_name: None, printer_address: None,
         paper_width_mm: None, auto_print: None, round_off_mode: None,
@@ -5497,6 +5610,14 @@ async fn customer_list(app: tauri::AppHandle) -> Result<PosResult<Vec<Customer>>
     Ok(customer_list_core(&state).await)
 }
 #[tauri::command]
+async fn customer_add(
+    app: tauri::AppHandle,
+    input: NewCustomer,
+) -> Result<PosResult<Customer>, String> {
+    let state = app.state::<DbState>();
+    Ok(customer_add_core(&state, input).await)
+}
+#[tauri::command]
 async fn payment_record(
     app: tauri::AppHandle,
     customer_id: String,
@@ -5786,6 +5907,7 @@ pub fn run() {
             product_get,
             stock_in,
             customer_list,
+            customer_add,
             payment_record,
             khata_list,
             cart_list,
@@ -5893,7 +6015,7 @@ mod tests {
     fn migrations_apply_with_pragmas_and_version_cap() {
         run(async {
             let state = init_db(&temp_db("mig")).await.expect("init_db");
-            assert_eq!(MAX_MIGRATION_VERSION, 6);
+            assert_eq!(MAX_MIGRATION_VERSION, 7);
             let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
                 .fetch_one(&state.pool_snapshot().await)
                 .await
@@ -5909,7 +6031,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(version <= MAX_MIGRATION_VERSION);
-            assert_eq!(version, 6);
+            assert_eq!(version, 7);
             let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != '_sqlx_migrations' ORDER BY name")
                 .fetch_all(&state.pool_snapshot().await).await.unwrap();
             assert_eq!(
@@ -5965,6 +6087,7 @@ mod tests {
                 store_settings_update_core(
                     &state,
                     NewStoreSettings {
+                        invoice_prefix: None,
                         shop_name: Some("My Kirana".into()),
                         upi_id: Some("shop@okicici".into()),
                         phone: None,
@@ -5995,6 +6118,7 @@ mod tests {
                     &store_settings_update_core(
                         &state,
                         NewStoreSettings {
+                            invoice_prefix: None,
                             shop_name: Some("".into()),
                             upi_id: None,
                             phone: None,
@@ -7161,6 +7285,7 @@ mod tests {
             let _ = unwrap(store_settings_get_core(&state).await);
             // (a) store_settings_update_core rejects invalid hardware values.
             let bad_type = store_settings_update_core(&state, NewStoreSettings {
+                invoice_prefix: None,
                 shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
                 printer_type: Some("wifi".into()), printer_name: None, printer_address: None,
                 paper_width_mm: None, auto_print: None,
@@ -7173,6 +7298,7 @@ mod tests {
             }).await;
             assert_eq!(errcode(&bad_type), PosApiErrorCode::InvalidAmount);
             let bad_width = store_settings_update_core(&state, NewStoreSettings {
+                invoice_prefix: None,
                 shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
                 printer_type: None, printer_name: None, printer_address: None,
                 paper_width_mm: Some(99), auto_print: None,
@@ -7187,6 +7313,7 @@ mod tests {
             // printer_address shell/flag injection + over-length (sanitized seam).
             for bad_addr in ["-dEvil", "queue; rm -rf /", "a".repeat(300).as_str(), "bad|pipe"] {
                 let bad = store_settings_update_core(&state, NewStoreSettings {
+                    invoice_prefix: None,
                     shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
                     printer_type: Some("usb".into()), printer_name: None,
                     printer_address: Some(bad_addr.to_string()),
@@ -7273,7 +7400,7 @@ mod tests {
     fn auto_print_payload_unwraps_to_print_result() {
         let mut settings = StoreSettings {
             id: "1".into(), shop_name: "S".into(), upi_id: None, phone: None, address: None,
-            gstin: None, updated_at: "t".into(), printer_type: "none".into(),
+            gstin: None, updated_at: "t".into(), invoice_prefix: "INV".into(), printer_type: "none".into(),
             printer_name: String::new(), printer_address: String::new(), paper_width_mm: 58, auto_print: true, round_off_mode: "customer".into(), google_email: None, google_refresh_token: None, google_client_id: None, last_drive_backup_at: None, last_drive_backup_size_bytes: None,
         };
         let p = auto_print_payload(&settings, PosResult::err(PosApiErrorCode::PrinterNotConfigured, "x"));
@@ -8132,7 +8259,7 @@ mod tests {
             assert_eq!(empty, 0);
             let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
                 .fetch_one(&state.pool_snapshot().await).await.unwrap();
-            assert_eq!(version, 6);
+            assert_eq!(version, 7);
             cleanup(&state).await;
         });
     }
@@ -8158,6 +8285,7 @@ mod tests {
             assert_eq!((inv.round_off_paise, inv.total_paise), (50, 1100));
             // persisted settings fallback (mode None, paise None)
             let upd = unwrap(store_settings_update_core(&state, NewStoreSettings {
+                invoice_prefix: None,
                 shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
                 printer_type: None, printer_name: None, printer_address: None, paper_width_mm: None,
                 auto_print: None, round_off_mode: Some("shop".into()),
@@ -8379,6 +8507,7 @@ mod tests {
             let state = init_db(&temp_db("b05-clear-printer")).await.expect("init_db");
             let _ = unwrap(store_settings_get_core(&state).await);
             let set = unwrap(store_settings_update_core(&state, NewStoreSettings {
+                invoice_prefix: None,
                 shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
                 printer_type: Some("usb".into()), printer_name: Some("P".into()), printer_address: Some("/dev/ttyUSB0".into()),
                 paper_width_mm: Some(80), auto_print: Some(true), round_off_mode: None,
@@ -8387,6 +8516,7 @@ mod tests {
             }).await);
             assert!(set.auto_print);
             let cleared = unwrap(store_settings_update_core(&state, NewStoreSettings {
+                invoice_prefix: None,
                 shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
                 printer_type: None, printer_name: None, printer_address: None,
                 paper_width_mm: None, auto_print: None, round_off_mode: None,
@@ -8888,6 +9018,182 @@ mod tests {
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: Some(last_batch_id), qty: 2.0, cost_price_paise: 500, gst_rate_bps: 0 }],
             }).await);
             assert_eq!(ok_existing.total_paise, 1000);
+        });
+    }
+
+    // ---------- b-07b customer creation + invoice prefix (real sqlx boundary) ----------
+
+    async fn checkout_cash_with_product(state: &DbState, prod_id: String) -> Invoice {
+        unwrap(cart_add_core(state, prod_id, 1.0, None).await);
+        unwrap(checkout_core(state, CheckoutInput {
+            payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
+            round_off_mode: Some("off".into()), customer_id: None,
+        }).await)
+    }
+
+    fn settings_with_prefix(prefix: Option<String>) -> NewStoreSettings {
+        NewStoreSettings {
+            shop_name: None, upi_id: None, phone: None, address: None, gstin: None,
+            printer_type: None, printer_name: None, printer_address: None,
+            paper_width_mm: None, auto_print: None, round_off_mode: None,
+            google_email: None, google_refresh_token: None, google_client_id: None,
+            clear_printer: None, clear_google_account: None,
+            invoice_prefix: prefix,
+        }
+    }
+
+    async fn customer_count(state: &DbState) -> i64 {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM customers")
+            .fetch_one(&state.pool_snapshot().await).await.unwrap()
+    }
+
+    #[test]
+    fn customer_add_core_success_guards_and_codepoint_count() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            assert_eq!(serde_json::to_string(&PosApiErrorCode::MaxCustomers).unwrap(), "\"max_customers\"");
+            let c = unwrap(customer_add_core(&state, NewCustomer { name: "Asha Rao".into(), phone: Some("9999999999".into()) }).await);
+            assert!(!c.id.is_empty());
+            assert_eq!(c.name, "Asha Rao");
+            assert_eq!(c.phone, "9999999999");
+            assert_eq!(c.credit_balance_paise, 0);
+            assert_eq!(customer_count(&state).await, 1);
+            let listed = unwrap(customer_list_core(&state).await);
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0], c);
+            // Duplicate (name, phone) allowed: distinct id.
+            let dup = unwrap(customer_add_core(&state, NewCustomer { name: "Asha Rao".into(), phone: Some("9999999999".into()) }).await);
+            assert_ne!(dup.id, c.id);
+            // Phone stripped to digits; None -> "".
+            let formatted = unwrap(customer_add_core(&state, NewCustomer { name: "Fmt Phone".into(), phone: Some("+91 99999-99999".into()) }).await);
+            assert_eq!(formatted.phone, "919999999999");
+            let nophone = unwrap(customer_add_core(&state, NewCustomer { name: "No Phone".into(), phone: None }).await);
+            assert_eq!(nophone.phone, "");
+            // "😀" x80 = 80 code points (160 UTF-16 units) is valid.
+            let emoji80 = "😀".repeat(80);
+            assert!(customer_add_core(&state, NewCustomer { name: emoji80, phone: None }).await.ok);
+            assert_eq!(customer_count(&state).await, 5);
+            // Guards: 0 rows written on each failure.
+            for bad in [
+                NewCustomer { name: "   ".into(), phone: None },
+                NewCustomer { name: "😀".repeat(81), phone: None },
+                NewCustomer { name: "Short Phone".into(), phone: Some("123456789".into()) },
+                NewCustomer { name: "Long Phone".into(), phone: Some("1234567890123456".into()) },
+            ] {
+                assert_eq!(errcode(&customer_add_core(&state, bad).await), PosApiErrorCode::InvalidAmount);
+                assert_eq!(customer_count(&state).await, 5);
+            }
+        });
+    }
+
+    #[test]
+    fn customer_add_at_cap_fails_max_customers() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            sqlx::query(
+                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 10000) \
+                 INSERT INTO customers (id, name, phone, credit_balance_paise, updated_at, device_id) \
+                 SELECT 'seed-' || x, 'Seed', '9000000000', 0, '2026-01-01T00:00:00Z', 'local-device' FROM cnt",
+            ).execute(&pool).await.expect("seed 10000 customers");
+            assert_eq!(customer_count(&state).await, MAX_CUSTOMERS);
+            let over = customer_add_core(&state, NewCustomer { name: "One Too Many".into(), phone: None }).await;
+            assert_eq!(errcode(&over), PosApiErrorCode::MaxCustomers);
+            assert_eq!(customer_count(&state).await, MAX_CUSTOMERS);
+        });
+    }
+
+    #[test]
+    fn invoice_prefix_settings_roundtrip_and_guards() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            // Uninitialized: seeded singleton defaults to INV.
+            assert_eq!(unwrap(store_settings_get_core(&state).await).invoice_prefix, "INV");
+            // Normalize: trim + uppercase.
+            let upd = unwrap(store_settings_update_core(&state, settings_with_prefix(Some(" bill ".into()))).await);
+            assert_eq!(upd.invoice_prefix, "BILL");
+            assert_eq!(unwrap(store_settings_get_core(&state).await).invoice_prefix, "BILL");
+            // None keeps stored value (partial merge).
+            let kept = unwrap(store_settings_update_core(&state, settings_with_prefix(None)).await);
+            assert_eq!(kept.invoice_prefix, "BILL");
+            // Some("")/whitespace -> INV.
+            assert_eq!(unwrap(store_settings_update_core(&state, settings_with_prefix(Some(String::new()))).await).invoice_prefix, "INV");
+            assert_eq!(unwrap(store_settings_update_core(&state, settings_with_prefix(Some("   ".into()))).await).invoice_prefix, "INV");
+            // Hyphenated 8-char and 16-char valid.
+            assert_eq!(unwrap(store_settings_update_core(&state, settings_with_prefix(Some("RK-STORE".into()))).await).invoice_prefix, "RK-STORE");
+            let p16 = "A".repeat(16);
+            assert_eq!(unwrap(store_settings_update_core(&state, settings_with_prefix(Some(p16))).await).invoice_prefix, "A".repeat(16));
+            assert_eq!(unwrap(store_settings_update_core(&state, settings_with_prefix(Some("RK-STORE".into()))).await).invoice_prefix, "RK-STORE");
+            // Invalid: 17 chars, bad charset, leading hyphen -> invalid_amount, settings unchanged.
+            for bad in ["A".repeat(17), "BAD_PREFIX!".to_string(), "-ABC".to_string()] {
+                let r = store_settings_update_core(&state, settings_with_prefix(Some(bad.clone()))).await;
+                assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount, "prefix={bad}");
+                assert_eq!(unwrap(store_settings_get_core(&state).await).invoice_prefix, "RK-STORE");
+            }
+        });
+    }
+
+    #[test]
+    fn invoice_prefix_checkout_sequence_not_reset() {
+        run(async {
+            let state = init_db(&temp_db("b07b-pfx")).await.expect("init_db");
+            let prod = add_ok(&state, "B07B-PFX", 1000, 0, 100.0).await;
+            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, "INV-0001");
+            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, "INV-0002");
+            unwrap(store_settings_update_core(&state, settings_with_prefix(Some("RK-STORE".into()))).await);
+            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, "RK-STORE-0003");
+            unwrap(store_settings_update_core(&state, settings_with_prefix(Some("INV".into()))).await);
+            // Prefix change must NOT reset the global sequence.
+            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, "INV-0004");
+        });
+    }
+
+    #[test]
+    fn invoice_prefix_checkout_seq_grows_past_9999() {
+        run(async {
+            let state = init_db(&temp_db("b07b-seq")).await.expect("init_db");
+            let pool = state.pool_snapshot().await;
+            sqlx::query(
+                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 9999) \
+                 INSERT INTO invoices (id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at, device_id) \
+                 SELECT 'seed-inv-' || x, 'INV-' || printf('%04d', x), 0, 0, 0, 0, 0, 0, 0, 'cash', NULL, '2026-01-01T00:00:00Z', 'local-device' FROM cnt",
+            ).execute(&pool).await.expect("seed 9999 invoices");
+            let prod = add_ok(&state, "B07B-SEQ", 1000, 0, 10.0).await;
+            unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
+            let inv = unwrap(checkout_core(&state, CheckoutInput {
+                payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
+                round_off_mode: Some("off".into()), customer_id: None,
+            }).await);
+            assert_eq!(inv.invoice_no, "INV-10000");
+        });
+    }
+
+    #[test]
+    fn legacy_db_ensure_columns_adds_invoice_prefix() {
+        run(async {
+            // Pre-0007 shape: store_settings row present, no invoice_prefix column.
+            let opts = SqliteConnectOptions::from_str("sqlite::memory:").expect("opts").foreign_keys(true);
+            let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.expect("connect");
+            for ddl in [
+                "CREATE TABLE products (id TEXT PRIMARY KEY)",
+                "CREATE TABLE product_batches (id TEXT PRIMARY KEY)",
+                "CREATE TABLE invoices (id TEXT PRIMARY KEY)",
+                "CREATE TABLE invoice_items (id TEXT PRIMARY KEY)",
+                "CREATE TABLE cart_items (product_id TEXT PRIMARY KEY)",
+                "CREATE TABLE store_settings (id TEXT PRIMARY KEY, shop_name TEXT NOT NULL)",
+            ] {
+                sqlx::query(ddl).execute(&pool).await.expect("create legacy table");
+            }
+            sqlx::query("INSERT INTO store_settings (id, shop_name) VALUES ('1', 'Old Shop')")
+                .execute(&pool).await.expect("seed legacy row");
+            ensure_columns(&pool).await.expect("ensure_columns");
+            let cols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('store_settings')")
+                .fetch_all(&pool).await.unwrap();
+            assert!(cols.iter().any(|c| c == "invoice_prefix"), "cols={cols:?}");
+            let (prefix, shop): (String, String) = sqlx::query_as("SELECT invoice_prefix, shop_name FROM store_settings WHERE id='1'")
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(prefix, "INV");
+            assert_eq!(shop, "Old Shop");
         });
     }
 }

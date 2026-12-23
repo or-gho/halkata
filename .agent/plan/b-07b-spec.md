@@ -1,6 +1,6 @@
 ---
 batch_id: "b-07b"
-status: "READY"
+status: "DONE"
 rule_precedence: ["Locked Spec Invariants", "Compiler/Type Signatures", "Local Domain Skill", "Global AGENTS.md"]
 scout_digest: ".agent/plan/b-07b-scout.md"
 referenced_skills: [".agent/skill/pos-ui-astryx/SKILL.md", ".agent/skill/customer-settings-verify/SKILL.md"]
@@ -37,7 +37,7 @@ tasks:
     mode: isolated
     priority: primary
     depends_on: [T1_interface_lock]
-    allowed_paths: ["apps/pos/src/services/posApi.ts"]
+    allowed_paths: ["apps/pos/src/services/posApi.ts", "apps/pos/tests/bridge.spec.ts"]
     forbidden_paths: ["apps/pos/src-tauri/src/lib.rs", "apps/pos/src/App.tsx", "apps/pos/tests/b07.spec.ts"]
     verify: "just check"
   - id: T4_impl_app
@@ -60,7 +60,7 @@ tasks:
     depends_on: [T1_interface_lock, T2_impl_rust, T3_impl_posapi_ts, T4_impl_app, T5_b07b_e2e_tests]
     allowed_paths: []
     forbidden_paths: []
-    verify: "just verify && bash -c 'cd apps/pos && npm run build && npx astryx doctor --built dist' && grep -q "customer_add" apps/pos/src/services/posApi.ts && grep -q "async fn customer_add" apps/pos/src-tauri/src/lib.rs && grep -q "invoice_prefix" apps/pos/src/services/posApi.ts && grep -q "invoice_prefix" apps/pos/src-tauri/src/lib.rs"
+    verify: "just check && bash -c 'cd apps/pos && npm run build && npx astryx doctor --built dist' && grep -q "customer_add" apps/pos/src/services/posApi.ts && grep -q "async fn customer_add" apps/pos/src-tauri/src/lib.rs && grep -q "customer_add," apps/pos/src-tauri/src/lib.rs && grep -q "invoice_prefix" apps/pos/src/services/posApi.ts && grep -q "invoice_prefix" apps/pos/src-tauri/src/lib.rs"
 ---
 
 ## 1. Context, Scope Fence & Fragility
@@ -89,6 +89,7 @@ tasks:
 - `apps/pos/src-tauri/src/lib.rs` — `customer_add` core/wrapper/handler, prefix in settings structs/fetch/merge/UPDATE + checkout-core prefix read, `MAX_CUSTOMERS`, `MaxCustomers` error variant, migration cap 6→7, cargo tests
 - `apps/pos/src-tauri/migrations/0007_b07b_customer_invoiceprefix.sql` — new migration (only the prefix column)
 - `apps/pos/src/services/posApi.ts` — `NewCustomer` + `PosApi.addCustomer`, `TauriPosApi` invoke, `MockPosApi.addCustomer`, `StoreSettings.invoicePrefix` end-to-end (types, wire mappers, defaults/normalize, checkout numbering), `MAX_CUSTOMERS` + `'max_customers'`
+- `apps/pos/tests/bridge.spec.ts` — 3-line parity-oracle fixture/expected update for the new `invoice_prefix`/`invoicePrefix` wire field (owned by T3, not T5)
 - `apps/pos/src/App.tsx` — remove the tryAddCustomer cast/stub and call typed `api.addCustomer`; add Invoice Prefix field to `StoreSettingsSheet`
 - `apps/pos/tests/b07.spec.ts` — rewrite the line-117 stub test into creation+auto-select; add settings-save/reload and prefixed-invoice-number tests
 
@@ -195,7 +196,7 @@ Rust mirror: `PosApiErrorCode::MaxCustomers` (serde snake_case → `max_customer
 
 ---
 
-**Handoff:** Spec is `READY`. Goldfish Round 3 PASS (blocking: 0) incl. /pramana verify playbook cited; ready for Worker.
+**Handoff:** Spec is `DONE`. Worker verified (just verify exit 0) and Final Reviewer (agy) Audit Round 2 PASS, blocking: 0.
 
 ## 5. Factored Execution Tasks
 
@@ -203,11 +204,11 @@ Rust mirror: `PosApiErrorCode::MaxCustomers` (serde snake_case → `max_customer
 |----|-------|------|------------|---------------|----------------|
 | T1_interface_lock | Shared interface lock (zero-write): §3 signatures frozen read-only (NewCustomer, addCustomer, invoicePrefix wire, MAX_CUSTOMERS/max_customers, migration 0007 naming); no file writes — downstream isolated tasks implement within these signatures and must not change them. | shared | [] | [] | `bash -c 'cd apps/pos && npm run build && npx astryx doctor --built dist'` |
 | T2_impl_rust | Rust backend: `customer_add_core`+wrapper+handler registration; `invoice_prefix` column via migration 0007 + ensure_columns guard + cap 7 (incl. assert-test updates); prefix through settings structs/fetch/merge/UPDATE; checkout-core prefix rendering; `MAX_CUSTOMERS`/`MaxCustomers`; cargo tests for D1/D4/D6/D8 incl. named `legacy_db_ensure_columns_adds_invoice_prefix` (failing-test-first, real in-memory sqlx). | isolated | T1_interface_lock | apps/pos/src-tauri/src/lib.rs, apps/pos/src-tauri/migrations/0007_b07b_customer_invoiceprefix.sql | `bash -c 'cd apps/pos/src-tauri && cargo test'` |
-| T3_impl_posapi_ts | TS API layer: `NewCustomer`, `PosApi.addCustomer`, `'max_customers'` + `MAX_CUSTOMERS`; `TauriPosApi` `customer_add` invoke; `MockPosApi.addCustomer` (identical §4.2 guards, `save()`); `invoicePrefix` through StoreSettings/Update/Rust wire types + to/from mappers + defaults/normalize/update + checkout numbering. | isolated | T1_interface_lock | apps/pos/src/services/posApi.ts | `just check` |
+| T3_impl_posapi_ts | TS API layer (incl. bridge parity oracle fixture): `NewCustomer`, `PosApi.addCustomer`, `'max_customers'` + `MAX_CUSTOMERS`; `TauriPosApi` `customer_add` invoke; `MockPosApi.addCustomer` (identical §4.2 guards, `save()`); `invoicePrefix` through StoreSettings/Update/Rust wire types + to/from mappers + defaults/normalize/update + checkout numbering. | isolated | T1_interface_lock | apps/pos/src/services/posApi.ts, apps/pos/tests/bridge.spec.ts | `just check` |
 | T4_impl_app | App UI: delete tryAddCustomer cast/stub, typed `api.addCustomer` helper with inline error + auto-select on success (checkout and Customers); `StoreSettingsSheet` Invoice Prefix TextInput persisted via existing save payload, shown only on ok. | isolated | T1_interface_lock, T3_impl_posapi_ts | apps/pos/src/App.tsx | `bash -c 'cd apps/pos && npm run build && npx astryx doctor --built dist'` |
 | T5_b07b_e2e_tests | Playwright (mock): rewrite b07.spec.ts:117 stub test → create customer via checkout +Add (and/or Customers form) asserting creation + auto-select + reload persistence; invalid name/phone inline errors; cap case seeding mock localStorage at MAX_CUSTOMERS=10000 asserting next create fails `max_customers` inline with count unchanged; settings: save Invoice Prefix → reload → reopen shows it; checkout invoiceNo uses saved prefix. Keep D6/D7/D8 seed-count test intact. | isolated | T1_interface_lock, T3_impl_posapi_ts, T4_impl_app | apps/pos/tests/b07.spec.ts | `bash -c 'cd apps/pos && VITE_POS_MODE=mock npx playwright test tests/b07.spec.ts'` |
-| TN_integration_seam | Cross-slice wiring: Rust customer_add/prefix ↔ TS adapters ↔ App ↔ mock e2e compose without drift (incl. migration cap and the deterministic parity gate in Verify (grep `customer_add` invoke in posApi.ts + `async fn customer_add` and `invoice_prefix` in lib.rs + `invoice_prefix` wire key in posApi.ts)). Zero-write seam check. | shared | T1_interface_lock, T2_impl_rust, T3_impl_posapi_ts, T4_impl_app, T5_b07b_e2e_tests | [] | `just verify && bash -c 'cd apps/pos && npm run build && npx astryx doctor --built dist' && grep -q "customer_add" apps/pos/src/services/posApi.ts && grep -q "async fn customer_add" apps/pos/src-tauri/src/lib.rs && grep -q "invoice_prefix" apps/pos/src/services/posApi.ts && grep -q "invoice_prefix" apps/pos/src-tauri/src/lib.rs` |
+| TN_integration_seam | Cross-slice wiring: Rust customer_add/prefix ↔ TS adapters ↔ App ↔ mock e2e compose without drift (incl. migration cap and the deterministic parity gate in Verify: `customer_add` invoke in posApi.ts + `async fn customer_add`, `customer_add,` registration and `invoice_prefix` in lib.rs + `invoice_prefix` wire key in posApi.ts). The full `just verify` suite is run by the orchestrator outside the packet (packet commands cap at 120s); this seam verify stays fast and deterministic. Zero-write seam check. | shared | T1_interface_lock, T2_impl_rust, T3_impl_posapi_ts, T4_impl_app, T5_b07b_e2e_tests | [] | `just check && bash -c 'cd apps/pos && npm run build && npx astryx doctor --built dist' && grep -q "customer_add" apps/pos/src/services/posApi.ts && grep -q "async fn customer_add" apps/pos/src-tauri/src/lib.rs && grep -q "customer_add," apps/pos/src-tauri/src/lib.rs && grep -q "invoice_prefix" apps/pos/src/services/posApi.ts && grep -q "invoice_prefix" apps/pos/src-tauri/src/lib.rs` |
 
 ---
 
-**Status:** READY — Spec factored into execution tasks. Goldfish Round 3 PASS; ready for Worker.
+**Status:** DONE — Worker verification passed; Audit Round 2 PASS (blocking: 0). Hygiene follow-ups H1–H4 logged in b-07b-audit.md.

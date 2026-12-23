@@ -6,6 +6,7 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
   const snakeSettings = {
     id: "1", shop_name: "Hal-Khata", upi_id: "shop@okicici", phone: null,
     address: null, gstin: null, updated_at: "2026-01-01T00:00:00Z",
+    invoice_prefix: "INV",
     printer_type: "usb", printer_name: "USB Printer (Mock)", printer_address: "/dev/ttyUSB0",
     paper_width_mm: 80, auto_print: true,
   };
@@ -175,7 +176,7 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
   const settingsRes = results[19];
   expect(settingsRes.ok && settingsRes.value).toEqual({
     id: "1", shopName: "Hal-Khata", upiId: "shop@okicici", phone: null,
-    address: null, gstin: null, updatedAt: "2026-01-01T00:00:00Z",
+    address: null, gstin: null, updatedAt: "2026-01-01T00:00:00Z", invoicePrefix: "INV",
     hardware: { printerType: "usb", printerName: "USB Printer (Mock)", printerAddress: "/dev/ttyUSB0", paperWidth: 80, autoPrint: true },
     roundOffMode: "customer", round_off_mode: "customer",
     googleEmail: null, googleRefreshToken: null, googleClientId: null, lastDriveBackupAt: null, lastDriveBackupSizeBytes: null,

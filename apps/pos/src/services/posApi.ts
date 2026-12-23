@@ -10,7 +10,7 @@ export type Result<T, E = PosApiError> =
 export type PosApiErrorCode =
   | 'invalid_qty' | 'invalid_amount' | 'invalid_gst_rate' | 'invalid_payment_mode'
   | 'not_found' | 'empty_cart' | 'customer_required'
-  | 'max_cart_items' | 'max_held_bills' | 'max_products' | 'not_implemented'
+  | 'max_cart_items' | 'max_held_bills' | 'max_products' | 'max_customers' | 'not_implemented'
   | 'printer_not_configured'
   | 'insufficient_dues' | 'insufficient_stock' | 'idempotency_conflict';
 
@@ -64,6 +64,7 @@ export interface StoreSettings {
   readonly address: string | null;
   readonly gstin: string | null;
   readonly updatedAt: string;
+  readonly invoicePrefix: string;
   readonly hardware: StoreSettingsHardware;
   readonly roundOffMode: RoundOffMode;
   readonly round_off_mode?: RoundOffMode;
@@ -124,7 +125,7 @@ export interface CheckoutInput {
 }
 export type UpdateStoreSettingsInput = {
   shopName?: string; upiId?: string | null; phone?: string | null;
-  address?: string | null; gstin?: string | null;
+  address?: string | null; gstin?: string | null; invoicePrefix?: string;
   hardware?: Partial<StoreSettingsHardware>;
   roundOffMode?: RoundOffMode;
   googleEmail?: string | null;
@@ -183,6 +184,7 @@ export interface ImportResult {
 }
 export interface HeldBill { id: string; label: string; items: CartItem[]; createdAt: string; customerId?: string; }
 export interface Customer { id: string; name: string; phone: string; creditBalancePaise: number; }
+export interface NewCustomer { name: string; phone?: string; }
 export interface KhataEntry { id: string; customerId: string; amountPaise: number; kind: 'charge'|'payment'; note: string; createdAt: string; }
 export interface Invoice {
   id: string; invoiceNo: string; items: CartItem[]; subtotalPaise: number; gstPaise: number; cgstPaise: number; sgstPaise: number;
@@ -231,6 +233,7 @@ export interface DebitNote {
 export const MAX_HELD_BILLS = 3;
 export const MAX_CART_ITEMS = 200;
 export const MAX_PRODUCTS = 10000;
+export const MAX_CUSTOMERS = 10000;
 export const MAX_INVOICES = 1000;
 export const MAX_BATCHES_PER_PRODUCT = 100;
 export const MAX_SUPPLIER_QTY = 1000000;
@@ -291,6 +294,7 @@ export interface PosApi {
   getProduct(id: string): Promise<Result<Product | null>>;
   stockIn(productId: string, qty: number): Promise<Result<Product>>;
   listCustomers(): Promise<Result<Customer[]>>;
+  addCustomer(input: NewCustomer): Promise<Result<Customer>>;
   recordPayment(customerId: string, amountPaise: number, note?: string): Promise<Result<KhataEntry>>;
   listKhata(customerId: string): Promise<Result<KhataEntry[]>>;
   listCart(): Promise<Result<CartItem[]>>;
@@ -343,6 +347,7 @@ type PosResult<T> = Result<T>;
 export interface RustStoreSettings {
   id: string; shop_name: string; upi_id: string | null; phone: string | null;
   address: string | null; gstin: string | null; updated_at: string;
+  invoice_prefix?: string;
   printer_type: string; printer_name: string; printer_address: string;
   paper_width_mm: number; auto_print: boolean;
   round_off_mode?: string; google_email?: string | null; google_refresh_token?: string | null; google_client_id?: string | null;
@@ -355,6 +360,7 @@ export interface RustNewStoreSettings {
   paper_width_mm?: number; auto_print?: boolean;
   round_off_mode?: string; google_email?: string | null; google_refresh_token?: string | null; google_client_id?: string | null;
   clear_printer?: boolean; clear_google_account?: boolean;
+  invoice_prefix?: string;
 }
 export interface RustProductBatch {
   id: string; product_id: string; batch_code: string; cost_price_paise: number;
@@ -378,6 +384,7 @@ export function toStoreSettings(r: RustStoreSettings): StoreSettings {
     address: r.address,
     gstin: r.gstin,
     updatedAt: r.updated_at,
+    invoicePrefix: r.invoice_prefix ?? 'INV',
     hardware: {
       printerType: (r.printer_type === 'bluetooth' || r.printer_type === 'usb') ? r.printer_type : 'none',
       printerName: r.printer_name ?? '',
@@ -398,6 +405,7 @@ export function toStoreSettings(r: RustStoreSettings): StoreSettings {
 export function fromNewStoreSettings(ts: UpdateStoreSettingsInput): RustNewStoreSettings {
   const out: RustNewStoreSettings = {};
   if ('shopName' in ts && ts.shopName !== undefined) out.shop_name = ts.shopName;
+  if ('invoicePrefix' in ts && ts.invoicePrefix !== undefined) out.invoice_prefix = ts.invoicePrefix;
   if ('upiId' in ts) out.upi_id = ts.upiId ?? null;
   if ('phone' in ts) out.phone = ts.phone ?? null;
   if ('address' in ts) out.address = ts.address ?? null;
@@ -640,6 +648,7 @@ export class TauriPosApi implements PosApi {
   async getProduct(id: string): Promise<Result<Product | null>> { const r = await this.invokeCommand<PosResult<RustProduct | null>>('product_get', { id }); return mapResult(r, (v) => (v ? toProduct(v) : null)); }
   async stockIn(productId: string, qty: number): Promise<Result<Product>> { const r = await this.invokeCommand<PosResult<RustProduct>>('stock_in', { productId, qty }); return mapResult(r, toProduct); }
   listCustomers(): Promise<Result<Customer[]>> { return this.invokeCommand<PosResult<Customer[]>>('customer_list', {}); }
+  async addCustomer(input: NewCustomer): Promise<Result<Customer>> { return this.invokeCommand<PosResult<Customer>>('customer_add', { input }); }
   recordPayment(customerId: string, amountPaise: number, note?: string): Promise<Result<KhataEntry>> { return this.invokeCommand<PosResult<KhataEntry>>('payment_record', { customerId, amountPaise, note: note ?? null }); }
   listKhata(customerId: string): Promise<Result<KhataEntry[]>> { return this.invokeCommand<PosResult<KhataEntry[]>>('khata_list', { customerId }); }
   async listCart(): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_list', {}); return mapResult(r, (rows) => rows.map(toCartItem)); }
@@ -788,10 +797,24 @@ interface MockState {
   idempotencyKeys?: Array<{ domain: 'purchase_order' | 'debit_note'; key: string; payloadHash: string; referenceId: string }>;
 }
 
+// b-07b D4/D5: prefix normalize per spec §4.2 (trim -> uppercase; empty -> 'INV';
+// else ^[A-Z0-9][A-Z0-9-]{0,15}$). Strict variant returns null on invalid input.
+function parseInvoicePrefix(raw: string | undefined): string | null {
+  const t = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  if (t === '') return 'INV';
+  if (!/^[A-Z0-9][A-Z0-9-]{0,15}$/.test(t)) return null;
+  return t;
+}
+function normalizeInvoicePrefixValue(raw: unknown): string {
+  const t = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  return t === '' ? 'INV' : t;
+}
+
 function defaultStoreSettings(): StoreSettings {
   return {
     id: '1', shopName: 'Hal-Khata', upiId: null, phone: null, address: null, gstin: null,
     updatedAt: new Date().toISOString(),
+    invoicePrefix: 'INV',
     hardware: { printerType: 'none', printerName: '', printerAddress: '', paperWidth: 58, autoPrint: false },
     roundOffMode: 'customer', round_off_mode: 'customer',
     googleEmail: null, googleRefreshToken: null, googleClientId: null, lastDriveBackupAt: null, lastDriveBackupSizeBytes: null,
@@ -825,7 +848,7 @@ function normalizeState(raw: MockState): MockState {
   { const hw = { ...defaultStoreSettings().hardware, ...(state.storeSettings?.hardware ?? {}) };
     if (hw.paperWidth !== 80) hw.paperWidth = 58;
     if (!['none', 'bluetooth', 'usb'].includes(hw.printerType)) hw.printerType = 'none';
-    state.storeSettings = { ...defaultStoreSettings(), ...state.storeSettings, hardware: hw };
+    state.storeSettings = { ...defaultStoreSettings(), ...state.storeSettings, invoicePrefix: normalizeInvoicePrefixValue(state.storeSettings.invoicePrefix), hardware: hw };
     if (!['customer','shop','off'].includes(state.storeSettings.roundOffMode as string)) state.storeSettings = { ...state.storeSettings, roundOffMode: 'customer', round_off_mode: 'customer' };
     state.storeSettings = { ...state.storeSettings, round_off_mode: state.storeSettings.roundOffMode, googleEmail: state.storeSettings.googleEmail ?? null, googleRefreshToken: state.storeSettings.googleRefreshToken ?? null, googleClientId: state.storeSettings.googleClientId ?? null, lastDriveBackupAt: state.storeSettings.lastDriveBackupAt ?? null, lastDriveBackupSizeBytes: state.storeSettings.lastDriveBackupSizeBytes ?? null }; }
   for (const p of state.products) {
@@ -1044,6 +1067,19 @@ export class MockPosApi implements PosApi {
 
   async listCustomers(): Promise<Result<Customer[]>> { return ok(clone(this.state.customers)); }
 
+  async addCustomer(input: NewCustomer): Promise<Result<Customer>> {
+    const name = input.name.trim();
+    if (name === '') return err('invalid_amount', 'Customer name is required');
+    if ([...name].length > 80) return err('invalid_amount', 'Customer name too long');
+    const digits = (input.phone ?? '').replace(/[^0-9]/g, '');
+    if (digits !== '' && (digits.length < 10 || digits.length > 15)) return err('invalid_amount', 'Invalid phone');
+    if (this.state.customers.length >= MAX_CUSTOMERS) return err('max_customers', 'Maximum customers reached (10000)');
+    const customer: Customer = { id: uid('c'), name, phone: digits, creditBalancePaise: 0 };
+    this.state.customers.push(customer);
+    this.save();
+    return ok(clone(customer));
+  }
+
   async recordPayment(customerId: string, amountPaise: number, note = ''): Promise<Result<KhataEntry>> {
     if (!Number.isSafeInteger(amountPaise)) return err('invalid_amount', 'amountPaise must be a safe integer (paise)');
     if (amountPaise <= 0) return err('invalid_amount', 'amountPaise must be greater than 0');
@@ -1214,9 +1250,10 @@ export class MockPosApi implements PosApi {
       const product = this.state.products.find((p) => p.id === item.productId);
       if (product) product.stockQty -= item.qty;
     }
+    const invoicePrefix = parseInvoicePrefix(this.state.storeSettings.invoicePrefix) ?? 'INV';
     this.state.invoiceSeq += 1;
     const invoice: Invoice = {
-      id: uid('inv'), invoiceNo: `INV-${String(this.state.invoiceSeq).padStart(4, '0')}`, items: invoiceItems, subtotalPaise, gstPaise, cgstPaise, sgstPaise,
+      id: uid('inv'), invoiceNo: `${invoicePrefix}-${String(this.state.invoiceSeq).padStart(4, '0')}`, items: invoiceItems, subtotalPaise, gstPaise, cgstPaise, sgstPaise,
       totalPaise, roundOffPaise: effectiveRoundOffPaise, discountPaise, paymentMode: input.paymentMode,
       ...(input.customerId ? { customerId: input.customerId } : {}), createdAt: new Date().toISOString(),
     };
@@ -1276,9 +1313,16 @@ export class MockPosApi implements PosApi {
       return err('invalid_amount', 'round_off_mode must be one of customer, shop, off');
     }
     const nextHardware = input.clearPrinter ? { printerType: 'none' as const, printerName: '', printerAddress: '', paperWidth: 58 as const, autoPrint: false } : { ...cur.hardware, ...(input.hardware ?? {}) };
+    let nextInvoicePrefix = cur.invoicePrefix;
+    if (input.invoicePrefix !== undefined) {
+      const n = parseInvoicePrefix(input.invoicePrefix);
+      if (n === null) return err('invalid_amount', 'Invalid invoice prefix');
+      nextInvoicePrefix = n;
+    }
     const next: StoreSettings = {
       id: cur.id,
       shopName: input.shopName !== undefined ? input.shopName : cur.shopName,
+      invoicePrefix: nextInvoicePrefix,
       upiId: nullable(input.upiId, cur.upiId),
       phone: nullable(input.phone, cur.phone),
       address: nullable(input.address, cur.address),

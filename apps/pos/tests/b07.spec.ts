@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "fs";
 import { join } from "path";
-import { MockPosApi } from "../src/services/posApi";
+import { MockPosApi, MAX_CUSTOMERS } from "../src/services/posApi";
 
 async function resetPage(page: Page) {
   await page.goto("/");
@@ -114,13 +114,109 @@ test("D6+D7+D8 customers: filter chips with counts, Due>Advance>Settled sort, Ad
   await expect(page.getByRole("button", { name: "Record payment for Ramesh Gupta" })).toBeVisible();
 });
 
-test("D6 add-customer form is present; creation fails closed inline (no addCustomer in PosApi, b-07b)", async ({ page }) => {
+test("D6 add-customer form creates a customer; invalid input fails inline (b-07b)", async ({ page }) => {
   await page.goto("/customers");
   await page.getByRole("button", { name: "Add customer" }).click();
   await page.getByLabel(/New customer name/).fill("B07 New Person");
   await page.getByLabel(/New customer phone/).fill("9999999999");
   await page.getByRole("button", { name: "Create customer" }).click();
-  await expect(page.getByText(/Customer creation is not available yet/).first()).toBeVisible();
+  await expect(page.getByText("B07 New Person").first()).toBeVisible();
+  // Blank name -> typed inline error, no row.
+  await page.getByRole("button", { name: "Add customer" }).click();
+  await page.getByLabel(/New customer name/).fill("   ");
+  await page.getByLabel(/New customer phone/).fill("9999999999");
+  await page.getByRole("button", { name: "Create customer" }).click();
+  await expect(page.getByText("Customer name is required").first()).toBeVisible();
+  // Bad phone digits -> typed inline error.
+  await page.getByLabel(/New customer name/).fill("Bad Phone");
+  await page.getByLabel(/New customer phone/).fill("123");
+  await page.getByRole("button", { name: "Create customer" }).click();
+  await expect(page.getByText("Invalid phone").first()).toBeVisible();
+});
+
+test("D6 created customer persists across reload (mock localStorage)", async ({ page }) => {
+  await page.goto("/customers");
+  await page.getByRole("button", { name: "Add customer" }).click();
+  await page.getByLabel(/New customer name/).fill("B07 Persist Person");
+  await page.getByLabel(/New customer phone/).fill("9999999999");
+  await page.getByRole("button", { name: "Create customer" }).click();
+  await expect(page.getByText("B07 Persist Person").first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: /Customers/ })).toBeVisible();
+  await expect(page.getByText("B07 Persist Person").first()).toBeVisible();
+});
+
+test("D7 checkout add-customer creates and auto-selects the new customer", async ({ page }) => {
+  await page.goto("/bill");
+  await addProduct(page, "Tata Salt", "Tata Salt 1kg");
+  await page.getByRole("button", { name: "Checkout", exact: true }).click();
+  await page.getByRole("button", { name: /Add new customer/ }).click();
+  await page.getByLabel(/New customer name/).fill("B07 Checkout Person");
+  await page.getByLabel(/New customer phone/).fill("9999999999");
+  await page.getByRole("button", { name: "Create customer" }).click();
+  await expect(page.getByText(/B07 Checkout Person — Settled/).first()).toBeVisible();
+});
+
+test("D8 cap: mock seeded at MAX_CUSTOMERS=10000; next create fails max_customers, count unchanged", async () => {
+  const map = new Map<string, string>();
+  (globalThis as Record<string, unknown>).localStorage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v); },
+    removeItem: (k: string) => { map.delete(k); },
+    clear: () => { map.clear(); },
+  };
+  const api = new MockPosApi();
+  const raw = map.get("hal-khata-pos-v1");
+  expect(raw).not.toBeNull();
+  const parsed = JSON.parse(raw!) as { customers: unknown[] };
+  parsed.customers = Array.from({ length: MAX_CUSTOMERS }, (_, i) => ({ id: `c-cap-${i}`, name: `Cap ${i}`, phone: "", creditBalancePaise: 0 }));
+  const payload = JSON.stringify(parsed);
+  map.set("hal-khata-pos-v1", payload);
+  // API seam: addCustomer at cap -> max_customers; count unchanged.
+  const apiCapped = new MockPosApi();
+  const over = await apiCapped.addCustomer({ name: "Too Many", phone: "9999999999" });
+  expect(over.ok).toBe(false);
+  if (!over.ok) expect(over.error.code).toBe("max_customers");
+  const list = await apiCapped.listCustomers();
+  expect(list.ok && list.value.length).toBe(MAX_CUSTOMERS);
+});
+
+test("D5 store settings Invoice Prefix saves and survives reload", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  const prefixInput = page.getByLabel(/Invoice Prefix/);
+  await expect(prefixInput).toHaveValue("INV");
+  await prefixInput.fill("RK-STORE");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await expect(page.getByLabel(/Invoice Prefix/)).toHaveValue("RK-STORE");
+});
+
+test("D6 invoiceNo uses the saved prefix (RK-STORE-0001)", async ({ page }) => {
+  const map = new Map<string, string>();
+  (globalThis as Record<string, unknown>).localStorage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v); },
+    removeItem: (k: string) => { map.delete(k); },
+    clear: () => { map.clear(); },
+  };
+  const api = new MockPosApi();
+  const raw = map.get("hal-khata-pos-v1");
+  expect(raw).not.toBeNull();
+  const parsed = JSON.parse(raw!) as { storeSettings: { invoicePrefix?: string } };
+  parsed.storeSettings.invoicePrefix = "RK-STORE";
+  const payload = JSON.stringify(parsed);
+  await page.goto("/bill");
+  await page.evaluate((json: string) => { localStorage.setItem("hal-khata-pos-v1", json); }, payload);
+  await page.reload();
+  await addProduct(page, "Tata Salt", "Tata Salt 1kg");
+  await page.getByRole("button", { name: "Checkout", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm checkout" }).click();
+  await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+  await expect(page.getByText(/Invoice RK-STORE-0001/).first()).toBeVisible();
 });
 
 test("D9+D10 khata BottomSheet format and record-payment inline parser", async ({ page }) => {
