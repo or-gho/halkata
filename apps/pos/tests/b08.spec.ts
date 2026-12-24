@@ -1,9 +1,32 @@
 import { test, expect, type Page } from "@playwright/test";
 
+function mockB64Url(input: string | Uint8Array): string {
+  const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+  return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function mockLicenseKey(): string {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+  const sig = new Uint8Array(64).fill(7);
+  return `${mockB64Url(json)}.${mockB64Url(sig)}`;
+}
+async function seedMockLicense(page: Page) {
+  await page.evaluate((key: string) => {
+    const raw = localStorage.getItem("hal-khata-pos-v1");
+    const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    st.licenseKey = key;
+    delete st.lease;
+    localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
+  }, mockLicenseKey());
+  await page.reload();
+}
+
 async function resetPage(page: Page) {
   await page.goto("/");
   await page.evaluate(() => localStorage.clear());
   await page.reload();
+  await seedMockLicense(page);
   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
 }
 
@@ -28,40 +51,41 @@ test.beforeEach(async ({ page }) => {
   await resetPage(page);
 });
 
-test("D1 account drawer: collapsed default, single-open, badge + Client ID visibility", async ({ page }) => {
-  await page.getByRole("button", { name: "Account" }).click();
+test("D1 account drawer: flat rows, one default-closed Drive/Backup accordion, badge + Client ID visibility", async ({ page }) => {
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
-  for (const section of ["Google Drive Sync", "Offline Backup", "Insights", "Store Settings", "CA Reports"]) {
-    await expect(page.getByRole("button", { name: section, exact: true })).toBeVisible();
+  // b-10: flat rows always visible.
+  for (const row of ["Settings", "Insights", "CA Reports", "Dashboard", "Feedback", "Help"]) {
+    await expect(page.getByText(row, { exact: true }).first()).toBeVisible();
   }
-  // Collapsed by default: contents of every section hidden.
+  await expect(page.getByText(/Legal:/)).toBeVisible();
+  // One default-closed accordion holding Drive Sync + Offline Backup.
+  const acc = page.getByRole("button", { name: "Drive Sync & Offline Backup", exact: true });
+  await expect(acc).toBeVisible();
   await expect(page.getByRole("button", { name: "Export backup" })).toBeHidden();
-  await expect(page.getByRole("button", { name: "View Insights" })).toBeHidden();
-  await expect(page.getByRole("button", { name: "Open Store Settings" })).toBeHidden();
-  await expect(page.getByRole("button", { name: "Export GST Report" })).toBeHidden();
   await expect(page.getByLabel(/Google Client ID/)).toBeHidden();
 
-  // Default seed: not connected -> warning badge; Client ID input present when Drive section opened.
+  // Default seed: not connected -> warning badge; Client ID input present when accordion opened.
   const notConnected = page.locator('[data-variant="warning"]', { hasText: "Not connected" });
   await expect(notConnected).toBeVisible();
-  await page.getByRole("button", { name: "Google Drive Sync", exact: true }).click();
+  await acc.click();
+  await expect(page.getByText("Google Drive Sync")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Offline Backup", exact: true })).toBeVisible();
   await expect(page.getByLabel(/Google Client ID/)).toBeVisible();
-
-  // Single-open: opening Store Settings closes Google Drive Sync.
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Open Store Settings" })).toBeVisible();
+  // Single open accordion: clicking again collapses, hiding Drive/Backup contents.
+  await acc.click();
   await expect(page.getByLabel(/Google Client ID/)).toBeHidden();
-  await expect(page.locator('[data-variant="warning"]', { hasText: "Not connected" })).toBeVisible();
+  await expect(notConnected).toBeVisible();
 
   // Connected state: success badge, no Client ID field.
   await patchState(page, (state) => {
     const s = state as { storeSettings: Record<string, unknown> };
     s.storeSettings.googleEmail = "owner@example.com";
   });
-  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await expect(page.locator('[data-variant="success"]', { hasText: "Drive connected" })).toBeVisible();
   await expect(page.getByText("Not connected", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Google Drive Sync", exact: true }).click();
+  await page.getByRole("button", { name: "Drive Sync & Offline Backup", exact: true }).click();
   await expect(page.getByText(/Google Account: owner@example\.com/)).toBeVisible();
   await expect(page.getByLabel(/Google Client ID/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Disconnect Google Drive/ })).toBeVisible();
@@ -140,11 +164,15 @@ test("D5 theme vs color mode: independent controls, persistence, DOM effect, cor
   await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute("data-theme"))).toBe("dark");
   expect(await bodyBg()).toBe(darkBg);
 
-  // Switching theme leaves color mode unchanged.
-  await page.getByRole("button", { name: /Switch to Y2K theme/ }).click();
+  // b-10: theme selector lives in Account -> Store Settings; toggling leaves color mode unchanged.
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
+  await page.getByRole("combobox", { name: "Theme" }).click();
+  await page.getByRole("option", { name: "Y2K", exact: true }).click();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("hk-theme"))).toBe("y2k");
   expect(await page.evaluate(() => localStorage.getItem("hk-color-mode"))).toBe("dark");
   expect(await page.evaluate(() => document.documentElement.getAttribute("data-theme"))).toBe("dark");
+  await page.keyboard.press("Escape");
 
   // Switching mode leaves theme unchanged.
   await page.getByRole("button", { name: "Switch to light mode" }).click();
@@ -157,15 +185,18 @@ test("D5 theme vs color mode: independent controls, persistence, DOM effect, cor
   await page.reload();
   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute("data-theme"))).toBe("light");
-  await expect(page.getByRole("button", { name: /Switch to Stone theme/ })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("hk-theme"))).toBe("y2k");
 });
 
 test("D5 corrupted theme slug fails closed to stone; other key preserved", async ({ page }) => {
   await page.evaluate(() => { localStorage.setItem("hk-color-mode", "dark"); localStorage.setItem("hk-theme", "bogus"); });
   await page.reload();
   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
-  // theme falls back to stone
-  await expect(page.getByRole("button", { name: /Switch to Y2K theme/ })).toBeVisible();
+  // theme falls back to stone (visible in Account -> Store Settings selector)
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Theme" })).toContainText("Stone");
+  await page.keyboard.press("Escape");
   // mode 'dark' is still applied (other key preserved)
   await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute("data-theme"))).toBe("dark");
 });
@@ -198,7 +229,11 @@ test("D6#10 desktop inventory: nowrap header/price cells, table narrower than vi
 
   const tableBox = await table.boundingBox();
   expect(tableBox).not.toBeNull();
-  expect(tableBox!.width).toBeLessThan(1280);
+  // b-10: /inventory lifts the 26.25rem clamp above 768px; table may span the
+  // full viewport but must never overflow it or clip its action buttons.
+  expect(tableBox!.width).toBeLessThanOrEqual(1280);
+  expect(tableBox!.x).toBeGreaterThanOrEqual(0);
+  expect(tableBox!.x + tableBox!.width).toBeLessThanOrEqual(1280);
 
   const buttons = table.getByRole("button", { name: /^(Restock|Edit|Details) / });
   const count = await buttons.count();

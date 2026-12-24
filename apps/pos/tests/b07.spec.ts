@@ -3,10 +3,33 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { MockPosApi, MAX_CUSTOMERS, fyScopeKeyFromUtcMs, formatInvoiceNo } from "../src/services/posApi";
 
+function mockB64Url(input: string | Uint8Array): string {
+  const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+  return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function mockLicenseKey(): string {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+  const sig = new Uint8Array(64).fill(7);
+  return `${mockB64Url(json)}.${mockB64Url(sig)}`;
+}
+async function seedMockLicense(page: Page) {
+  await page.evaluate((key: string) => {
+    const raw = localStorage.getItem("hal-khata-pos-v1");
+    const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    st.licenseKey = key;
+    delete st.lease;
+    localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
+  }, mockLicenseKey());
+  await page.reload();
+}
+
 async function resetPage(page: Page) {
   await page.goto("/");
   await page.evaluate(() => localStorage.clear());
   await page.reload();
+  await seedMockLicense(page);
   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
 }
 
@@ -30,7 +53,7 @@ test("D1+D2 bottom nav: nav landmark, 4 buttons, active pill, custom SVG attrs, 
   const nav = page.locator('nav[aria-label="Primary navigation"]');
   await expect(nav).toBeVisible();
   await expect(nav.getByRole("button")).toHaveCount(4);
-  for (const label of ["Bill", "History", "Stock", "Khata"]) {
+  for (const label of ["Bill", "Stock", "Khata", "Acc"]) {
     await expect(nav.getByRole("button", { name: label, exact: true })).toBeVisible();
   }
   const billBtn = nav.getByRole("button", { name: "Bill", exact: true });
@@ -67,13 +90,20 @@ test("D4 search Popover trigger is a button and raises no Astryx trigger warning
 });
 
 test("D5 theme toggle persists stone/y2k in localStorage and survives reload", async ({ page }) => {
-  await page.getByRole("button", { name: /Switch to Y2K theme/ }).click();
+  // b-10: Stone/Y2K theme selector moved from top bar to Account -> Store Settings.
+  await expect(page.getByRole("button", { name: /Switch to Y2K theme/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
+  const themeSel = page.getByRole("combobox", { name: "Theme" });
+  await themeSel.click();
+  await page.getByRole("option", { name: "Y2K", exact: true }).click();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("hk-theme"))).toBe("y2k");
-  await expect(page.getByRole("button", { name: /Switch to Stone theme/ })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Switch to Stone theme/ })).toBeVisible();
-  await page.getByRole("button", { name: /Switch to Stone theme/ }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
+  await page.getByRole("combobox", { name: "Theme" }).click();
+  await page.getByRole("option", { name: "Stone", exact: true }).click();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("hk-theme"))).toBe("stone");
 });
 
@@ -184,16 +214,14 @@ test("D8 cap: mock seeded at MAX_CUSTOMERS=10000; next create fails max_customer
 test("D5 store settings Invoice Prefix saves and survives reload", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   const prefixInput = page.getByLabel(/Invoice Prefix/);
   await expect(prefixInput).toHaveValue("INV");
   await prefixInput.fill("RKSTO");
   await page.getByRole("button", { name: "Save settings" }).click();
   await page.reload();
   await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await expect(page.getByLabel(/Invoice Prefix/)).toHaveValue("RKSTO");
 });
 
@@ -208,8 +236,9 @@ test("D6 invoiceNo uses the saved prefix (RKSTO/<fy>/AA01)", async ({ page }) =>
   const api = new MockPosApi();
   const raw = map.get("hal-khata-pos-v1");
   expect(raw).not.toBeNull();
-  const parsed = JSON.parse(raw!) as { storeSettings: { invoicePrefix?: string } };
+  const parsed = JSON.parse(raw!) as { storeSettings: { invoicePrefix?: string }; licenseKey?: string };
   parsed.storeSettings.invoicePrefix = "RKSTO";
+  parsed.licenseKey = mockLicenseKey();
   const payload = JSON.stringify(parsed);
   await page.goto("/bill");
   await page.evaluate((json: string) => { localStorage.setItem("hal-khata-pos-v1", json); }, payload);
@@ -337,6 +366,7 @@ test("D15 history: Walk-in label, local date, no duplicate WhatsApp inside expan
   await page.getByRole("button", { name: "Confirm checkout" }).click();
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
   await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Open History page", exact: true }).click();
   await expect(page.getByText(/Walk-in/).first()).toBeVisible();
   await expect(page.getByText(/\d{2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [AP]M • Walk-in • cash/).first()).toBeVisible();
   await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
@@ -345,23 +375,28 @@ test("D15 history: Walk-in label, local date, no duplicate WhatsApp inside expan
   await expect(page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) })).toBeVisible();
 });
 
-test("D16 account drawer: 5 collapsible sections, Not connected badge, no Disconnect, no Invoice Settings", async ({ page }) => {
-  await page.getByRole("button", { name: "Account" }).click();
+test("D16 account drawer: flat rows, one default-closed Drive/Backup accordion, Not connected badge, no Disconnect, no Invoice Settings", async ({ page }) => {
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
-  for (const section of ["Google Drive Sync", "Offline Backup", "Insights", "Store Settings", "CA Reports"]) {
-    await expect(page.getByRole("button", { name: section, exact: true })).toBeVisible();
+  // b-10: flat rows + single default-closed accordion holding Drive Sync + Offline Backup.
+  for (const row of ["Settings", "Insights", "CA Reports", "Dashboard", "Feedback", "Help"]) {
+    await expect(page.getByText(row, { exact: true }).first()).toBeVisible();
   }
+  await expect(page.getByText(/Legal:/)).toBeVisible();
   await expect(page.getByText(/Invoice Settings/)).toHaveCount(0);
   await expect(page.getByText("Not connected").first()).toBeVisible();
   await expect(page.getByRole("button", { name: /Disconnect Google Drive/ })).toHaveCount(0);
+  // Accordion default closed: Drive + Offline Backup contents hidden.
+  const acc = page.getByRole("button", { name: "Drive Sync & Offline Backup", exact: true });
+  await expect(acc).toBeVisible();
   await expect(page.getByRole("button", { name: "Export backup" })).toBeHidden();
-  await page.getByRole("button", { name: "Offline Backup", exact: true }).click();
+  await acc.click();
+  await expect(page.getByText("Google Drive Sync")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Offline Backup", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Export backup" })).toBeVisible();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
+  // Single open accordion: clicking collapses again.
+  await acc.click();
   await expect(page.getByRole("button", { name: "Export backup" })).toBeHidden();
-  await expect(page.getByRole("button", { name: "Open Store Settings" })).toBeVisible();
-  await page.getByRole("button", { name: "Offline Backup", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Export backup" })).toBeVisible();
   await page.getByRole("button", { name: "Close account" }).click();
   await expect(page.getByRole("heading", { name: "Account" })).toHaveCount(0);
 });

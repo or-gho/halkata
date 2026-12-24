@@ -7,10 +7,33 @@ import {
 const fy = () => fyScopeKeyFromUtcMs(Date.now());
 const invNo = (prefix = "INV", seq = 1) => formatInvoiceNo(prefix, fy(), seq);
 
+function mockB64Url(input: string | Uint8Array): string {
+  const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+  return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function mockLicenseKey(): string {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+  const sig = new Uint8Array(64).fill(7);
+  return `${mockB64Url(json)}.${mockB64Url(sig)}`;
+}
+async function seedMockLicense(page: Page) {
+  await page.evaluate((key: string) => {
+    const raw = localStorage.getItem("hal-khata-pos-v1");
+    const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    st.licenseKey = key;
+    delete st.lease;
+    localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
+  }, mockLicenseKey());
+  await page.reload();
+}
+
 async function resetPage(page: Page) {
   await page.goto("/");
   await page.evaluate(() => localStorage.clear());
   await page.reload();
+  await seedMockLicense(page);
   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
 }
 
@@ -126,8 +149,7 @@ test("D4 first checkout INV/<fy>/AA01, second AA02, prefix change continues seq"
 
 test("D5 settings prefix preview INV/RKST/RKSTO + invalid rejected", async ({ page }) => {
   await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   const prefix = page.getByLabel(/Invoice Prefix/);
   await expect(prefix).toHaveValue("INV");
   await expect(page.getByText(new RegExp(`Preview: ${invNo("INV", 1)}`))).toBeVisible();
@@ -140,15 +162,13 @@ test("D5 settings prefix preview INV/RKST/RKSTO + invalid rejected", async ({ pa
   await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await expect(prefix).toHaveValue("RKSTO");
   await expect(page.getByText(new RegExp(`Preview: ${invNo("RKSTO", 1)}`))).toBeVisible();
   await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await prefix.fill("BAD_PREFIX!");
   await page.getByRole("button", { name: "Save settings" }).click();
   await expect(page.getByText(/Invoice prefix must be 1-5 uppercase letters or digits/)).toBeVisible();
@@ -211,6 +231,7 @@ test("D2 WhatsApp share text contains Incl. CGST / Incl. SGST", async ({ page })
   const invoiceText = await page.locator('text=/Invoice [A-Z0-9/]+/').first().textContent();
   const invoiceNo = invoiceText!.replace("Invoice ", "").trim();
   await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Open History page", exact: true }).click();
   await page.getByRole("button", { name: new RegExp(`View ${invoiceNo}`) }).click();
   await page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${invoiceNo}`) }).click();
   await expect(page.getByText(/Invoice summary copied/).first()).toBeVisible();

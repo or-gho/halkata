@@ -211,11 +211,35 @@ test("bounds overflow: 101st batch and 1001 import rows return typed errors", as
 
 // ---------- UI flows ----------
 
+function mockB64Url(input: string | Uint8Array): string {
+  const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+  return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function mockLicenseKey(): string {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+  const sig = new Uint8Array(64).fill(7);
+  return `${mockB64Url(json)}.${mockB64Url(sig)}`;
+}
+async function seedMockLicense(page: Page) {
+  await page.evaluate((key: string) => {
+    const raw = localStorage.getItem("hal-khata-pos-v1");
+    const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    st.licenseKey = key;
+    delete st.lease;
+    localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
+  }, mockLicenseKey());
+  await page.reload();
+}
+
 async function resetPage(page: Page) {
   await page.goto("/");
   await page.evaluate(() => localStorage.clear());
   await page.reload();
+  await seedMockLicense(page);
   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
+  await expect(page.getByLabel(/Search products/)).toBeVisible();
 }
 
 test.beforeEach(async ({ page }) => {
@@ -229,8 +253,7 @@ async function addProduct(page: Page, search: string, name: string) {
 
 test("store settings sheet: live UPI badge, save updates top bar", async ({ page }) => {
   await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Store Settings" })).toBeVisible();
   await expect(page.getByText("UPI QR needs setup")).toBeVisible();
   await page.getByLabel(/Shop name/).fill("My Kirana");
@@ -250,8 +273,7 @@ test("UPI checkout: prompt without UPI ID, dynamic QR with am=<total> after setu
 
   // Configure UPI ID via Store Settings.
   await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await page.getByLabel(/UPI ID/).fill("shop@okicici");
   await page.getByRole("button", { name: "Save settings" }).click();
 

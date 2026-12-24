@@ -13,7 +13,23 @@ export type PosApiErrorCode =
   | 'max_cart_items' | 'max_held_bills' | 'max_products' | 'max_customers' | 'not_implemented'
   | 'printer_not_configured'
   | 'insufficient_dues' | 'insufficient_stock' | 'idempotency_conflict'
-  | 'invoice_sequence_exhausted';
+  | 'invoice_sequence_exhausted'
+  | 'license_expired' | 'entitlement_required' | 'clock_rollback';
+
+// --- b-10 license key / lease (locked §3.2) ---
+export type LicenseStatus = 'valid' | 'expired' | 'missing' | 'clock_rollback';
+export interface LicenseKey { key: string; issued_at: string; expires_at: string; plan: string; signature: string }
+export interface Lease { license_key: string; last_seen: string; expires_at: string }
+export interface LeaseInput { license_key: string }
+export interface LicenseCheckResult {
+  status: LicenseStatus;
+  errorCode?: 'LICENSE_EXPIRED' | 'ENTITLEMENT_REQUIRED' | 'CLOCK_ROLLBACK';
+  message: string;
+}
+export const LICENSE_EXPIRED = 'LICENSE_EXPIRED';
+export const ENTITLEMENT_REQUIRED = 'ENTITLEMENT_REQUIRED';
+export const CLOCK_ROLLBACK = 'CLOCK_ROLLBACK';
+export const LICENSE_GRACE_DAYS = 14;
 
 export interface PosApiError { readonly code: PosApiErrorCode; readonly message: string; }
 
@@ -74,6 +90,8 @@ export interface StoreSettings {
   readonly googleClientId: string | null;
   readonly lastDriveBackupAt: string | null;
   readonly lastDriveBackupSizeBytes: number | null;
+  readonly maxHeldBills?: number;
+  readonly max_held_bills?: number;
 }
 
 export interface BackupArtifact {
@@ -129,6 +147,8 @@ export type UpdateStoreSettingsInput = {
   address?: string | null; gstin?: string | null; invoicePrefix?: string;
   hardware?: Partial<StoreSettingsHardware>;
   roundOffMode?: RoundOffMode;
+  maxHeldBills?: number;
+  max_held_bills?: number;
   googleEmail?: string | null;
   googleRefreshToken?: string | null;
   googleClientId?: string | null;
@@ -380,6 +400,10 @@ export interface PosApi {
   listPurchaseOrders(): Promise<Result<PurchaseOrder[]>>;
   createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>>;
   listDebitNotes(): Promise<Result<DebitNote[]>>;
+  licenseCheck(): Promise<Result<LicenseCheckResult>>;
+  licenseVerify(key: string): Promise<Result<LicenseCheckResult>>;
+  licenseLease(input: LeaseInput): Promise<Result<Lease>>;
+  licenseRefresh(key: string): Promise<Result<LicenseCheckResult>>;
 }
 
 type PosResult<T> = Result<T>;
@@ -680,6 +704,21 @@ function toGoogleDriveStatus(r: RustGoogleDriveStatus): GoogleDriveStatus { retu
 function toGoogleDriveBackupInfo(r: RustGoogleDriveBackupInfo): GoogleDriveBackupInfo { return { ...r, fileId: r.file_id, fileName: r.file_name, sizeBytes: r.size_bytes, createdAt: r.created_at }; }
 function toInsightsReport(r: RustInsightsReport): InsightsReport { return { ...r, expectedRevenuePaise: r.expected_revenue_paise, collectedRevenuePaise: r.collected_revenue_paise, totalDiscountPaise: r.total_discount_paise, discountRateBps: r.discount_rate_bps, netMarginAfterDiscountPaise: r.net_margin_after_discount_paise }; }
 
+// --- b-10 Rust license wire mapping ---
+type RustLease = { id?: string; license_key: string; last_seen: string; expires_at: string };
+type RustLicenseCheckOutput = { status: string; error_code?: string | null; message: string };
+
+function toLicenseCheckResult(r: RustLicenseCheckOutput): LicenseCheckResult {
+  const statuses: readonly LicenseStatus[] = ['valid', 'expired', 'missing', 'clock_rollback'];
+  const status = (statuses.includes(r.status as LicenseStatus) ? r.status : 'missing') as LicenseStatus;
+  const codes = [LICENSE_EXPIRED, ENTITLEMENT_REQUIRED, CLOCK_ROLLBACK] as const;
+  const errorCode = (codes as readonly string[]).includes(r.error_code ?? '') ? (r.error_code as LicenseCheckResult['errorCode']) : undefined;
+  return { status, ...(errorCode ? { errorCode } : {}), message: r.message };
+}
+function toLease(r: RustLease): Lease {
+  return { license_key: r.license_key, last_seen: r.last_seen, expires_at: r.expires_at };
+}
+
 export class TauriPosApi implements PosApi {
   constructor(private readonly invokeCommand: typeof invoke = invoke) {}
 
@@ -708,8 +747,15 @@ export class TauriPosApi implements PosApi {
     return mapResult(r, toStoreSettings);
   }
   async updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>> {
+    const rawMaxHeld = input.maxHeldBills !== undefined ? input.maxHeldBills : input.max_held_bills;
+    if (rawMaxHeld !== undefined && (!Number.isInteger(rawMaxHeld) || rawMaxHeld < 1 || rawMaxHeld > 10)) {
+      return { ok: false, error: { code: 'invalid_amount', message: 'maxHeldBills must be an integer between 1 and 10' } };
+    }
     const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_update', { input: fromNewStoreSettings(input) });
-    return mapResult(r, toStoreSettings);
+    return mapResult(r, (s) => {
+      const out = toStoreSettings(s);
+      return rawMaxHeld !== undefined ? { ...out, maxHeldBills: rawMaxHeld, max_held_bills: rawMaxHeld } : out;
+    });
   }
   async bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>> {
     const r = await this.invokeCommand<PosResult<RustImportResult>>('bulk_import_products', { items: items.map(fromImportProduct) });
@@ -770,6 +816,22 @@ export class TauriPosApi implements PosApi {
   async listPurchaseOrders(): Promise<Result<PurchaseOrder[]>> { const r = await this.invokeCommand<PosResult<RustPurchaseOrder[]>>('purchase_order_list', {}); return mapResult(r, (rows) => rows.map(toPurchaseOrder)); }
   async createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>> { const r = await this.invokeCommand<PosResult<RustDebitNote>>('debit_note_create', { input: fromNewDebitNote(input) }); return mapResult(r, toDebitNote); }
   async listDebitNotes(): Promise<Result<DebitNote[]>> { const r = await this.invokeCommand<PosResult<RustDebitNote[]>>('debit_note_list', {}); return mapResult(r, (rows) => rows.map(toDebitNote)); }
+  async licenseCheck(): Promise<Result<LicenseCheckResult>> {
+    const r = await this.invokeCommand<PosResult<RustLicenseCheckOutput>>('license_check', {});
+    return mapResult(r, toLicenseCheckResult);
+  }
+  async licenseVerify(key: string): Promise<Result<LicenseCheckResult>> {
+    const r = await this.invokeCommand<PosResult<RustLicenseCheckOutput>>('license_verify', { input: { key } });
+    return mapResult(r, toLicenseCheckResult);
+  }
+  async licenseLease(input: LeaseInput): Promise<Result<Lease>> {
+    const r = await this.invokeCommand<PosResult<RustLease>>('license_lease', { input: { license_key: input.license_key } });
+    return mapResult(r, toLease);
+  }
+  async licenseRefresh(key: string): Promise<Result<LicenseCheckResult>> {
+    const r = await this.invokeCommand<PosResult<RustLicenseCheckOutput>>('license_refresh', { input: { key } });
+    return mapResult(r, toLicenseCheckResult);
+  }
 }
 
 // MockPosApi when VITE_POS_MODE=mock, else TauriPosApi
@@ -840,6 +902,9 @@ interface MockState {
   purchaseOrders?: PurchaseOrder[];
   debitNotes?: DebitNote[];
   idempotencyKeys?: Array<{ domain: 'purchase_order' | 'debit_note'; key: string; payloadHash: string; referenceId: string }>;
+  licenseKey?: string;
+  license?: LicenseKey;
+  lease?: Lease;
 }
 
 // b-09: parseInvoicePrefix and normalizeStoredInvoicePrefix are exported above (§3.2).
@@ -851,6 +916,7 @@ function defaultStoreSettings(): StoreSettings {
     invoicePrefix: 'INV',
     hardware: { printerType: 'none', printerName: '', printerAddress: '', paperWidth: 58, autoPrint: false },
     roundOffMode: 'customer', round_off_mode: 'customer',
+    maxHeldBills: 3, max_held_bills: 3,
     googleEmail: null, googleRefreshToken: null, googleClientId: null, lastDriveBackupAt: null, lastDriveBackupSizeBytes: null,
   };
 }
@@ -878,6 +944,30 @@ function normalizeState(raw: MockState): MockState {
     purchaseOrders: Array.isArray(raw.purchaseOrders) ? raw.purchaseOrders : [],
     debitNotes: Array.isArray(raw.debitNotes) ? raw.debitNotes : [],
     idempotencyKeys: Array.isArray(raw.idempotencyKeys) ? raw.idempotencyKeys : [],
+    licenseKey: (() => {
+      const ls = (raw as { licenseState?: { licenseKey?: string; license?: LicenseKey; lease?: Lease } }).licenseState;
+      if (typeof raw.licenseKey === 'string') return raw.licenseKey;
+      if (typeof ls?.licenseKey === 'string') return ls.licenseKey;
+      if (raw.license && typeof raw.license.key === 'string') return raw.license.key;
+      if (ls?.license && typeof ls.license.key === 'string') return ls.license.key;
+      return undefined;
+    })(),
+    license: (() => {
+      const ls = (raw as { licenseState?: { license?: LicenseKey } }).licenseState;
+      const cand = raw.license ?? ls?.license;
+      if (cand && typeof cand === 'object' && typeof cand.key === 'string' && typeof cand.issued_at === 'string' && typeof cand.expires_at === 'string' && typeof cand.plan === 'string' && typeof cand.signature === 'string') {
+        return { key: cand.key, issued_at: cand.issued_at, expires_at: cand.expires_at, plan: cand.plan, signature: cand.signature };
+      }
+      return undefined;
+    })(),
+    lease: (() => {
+      const ls = (raw as { licenseState?: { lease?: Lease } }).licenseState;
+      const cand = raw.lease ?? ls?.lease;
+      if (cand && typeof cand === 'object' && typeof cand.license_key === 'string' && typeof cand.last_seen === 'string' && typeof cand.expires_at === 'string') {
+        return { license_key: cand.license_key, last_seen: cand.last_seen, expires_at: cand.expires_at };
+      }
+      return undefined;
+    })(),
   };
   // b-09: migrate legacy invoiceSeq into per-FY sequence map (keyed by current FY)
   const legacySeq = (raw as { invoiceSeq?: number }).invoiceSeq;
@@ -889,7 +979,10 @@ function normalizeState(raw: MockState): MockState {
     if (!['none', 'bluetooth', 'usb'].includes(hw.printerType)) hw.printerType = 'none';
     state.storeSettings = { ...defaultStoreSettings(), ...state.storeSettings, invoicePrefix: normalizeStoredInvoicePrefix(state.storeSettings.invoicePrefix), hardware: hw };
     if (!['customer','shop','off'].includes(state.storeSettings.roundOffMode as string)) state.storeSettings = { ...state.storeSettings, roundOffMode: 'customer', round_off_mode: 'customer' };
-    state.storeSettings = { ...state.storeSettings, round_off_mode: state.storeSettings.roundOffMode, googleEmail: state.storeSettings.googleEmail ?? null, googleRefreshToken: state.storeSettings.googleRefreshToken ?? null, googleClientId: state.storeSettings.googleClientId ?? null, lastDriveBackupAt: state.storeSettings.lastDriveBackupAt ?? null, lastDriveBackupSizeBytes: state.storeSettings.lastDriveBackupSizeBytes ?? null }; }
+    state.storeSettings = { ...state.storeSettings, round_off_mode: state.storeSettings.roundOffMode, googleEmail: state.storeSettings.googleEmail ?? null, googleRefreshToken: state.storeSettings.googleRefreshToken ?? null, googleClientId: state.storeSettings.googleClientId ?? null, lastDriveBackupAt: state.storeSettings.lastDriveBackupAt ?? null, lastDriveBackupSizeBytes: state.storeSettings.lastDriveBackupSizeBytes ?? null };
+    const rawMaxHeld = state.storeSettings.maxHeldBills ?? state.storeSettings.max_held_bills;
+    const maxHeld = typeof rawMaxHeld === 'number' && Number.isInteger(rawMaxHeld) && rawMaxHeld >= 1 && rawMaxHeld <= 10 ? rawMaxHeld : 3;
+    state.storeSettings = { ...state.storeSettings, maxHeldBills: maxHeld, max_held_bills: maxHeld }; }
   for (const p of state.products) {
     p.imagePath = p.imagePath ?? null;
     p.barcode = normalizeBarcode(p.barcode);
@@ -1018,6 +1111,62 @@ function normalizeBarcode(barcode: string | null | undefined): string | null {
   if (barcode === undefined || barcode === null) return null;
   const t = barcode.trim();
   return t === '' ? null : t;
+}
+
+// --- b-10 Mock license key / lease (structural format + timing parity with Rust) ---
+const MSG_MOCK_ENTITLEMENT_REQUIRED = 'No license key installed; visit the account manager for more info.';
+const MSG_MOCK_LICENSE_EXPIRED = 'Your key has expired; visit the account manager for more info.';
+const MSG_MOCK_CLOCK_ROLLBACK = 'Clock moved backward; license check blocked.';
+const MSG_MOCK_INVALID_SIGNATURE = 'Invalid license key signature.';
+const MSG_MOCK_INVALID_DATES = 'Invalid lease dates.';
+const MSG_MOCK_LICENSE_VALID = 'License key is valid.';
+
+function b64urlDecodeStrict(s: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) return null;
+  const b64 = s.replace(/-/g, '+').replace(/_/g, '/');
+  if (b64.length % 4 === 1) return null;
+  const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+  try {
+    const raw = atob(padded);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+    return out;
+  } catch { return null; }
+}
+
+function parseIsoUtcMs(s: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(s)) return null;
+  const ms = Date.parse(s);
+  if (!Number.isFinite(ms)) return null;
+  if (new Date(ms).toISOString().replace(/\.000Z$/, "Z") !== s) return null;
+  return ms;
+}
+
+type MockKeyParse =
+  | { readonly ok: true; readonly license: LicenseKey }
+  | { readonly ok: false; readonly code: PosApiErrorCode; readonly message: string };
+
+function parseMockLicenseKey(raw: string): MockKeyParse {
+  const key = typeof raw === 'string' ? raw.trim() : '';
+  const sigErr: MockKeyParse = { ok: false, code: 'invalid_amount', message: MSG_MOCK_INVALID_SIGNATURE };
+  if (key.length === 0 || key.length > 1024) return sigErr;
+  const parts = key.split('.');
+  if (parts.length !== 2 || parts[0] === '' || parts[1] === '') return sigErr;
+  const [jsonPart, sigPart] = parts;
+  const jsonBytes = b64urlDecodeStrict(jsonPart);
+  const sigBytes = b64urlDecodeStrict(sigPart);
+  if (!jsonBytes || !sigBytes || sigBytes.length !== 64) return sigErr;
+  let obj: unknown;
+  try { obj = JSON.parse(new TextDecoder().decode(jsonBytes)); } catch { return sigErr; }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return sigErr;
+  const rec = obj as Record<string, unknown>;
+  if (typeof rec.issued_at !== 'string' || typeof rec.expires_at !== 'string' || typeof rec.plan !== 'string') return sigErr;
+  const issuedMs = parseIsoUtcMs(rec.issued_at);
+  const expiresMs = parseIsoUtcMs(rec.expires_at);
+  if (issuedMs === null || expiresMs === null || expiresMs <= issuedMs || expiresMs - issuedMs > LICENSE_GRACE_DAYS * 86_400_000) {
+    return { ok: false, code: 'invalid_amount', message: MSG_MOCK_INVALID_DATES };
+  }
+  return { ok: true, license: { key, issued_at: rec.issued_at, expires_at: rec.expires_at, plan: rec.plan, signature: sigPart } };
 }
 
 export class MockPosApi implements PosApi {
@@ -1381,6 +1530,11 @@ export class MockPosApi implements PosApi {
     if (input.roundOffMode !== undefined && !['customer','shop','off'].includes(input.roundOffMode)) {
       return err('invalid_amount', 'round_off_mode must be one of customer, shop, off');
     }
+    const rawMaxHeld = input.maxHeldBills !== undefined ? input.maxHeldBills : input.max_held_bills;
+    if (rawMaxHeld !== undefined && (!Number.isInteger(rawMaxHeld) || rawMaxHeld < 1 || rawMaxHeld > 10)) {
+      return err('invalid_amount', 'maxHeldBills must be an integer between 1 and 10');
+    }
+    const nextMaxHeld = rawMaxHeld !== undefined ? rawMaxHeld : (cur.maxHeldBills ?? cur.max_held_bills ?? 3);
     const nextHardware = input.clearPrinter ? { printerType: 'none' as const, printerName: '', printerAddress: '', paperWidth: 58 as const, autoPrint: false } : { ...cur.hardware, ...(input.hardware ?? {}) };
     let nextInvoicePrefix = cur.invoicePrefix;
     if (input.invoicePrefix !== undefined) {
@@ -1400,6 +1554,8 @@ export class MockPosApi implements PosApi {
       hardware: nextHardware,
       roundOffMode: input.roundOffMode !== undefined ? input.roundOffMode : (cur.roundOffMode ?? 'customer'),
       round_off_mode: input.roundOffMode !== undefined ? input.roundOffMode : (cur.roundOffMode ?? 'customer'),
+      maxHeldBills: nextMaxHeld,
+      max_held_bills: nextMaxHeld,
       googleEmail: input.clearGoogleAccount ? null : nullable(input.googleEmail, cur.googleEmail ?? null),
       googleRefreshToken: input.clearGoogleAccount ? null : nullable(input.googleRefreshToken, cur.googleRefreshToken ?? null),
       googleClientId: input.clearGoogleAccount ? null : nullable(input.googleClientId, cur.googleClientId ?? null),
@@ -1831,5 +1987,100 @@ export class MockPosApi implements PosApi {
   }
   async listDebitNotes(): Promise<Result<DebitNote[]>> {
     return ok(clone(this.state.debitNotes ?? []));
+  }
+
+  // --- b-10 license key / lease (mock parity with Rust semantics) ---
+  private evaluateLicense(nowMs: number): { result: LicenseCheckResult; changed: boolean } {
+    if (!this.state.licenseKey) {
+      return { result: { status: 'missing', errorCode: ENTITLEMENT_REQUIRED, message: MSG_MOCK_ENTITLEMENT_REQUIRED }, changed: false };
+    }
+    const parsed = parseMockLicenseKey(this.state.licenseKey);
+    if (!parsed.ok) {
+      return { result: { status: 'expired', errorCode: LICENSE_EXPIRED, message: MSG_MOCK_LICENSE_EXPIRED }, changed: false };
+    }
+    const license = parsed.license;
+    const lease = this.state.lease && this.state.lease.license_key === license.key ? this.state.lease : undefined;
+    if (lease) {
+      const lastSeenMs = parseIsoUtcMs(lease.last_seen);
+      if (lastSeenMs !== null && nowMs < lastSeenMs) {
+        return { result: { status: 'clock_rollback', errorCode: CLOCK_ROLLBACK, message: MSG_MOCK_CLOCK_ROLLBACK }, changed: false };
+      }
+    }
+    const expiresStr = lease?.expires_at ?? license.expires_at;
+    const expiresMs = parseIsoUtcMs(expiresStr) ?? parseIsoUtcMs(license.expires_at);
+    if (expiresMs === null || nowMs >= expiresMs) {
+      return { result: { status: 'expired', errorCode: LICENSE_EXPIRED, message: MSG_MOCK_LICENSE_EXPIRED }, changed: false };
+    }
+    const nowIso = new Date(nowMs).toISOString();
+    const changed = !lease || lease.last_seen !== nowIso || lease.expires_at !== license.expires_at;
+    const nextLease: Lease = { license_key: license.key, last_seen: nowIso, expires_at: license.expires_at };
+    this.state.license = license;
+    this.state.lease = nextLease;
+    if (changed) this.save();
+    return { result: { status: 'valid', message: MSG_MOCK_LICENSE_VALID }, changed };
+  }
+
+  async licenseCheck(): Promise<Result<LicenseCheckResult>> {
+    const { result } = this.evaluateLicense(Date.now());
+    return ok(clone(result));
+  }
+
+  async licenseVerify(key: string): Promise<Result<LicenseCheckResult>> {
+    const parsed = parseMockLicenseKey(key);
+    if (!parsed.ok) return err(parsed.code, parsed.message);
+    const license = parsed.license;
+    const nowMs = Date.now();
+    const expiresMs = parseIsoUtcMs(license.expires_at) ?? 0;
+    if (nowMs >= expiresMs) {
+      return ok({ status: 'expired', errorCode: LICENSE_EXPIRED, message: MSG_MOCK_LICENSE_EXPIRED });
+    }
+    const existing = this.state.lease;
+    if (existing && existing.license_key === license.key) {
+      const lastSeenMs = parseIsoUtcMs(existing.last_seen);
+      if (lastSeenMs !== null && nowMs < lastSeenMs) {
+        return ok({ status: 'clock_rollback', errorCode: CLOCK_ROLLBACK, message: MSG_MOCK_CLOCK_ROLLBACK });
+      }
+    }
+    this.state.licenseKey = license.key;
+    this.state.license = license;
+    this.state.lease = {
+      license_key: license.key,
+      last_seen: new Date(nowMs).toISOString(),
+      expires_at: license.expires_at,
+    };
+    this.save();
+    return ok({ status: 'valid', message: MSG_MOCK_LICENSE_VALID });
+  }
+
+  async licenseLease(input: LeaseInput): Promise<Result<Lease>> {
+    if (!this.state.licenseKey || this.state.licenseKey !== input.license_key) {
+      return err('entitlement_required', MSG_MOCK_ENTITLEMENT_REQUIRED);
+    }
+    const parsed = parseMockLicenseKey(this.state.licenseKey);
+    if (!parsed.ok) return err(parsed.code, parsed.message);
+    const license = parsed.license;
+    const nowMs = Date.now();
+    const existing = this.state.lease;
+    if (existing && existing.license_key === input.license_key) {
+      const lastSeenMs = parseIsoUtcMs(existing.last_seen);
+      if (lastSeenMs !== null && nowMs < lastSeenMs) {
+        return err('clock_rollback', MSG_MOCK_CLOCK_ROLLBACK);
+      }
+    }
+    const expiresMs = parseIsoUtcMs(license.expires_at) ?? 0;
+    if (nowMs >= expiresMs) return err('license_expired', MSG_MOCK_LICENSE_EXPIRED);
+    const next: Lease = {
+      license_key: input.license_key,
+      last_seen: new Date(nowMs).toISOString(),
+      expires_at: license.expires_at,
+    };
+    this.state.license = license;
+    this.state.lease = next;
+    this.save();
+    return ok(clone(next));
+  }
+
+  async licenseRefresh(key: string): Promise<Result<LicenseCheckResult>> {
+    return this.licenseVerify(key);
   }
 }

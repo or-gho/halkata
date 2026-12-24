@@ -116,10 +116,33 @@ test("b05 Mock: backup/preview/restore, GST+Khata reports, insights summary, Goo
   expect(invoices.ok && invoices.value.length).toBe(1);
 });
 
+function mockB64Url(input: string | Uint8Array): string {
+  const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+  return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function mockLicenseKey(): string {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+  const sig = new Uint8Array(64).fill(7);
+  return `${mockB64Url(json)}.${mockB64Url(sig)}`;
+}
+async function seedMockLicense(page: Page) {
+  await page.evaluate((key: string) => {
+    const raw = localStorage.getItem("hal-khata-pos-v1");
+    const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    st.licenseKey = key;
+    delete st.lease;
+    localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
+  }, mockLicenseKey());
+  await page.reload();
+}
+
 async function resetPage(page: Page) {
   await page.goto("/");
   await page.evaluate(() => localStorage.clear());
   await page.reload();
+  await seedMockLicense(page);
   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
 }
 test.beforeEach(async ({ page }) => { await resetPage(page); });
@@ -131,7 +154,9 @@ test("b05 UI: History nav, checkout invoice in history, reprint feedback", async
   await page.getByRole("button", { name: "Confirm checkout" }).click();
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
   await page.getByRole("button", { name: "History", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "History", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open History page", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "History", exact: true })).toBeVisible();
   await expect(page.getByText(new RegExp(formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1))).first()).toBeVisible();
   await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
   await expect(page.getByText(/58mm Thermal Receipt/).first()).toBeVisible();
@@ -155,13 +180,17 @@ test("b05 UI: cart stock warning badge is non-blocking; fractional kg qty edit",
   await expect(page.getByText(/0\.25 kg •/).first()).toBeVisible();
 });
 
-test("b05 UI: Account drawer sections, Drive connect, backup, reports, insights discount card", async ({ page }) => {
-  await page.getByRole("button", { name: "Account" }).click();
+test("b05 UI: Account flat rows, Drive connect, backup, reports, insights discount card", async ({ page }) => {
+  await page.getByRole("button", { name: "Account", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+  // b-10: flat rows + one default-closed accordion for Drive Sync + Offline Backup.
+  for (const row of ["Settings", "Insights", "CA Reports", "Dashboard", "Feedback", "Help"]) {
+    await expect(page.getByText(row, { exact: true }).first()).toBeVisible();
+  }
+  const acc = page.getByRole("button", { name: "Drive Sync & Offline Backup", exact: true });
+  await acc.click();
   await expect(page.getByText("Google Drive Sync")).toBeVisible();
-  await expect(page.getByText("Offline Backup")).toBeVisible();
-  await expect(page.getByText("CA Reports")).toBeVisible();
-  await page.getByRole("button", { name: "Google Drive Sync", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Offline Backup", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Backup to Google Drive Now" }).click();
   await expect(page.getByText(/Google Drive not connected/).first()).toBeVisible();
   await page.getByLabel(/Google Client ID/).fill("test-client");
@@ -169,16 +198,14 @@ test("b05 UI: Account drawer sections, Drive connect, backup, reports, insights 
   await expect(page.getByText(/Google Account:/)).toBeVisible();
   await page.getByRole("button", { name: "Backup to Google Drive Now" }).click();
   await expect(page.getByText(/Google Drive backup created/).first()).toBeVisible();
-  await page.getByRole("button", { name: "Offline Backup", exact: true }).click();
-  await page.getByRole("button", { name: "Export backup" }).click();
+  await page.getByRole("button", { name: "Export backup", exact: true }).click();
   await expect(page.getByText(/Backup exported:/).first()).toBeVisible();
-  await page.getByRole("button", { name: "Restore backup" }).click();
+  await page.getByRole("button", { name: "Restore backup", exact: true }).click();
   await expect(page.getByText(/Backup restored/).first()).toBeVisible();
-  await page.getByRole("button", { name: "CA Reports", exact: true }).click();
+  await page.getByRole("button", { name: "Open CA Reports", exact: true }).click();
   await page.getByRole("button", { name: "Export GST Report" }).click();
   await expect(page.getByText(/GST report exported:/).first()).toBeVisible();
-  await page.getByRole("button", { name: "Insights", exact: true }).click();
-  await page.getByRole("button", { name: "View Insights" }).click();
+  await page.getByRole("button", { name: "View Insights", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Insights" }).first()).toBeVisible();
   await expect(page.getByText(/Discount Impact/).first()).toBeVisible();
   await expect(page.getByText(/Expected Revenue/).first()).toBeVisible();
@@ -210,6 +237,7 @@ test("b05 UI: History Share on WhatsApp copies invoice summary (mock fallback)",
   await page.getByRole("button", { name: "Confirm checkout" }).click();
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
   await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Open History page", exact: true }).click();
   await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
   await page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
   await expect(page.getByText(/Invoice summary copied/).first()).toBeVisible();

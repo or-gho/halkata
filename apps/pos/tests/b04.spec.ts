@@ -76,18 +76,41 @@ test("b04 Mock: resolveScanCode duplicate barcode -> variant with unit; empty ->
   if (!empty.ok) expect(empty.error.code).toBe("not_found");
 });
 
+function mockB64Url(input: string | Uint8Array): string {
+  const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+  return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function mockLicenseKey(): string {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+  const sig = new Uint8Array(64).fill(7);
+  return `${mockB64Url(json)}.${mockB64Url(sig)}`;
+}
+async function seedMockLicense(page: Page) {
+  await page.evaluate((key: string) => {
+    const raw = localStorage.getItem("hal-khata-pos-v1");
+    const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    st.licenseKey = key;
+    delete st.lease;
+    localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
+  }, mockLicenseKey());
+  await page.reload();
+}
+
 async function resetPage(page: Page) {
   await page.goto("/");
   await page.evaluate(() => localStorage.clear());
   await page.reload();
+  await seedMockLicense(page);
   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
+  await expect(page.getByLabel(/Search products/)).toBeVisible();
 }
 test.beforeEach(async ({ page }) => { await resetPage(page); });
 
 test("settings: Counter Hardware card, printer list, Save & Test Print, auto-print toggle", async ({ page }) => {
   await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Counter Hardware" })).toBeVisible();
   await page.getByRole("button", { name: "Scan / Refresh Printers" }).click();
   await expect(page.getByText(/RPP02N \(Mock\)/).first()).toBeVisible();
@@ -101,8 +124,7 @@ test("settings: Counter Hardware card, printer list, Save & Test Print, auto-pri
 test("settings: desktop HID scanner test captures rapid burst (desktop only)", async ({ page }) => {
   const width = page.viewportSize()?.width ?? 1280;
   await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await expect(page.getByText(/Desktop Scanner Test/)).toBeVisible();
   if (width > 600) {
     await page.evaluate(() => {
@@ -121,8 +143,7 @@ test("settings: HID burst over 128 chars is discarded (bounded buffer)", async (
   const width = page.viewportSize()?.width ?? 1280;
   test.skip(width <= 600, "desktop HID only");
   await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await expect(page.getByText(/Desktop Scanner Test/)).toBeVisible();
   await page.evaluate(() => {
     const fire = (key: string) =>
@@ -181,8 +202,7 @@ test("desktop HID burst on BillScreen adds to cart; ignored while Settings/Check
   await expect(page.getByText(/1 pcs • ₹28\.00/)).toBeVisible();
   // Settings open: BillScreen HID gated off; Settings' own scanner test captures instead.
   await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Open Store Settings" }).click();
+  await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Counter Hardware" })).toBeVisible();
   await fireBurst(page, "SKU-001");
   await expect(page.getByText(/Last scan OK: SKU-001/)).toBeVisible();

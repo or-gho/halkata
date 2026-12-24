@@ -8,6 +8,9 @@ use tauri::{Emitter, Manager};
 use sha2::{Digest, Sha256};
 use std::io::{Read as IoRead, Write as IoWrite};
 use uuid::Uuid;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
 pub mod escpos;
 pub mod printer;
@@ -16,7 +19,14 @@ pub const MAX_HELD_BILLS: i64 = 3;
 pub const MAX_CART_ITEMS: i64 = 200;
 pub const MAX_PRODUCTS: i64 = 10000;
 pub const MAX_CUSTOMERS: i64 = 10000;
-pub const MAX_MIGRATION_VERSION: i64 = 8;
+pub const MAX_MIGRATION_VERSION: i64 = 10;
+pub const LICENSE_GRACE_DAYS: i64 = 14;
+pub const MAX_LICENSE_KEY_LEN: usize = 1024;
+/// Compiled-in Ed25519 public key for offline license verification (b-10 D3).
+pub const LICENSE_PUBLIC_KEY: [u8; 32] = [
+    121, 181, 86, 46, 143, 230, 84, 249, 64, 120, 177, 18, 232, 169, 139, 167,
+    144, 31, 133, 58, 230, 149, 190, 215, 224, 227, 145, 11, 173, 4, 150, 100,
+];
 pub const MAX_INVOICE_SEQ_PER_FY: i64 = 66924;
 pub const IST_OFFSET_SECS: i64 = 19_800;
 pub const MAX_SUPPLIER_QTY: f64 = 1_000_000.0;
@@ -67,6 +77,9 @@ pub enum PosApiErrorCode {
     InsufficientStock,
     IdempotencyConflict,
     InvoiceSequenceExhausted,
+    LicenseExpired,
+    EntitlementRequired,
+    ClockRollback,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -900,6 +913,471 @@ fn now_iso() -> String {
 }
 fn new_id() -> String {
     Uuid::new_v4().to_string()
+}
+
+// ---------- b-10 license key / lease (Ed25519 offline verification) ----------
+
+const MSG_ENTITLEMENT_REQUIRED: &str =
+    "No license key installed; visit the account manager for more info.";
+const MSG_LICENSE_EXPIRED: &str =
+    "Your key has expired; visit the account manager for more info.";
+const MSG_CLOCK_ROLLBACK: &str = "Clock moved backward; license check blocked.";
+const MSG_INVALID_SIGNATURE: &str = "Invalid license key signature.";
+const MSG_INVALID_DATES: &str = "Invalid lease dates.";
+const MSG_LICENSE_VALID: &str = "License key is valid.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct LicenseKeyInput {
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct Lease {
+    pub id: String,
+    pub license_key: String,
+    pub last_seen: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct LeaseInput {
+    pub license_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct LicenseCheckOutput {
+    pub status: String,
+    pub error_code: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SignedLease {
+    issued_at: String,
+    expires_at: String,
+    plan: String,
+}
+
+fn check_output(status: &str, error_code: Option<&str>, message: &str) -> LicenseCheckOutput {
+    LicenseCheckOutput {
+        status: status.to_string(),
+        error_code: error_code.map(|s| s.to_string()),
+        message: message.to_string(),
+    }
+}
+
+fn invalid_amount_err(message: &str) -> PosApiError {
+    PosApiError {
+        code: PosApiErrorCode::InvalidAmount,
+        message: message.to_string(),
+    }
+}
+
+/// Ed25519 signature verification seam (injectable public key for tests).
+pub fn verify_with_key(pub_key: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> bool {
+    match VerifyingKey::from_bytes(pub_key) {
+        Ok(vk) => {
+            let signature = Signature::from_bytes(sig);
+            vk.verify(msg, &signature).is_ok()
+        }
+        Err(_) => false,
+    }
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Strict ISO-8601 UTC parser (`YYYY-MM-DDTHH:MM:SSZ`) -> UTC epoch seconds.
+fn parse_iso_utc(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() != 20 {
+        return None;
+    }
+    if b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' || b[19] != b'Z' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<i64> {
+        let part = &s[r];
+        if !part.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        part.parse::<i64>().ok()
+    };
+    let y = num(0..4)?;
+    let mo = num(5..7)?;
+    let d = num(8..10)?;
+    let h = num(11..13)?;
+    let mi = num(14..16)?;
+    let se = num(17..19)?;
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 59 {
+        return None;
+    }
+    let secs = days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + se;
+    if format_iso(secs) == s { Some(secs) } else { None }
+}
+
+/// Decode `<b64url_json>.<b64url_sig>`, verify Ed25519 signature over the raw
+/// JSON bytes, then parse and bound-check lease dates (D3, §4.2).
+fn parse_license_key_with_key(
+    key_text: &str,
+    pub_key: &[u8; 32],
+) -> Result<SignedLease, PosApiError> {
+    if key_text.is_empty() || key_text.len() > MAX_LICENSE_KEY_LEN {
+        return Err(invalid_amount_err(MSG_INVALID_SIGNATURE));
+    }
+    let Some((json_part, sig_part)) = key_text.split_once('.') else {
+        return Err(invalid_amount_err(MSG_INVALID_SIGNATURE));
+    };
+    if json_part.is_empty() || sig_part.is_empty() || sig_part.contains('.') {
+        return Err(invalid_amount_err(MSG_INVALID_SIGNATURE));
+    }
+    let json_bytes = URL_SAFE_NO_PAD
+        .decode(json_part)
+        .map_err(|_| invalid_amount_err(MSG_INVALID_SIGNATURE))?;
+    let sig_bytes = URL_SAFE_NO_PAD
+        .decode(sig_part)
+        .map_err(|_| invalid_amount_err(MSG_INVALID_SIGNATURE))?;
+    let sig_arr: [u8; 64] = sig_bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| invalid_amount_err(MSG_INVALID_SIGNATURE))?;
+    if !verify_with_key(pub_key, &json_bytes, &sig_arr) {
+        return Err(invalid_amount_err(MSG_INVALID_SIGNATURE));
+    }
+    let lease: SignedLease = serde_json::from_slice(&json_bytes)
+        .map_err(|_| invalid_amount_err(MSG_INVALID_SIGNATURE))?;
+    let _ = &lease.plan;
+    let issued = parse_iso_utc(&lease.issued_at)
+        .ok_or_else(|| invalid_amount_err(MSG_INVALID_DATES))?;
+    let expires = parse_iso_utc(&lease.expires_at)
+        .ok_or_else(|| invalid_amount_err(MSG_INVALID_DATES))?;
+    if expires <= issued || expires - issued > LICENSE_GRACE_DAYS * 86_400 {
+        return Err(invalid_amount_err(MSG_INVALID_DATES));
+    }
+    Ok(lease)
+}
+
+/// 0-arg license check: reads stored `license_keys` + `leases`, enforces the
+/// 14-day expiry and the monotonic last_seen clock-rollback guard.
+async fn license_check_core(state: &DbState, now: i64) -> PosResult<LicenseCheckOutput> {
+    let pool = state.pool_snapshot().await;
+    let row = sqlx::query_as::<_, (String, Option<String>, Option<String>, String)>(
+        "SELECT k.expires_at, \
+                (SELECT l.last_seen FROM leases l WHERE l.license_key = k.key_text ORDER BY l.updated_at DESC, l.rowid DESC LIMIT 1), \
+                (SELECT l.expires_at FROM leases l WHERE l.license_key = k.key_text ORDER BY l.updated_at DESC, l.rowid DESC LIMIT 1), \
+                k.key_text \
+         FROM license_keys k ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1",
+    )
+    .fetch_optional(&pool)
+    .await;
+    let (key_expires_at, last_seen, lease_expires_at, _license_key) = match row {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            return PosResult::ok(check_output(
+                "missing",
+                Some("ENTITLEMENT_REQUIRED"),
+                MSG_ENTITLEMENT_REQUIRED,
+            ));
+        }
+        Err(e) => return db_err(e),
+    };
+    let lease_key = _license_key;
+    if let Some(ls) = last_seen.as_deref().and_then(parse_iso_utc) {
+        if now < ls {
+            return PosResult::ok(check_output(
+                "clock_rollback",
+                Some("CLOCK_ROLLBACK"),
+                MSG_CLOCK_ROLLBACK,
+            ));
+        }
+    }
+    let expires_str = lease_expires_at.unwrap_or(key_expires_at);
+    let expires_secs = parse_iso_utc(&expires_str).unwrap_or(i64::MIN);
+    if now >= expires_secs {
+        return PosResult::ok(check_output(
+            "expired",
+            Some("LICENSE_EXPIRED"),
+            MSG_LICENSE_EXPIRED,
+        ));
+    }
+    // Advance last_seen on forward progress; preserve the lease row identity.
+    let now_s = format_iso(now);
+    if last_seen.as_deref() != Some(now_s.as_str()) {
+        let existing_id: Option<String> = match sqlx::query_scalar(
+            "SELECT id FROM leases WHERE license_key = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+        )
+        .bind(&lease_key)
+        .fetch_optional(&pool)
+        .await
+        {
+            Ok(id) => id,
+            Err(e) => return db_err(e),
+        };
+        if let Some(id) = existing_id {
+            if let Err(e) = sqlx::query(
+                "UPDATE leases SET last_seen = ?, expires_at = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(&now_s)
+            .bind(&expires_str)
+            .bind(&now_s)
+            .bind(&id)
+            .execute(&pool)
+            .await
+            {
+                return db_err(e);
+            }
+        } else if let Err(e) = sqlx::query(
+            "INSERT INTO leases (id, license_key, last_seen, expires_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(new_id())
+        .bind(&lease_key)
+        .bind(&now_s)
+        .bind(&expires_str)
+        .bind(&now_s)
+        .execute(&pool)
+        .await
+        {
+            return db_err(e);
+        }
+    }
+    PosResult::ok(check_output("valid", None, MSG_LICENSE_VALID))
+}
+
+/// Verify a license key against an injected public key and atomically upsert
+/// `license_keys` + the initial `leases` row. Tests inject a fixture key via
+/// this seam; production uses `LICENSE_PUBLIC_KEY`.
+async fn license_verify_core_with_key(
+    state: &DbState,
+    input: LicenseKeyInput,
+    now: i64,
+    pub_key: &[u8; 32],
+) -> PosResult<LicenseCheckOutput> {
+    let key_text = input.key.trim().to_string();
+    let parsed = match parse_license_key_with_key(&key_text, pub_key) {
+        Ok(p) => p,
+        Err(e) => return from_err(e),
+    };
+    let expires_secs = parse_iso_utc(&parsed.expires_at).unwrap_or(i64::MIN);
+    if now >= expires_secs {
+        return PosResult::ok(check_output(
+            "expired",
+            Some("LICENSE_EXPIRED"),
+            MSG_LICENSE_EXPIRED,
+        ));
+    }
+    let now_s = format_iso(now);
+    let signature = key_text
+        .rsplit_once('.')
+        .map(|(_, s)| s.to_string())
+        .unwrap_or_default();
+    let mut tx = match state.pool_snapshot().await.begin_with("BEGIN IMMEDIATE").await {
+        Ok(t) => t,
+        Err(e) => return tx_err(e),
+    };
+    let existing: Option<(String, String)> = match sqlx::query_as(
+        "SELECT id, last_seen FROM leases WHERE license_key = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(&key_text)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = tx.rollback().await;
+            return tx_err(e);
+        }
+    };
+    let mut lease_existing_id: Option<String> = None;
+    if let Some((id, ls)) = existing {
+        if let Some(ls_secs) = parse_iso_utc(&ls) {
+            if now < ls_secs {
+                let _ = tx.rollback().await;
+                return PosResult::ok(check_output(
+                    "clock_rollback",
+                    Some("CLOCK_ROLLBACK"),
+                    MSG_CLOCK_ROLLBACK,
+                ));
+            }
+        }
+        lease_existing_id = Some(id);
+    }
+    if let Err(e) = sqlx::query(
+        "INSERT INTO license_keys (id, key_text, issued_at, expires_at, plan, signature, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(key_text) DO UPDATE SET issued_at = excluded.issued_at, expires_at = excluded.expires_at, plan = excluded.plan, signature = excluded.signature",
+    )
+    .bind(new_id())
+    .bind(&key_text)
+    .bind(&parsed.issued_at)
+    .bind(&parsed.expires_at)
+    .bind(&parsed.plan)
+    .bind(&signature)
+    .bind(&now_s)
+    .execute(&mut *tx)
+    .await
+    {
+        let _ = tx.rollback().await;
+        return tx_err(e);
+    }
+    let res = if let Some(id) = lease_existing_id {
+        sqlx::query(
+            "UPDATE leases SET last_seen = ?, expires_at = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(&now_s)
+        .bind(&parsed.expires_at)
+        .bind(&now_s)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
+    } else {
+        sqlx::query(
+            "INSERT INTO leases (id, license_key, last_seen, expires_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(new_id())
+        .bind(&key_text)
+        .bind(&now_s)
+        .bind(&parsed.expires_at)
+        .bind(&now_s)
+        .execute(&mut *tx)
+        .await
+    };
+    if let Err(e) = res {
+        let _ = tx.rollback().await;
+        return tx_err(e);
+    }
+    if let Err(e) = tx.commit().await {
+        return tx_err(e);
+    }
+    PosResult::ok(check_output("valid", None, MSG_LICENSE_VALID))
+}
+
+async fn license_verify_core(
+    state: &DbState,
+    input: LicenseKeyInput,
+    now: i64,
+) -> PosResult<LicenseCheckOutput> {
+    license_verify_core_with_key(state, input, now, &LICENSE_PUBLIC_KEY).await
+}
+
+async fn license_lease_core(
+    state: &DbState,
+    input: LeaseInput,
+    now: i64,
+) -> PosResult<Lease> {
+    let mut tx = match state.pool_snapshot().await.begin_with("BEGIN IMMEDIATE").await {
+        Ok(t) => t,
+        Err(e) => return tx_err(e),
+    };
+    let key_row: Option<(String, String)> = match sqlx::query_as(
+        "SELECT issued_at, expires_at FROM license_keys WHERE key_text = ? ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(&input.license_key)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = tx.rollback().await;
+            return tx_err(e);
+        }
+    };
+    let Some((_issued_at, expires_at)) = key_row else {
+        let _ = tx.rollback().await;
+        return PosResult::err(PosApiErrorCode::EntitlementRequired, MSG_ENTITLEMENT_REQUIRED);
+    };
+    let existing: Option<(String, String)> = match sqlx::query_as(
+        "SELECT id, last_seen FROM leases WHERE license_key = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(&input.license_key)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = tx.rollback().await;
+            return tx_err(e);
+        }
+    };
+    let mut existing_id: Option<String> = None;
+    if let Some((id, ls)) = existing {
+        if let Some(ls_secs) = parse_iso_utc(&ls) {
+            if now < ls_secs {
+                let _ = tx.rollback().await;
+                return PosResult::err(PosApiErrorCode::ClockRollback, MSG_CLOCK_ROLLBACK);
+            }
+        }
+        existing_id = Some(id);
+    }
+    let expires_secs = parse_iso_utc(&expires_at).unwrap_or(i64::MIN);
+    if now >= expires_secs {
+        let _ = tx.rollback().await;
+        return PosResult::err(PosApiErrorCode::LicenseExpired, MSG_LICENSE_EXPIRED);
+    }
+    let now_s = format_iso(now);
+    let lease_id = if let Some(id) = existing_id {
+        if let Err(e) = sqlx::query(
+            "UPDATE leases SET last_seen = ?, expires_at = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(&now_s)
+        .bind(&expires_at)
+        .bind(&now_s)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
+        {
+            let _ = tx.rollback().await;
+            return tx_err(e);
+        }
+        id
+    } else {
+        let id = new_id();
+        if let Err(e) = sqlx::query(
+            "INSERT INTO leases (id, license_key, last_seen, expires_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&input.license_key)
+        .bind(&now_s)
+        .bind(&expires_at)
+        .bind(&now_s)
+        .execute(&mut *tx)
+        .await
+        {
+            let _ = tx.rollback().await;
+            return tx_err(e);
+        }
+        id
+    };
+    if let Err(e) = tx.commit().await {
+        return tx_err(e);
+    }
+    PosResult::ok(Lease {
+        id: lease_id,
+        license_key: input.license_key,
+        last_seen: now_s,
+        expires_at,
+    })
+}
+
+/// Optional online refresh (never called per-bill). Local verification + lease
+/// upsert is the offline-safe baseline; network failures never invalidate a
+/// cached lease.
+async fn license_refresh_core(
+    state: &DbState,
+    input: LicenseKeyInput,
+    now: i64,
+) -> PosResult<LicenseCheckOutput> {
+    license_verify_core_with_key(state, input, now, &LICENSE_PUBLIC_KEY).await
 }
 
 /// Canonical SKU generation (spec §3.4): `<INITIALS><PACK>-<SEQ:04>`.
@@ -2246,6 +2724,33 @@ struct CheckoutLine {
 }
 
 async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoice> {
+    // b-10 D2/D7: new-bill creation requires a valid local license; fail closed.
+    let check_result = license_check_core(state, now_secs()).await;
+    if !check_result.ok {
+        return PosResult {
+            ok: false,
+            value: None,
+            error: check_result.error,
+        };
+    }
+    let check = check_result.value.unwrap_or_else(|| {
+        check_output("missing", Some("ENTITLEMENT_REQUIRED"), MSG_ENTITLEMENT_REQUIRED)
+    });
+    match check.status.as_str() {
+        "valid" => {}
+        "expired" => {
+            return PosResult::err(PosApiErrorCode::LicenseExpired, MSG_LICENSE_EXPIRED)
+        }
+        "clock_rollback" => {
+            return PosResult::err(PosApiErrorCode::ClockRollback, MSG_CLOCK_ROLLBACK)
+        }
+        _ => {
+            return PosResult::err(
+                PosApiErrorCode::EntitlementRequired,
+                MSG_ENTITLEMENT_REQUIRED,
+            )
+        }
+    }
     let discount_paise = input.discount_paise.unwrap_or(0);
     let round_off_paise = input.round_off_paise.unwrap_or(0);
     // b-03.1 D4: |roundOffPaise| < 100 paise (reject >= ₹1 round-off).
@@ -5952,6 +6457,35 @@ async fn invoice_list(app: tauri::AppHandle) -> Result<PosResult<Vec<Invoice>>, 
 async fn invoice_get(app: tauri::AppHandle, id: String) -> Result<PosResult<Invoice>, String> {
     let state = app.state::<DbState>(); Ok(invoice_get_core(&state, id).await)
 }
+#[tauri::command]
+async fn license_check(app: tauri::AppHandle) -> Result<PosResult<LicenseCheckOutput>, String> {
+    let state = app.state::<DbState>();
+    Ok(license_check_core(&state, now_secs()).await)
+}
+#[tauri::command]
+async fn license_verify(
+    app: tauri::AppHandle,
+    input: LicenseKeyInput,
+) -> Result<PosResult<LicenseCheckOutput>, String> {
+    let state = app.state::<DbState>();
+    Ok(license_verify_core(&state, input, now_secs()).await)
+}
+#[tauri::command]
+async fn license_lease(
+    app: tauri::AppHandle,
+    input: LeaseInput,
+) -> Result<PosResult<Lease>, String> {
+    let state = app.state::<DbState>();
+    Ok(license_lease_core(&state, input, now_secs()).await)
+}
+#[tauri::command]
+async fn license_refresh(
+    app: tauri::AppHandle,
+    input: LicenseKeyInput,
+) -> Result<PosResult<LicenseCheckOutput>, String> {
+    let state = app.state::<DbState>();
+    Ok(license_refresh_core(&state, input, now_secs()).await)
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -6029,7 +6563,11 @@ pub fn run() {
             purchase_order_create,
             purchase_order_list,
             debit_note_create,
-            debit_note_list
+            debit_note_list,
+            license_check,
+            license_verify,
+            license_lease,
+            license_refresh
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -6052,6 +6590,43 @@ mod tests {
         let _ = std::fs::remove_file(&state.db_path);
         let _ = std::fs::remove_file(format!("{}-wal", state.db_path.display()));
         let _ = std::fs::remove_file(format!("{}-shm", state.db_path.display()));
+    }
+
+    /// Seed a valid local license + lease (expiry within the 14-day grace
+    /// window) so checkout gate tests exercise the licensed path. Production
+    /// gate is untouched; fresh-DB gate tests call init_db directly.
+    async fn seed_valid_license(state: &DbState) {
+        let now = now_secs();
+        let issued = format_iso(now - 60);
+        let expires = format_iso(now + (LICENSE_GRACE_DAYS - 1) * 86_400);
+        let key_text = "test-license-key".to_string();
+        let pool = state.pool_snapshot().await;
+        sqlx::query("INSERT INTO license_keys (id, key_text, issued_at, expires_at, plan, signature, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            .bind(new_id())
+            .bind(&key_text)
+            .bind(&issued)
+            .bind(&expires)
+            .bind("test")
+            .bind("sig")
+            .bind(format_iso(now))
+            .execute(&pool)
+            .await
+            .expect("seed license_keys");
+        sqlx::query("INSERT INTO leases (id, license_key, last_seen, expires_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+            .bind(new_id())
+            .bind(&key_text)
+            .bind(format_iso(now))
+            .bind(&expires)
+            .bind(format_iso(now))
+            .execute(&pool)
+            .await
+            .expect("seed leases");
+    }
+
+    async fn licensed_state(tag: &str) -> DbState {
+        let state = init_db(&temp_db(tag)).await.expect("init_db");
+        seed_valid_license(&state).await;
+        state
     }
 
     fn new_product(sku: &str, price: i64, gst: i64, stock: f64) -> NewProduct {
@@ -6093,7 +6668,7 @@ mod tests {
     fn migrations_apply_with_pragmas_and_version_cap() {
         run(async {
             let state = init_db(&temp_db("mig")).await.expect("init_db");
-            assert_eq!(MAX_MIGRATION_VERSION, 8);
+            assert_eq!(MAX_MIGRATION_VERSION, 10);
             let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
                 .fetch_one(&state.pool_snapshot().await)
                 .await
@@ -6109,7 +6684,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(version <= MAX_MIGRATION_VERSION);
-            assert_eq!(version, 8);
+            assert_eq!(version, 10);
             let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != '_sqlx_migrations' ORDER BY name")
                 .fetch_all(&state.pool_snapshot().await).await.unwrap();
             assert_eq!(
@@ -6125,6 +6700,8 @@ mod tests {
                     "invoice_sequences",
                     "invoices",
                     "khata_ledger",
+                    "leases",
+                    "license_keys",
                     "product_batches",
                     "products",
                     "purchase_order_items",
@@ -6156,7 +6733,7 @@ mod tests {
     #[test]
     fn b03_settings_import_image_scan_and_fifo() {
         run(async {
-            let state = init_db(&temp_db("b03")).await.expect("init_db");
+            let state = licensed_state("b03").await;
             // Settings: default row, update, empty shopName rejected.
             let def = unwrap(store_settings_get_core(&state).await);
             assert_eq!(def.id, "1");
@@ -6402,7 +6979,7 @@ mod tests {
     #[test]
     fn b03_overflow_bounds_and_batch_incrementing() {
         run(async {
-            let state = init_db(&temp_db("b03-bounds")).await.expect("init_db");
+            let state = licensed_state("b03-bounds").await;
             // Product with no initial batch: stock_in increments -B01, -B02, -B03...
             let mut np = new_product("BND-1", 100, 0, 0.0);
             np.sku = "BND-1".into();
@@ -6473,7 +7050,7 @@ mod tests {
     #[test]
     fn all_19_core_handlers_smoke() {
         run(async {
-            let state = init_db(&temp_db("smoke")).await.expect("init_db");
+            let state = licensed_state("smoke").await;
             // products: add/list/get/update/stock_in
             let p = add_ok(&state, "SMOKE-1", 1000, 1200, 10.0).await;
             let adj: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM stock_ledger WHERE product_id=? AND kind='adjustment' AND delta_qty=10.0")
@@ -6567,7 +7144,7 @@ mod tests {
     #[test]
     fn checkout_rollback_preserves_cart_and_writes_no_invoice() {
         run(async {
-            let state = init_db(&temp_db("rollback")).await.expect("init_db");
+            let state = licensed_state("rollback").await;
             let p = add_ok(&state, "ROLL-1", 1000, 0, 10.0).await;
             unwrap(cart_add_core(&state, p.id.clone(), 2.0, None).await);
             let bad = checkout_core(
@@ -6614,7 +7191,7 @@ mod tests {
     #[test]
     fn checkout_unknown_customer_rejected_any_mode() {
         run(async {
-            let state = init_db(&temp_db("unknown-cust")).await.expect("init_db");
+            let state = licensed_state("unknown-cust").await;
             let p = add_ok(&state, "UNK-1", 1000, 0, 10.0).await;
             unwrap(cart_add_core(&state, p.id.clone(), 2.0, None).await);
             let bad = checkout_core(
@@ -6660,7 +7237,7 @@ mod tests {
     #[test]
     fn boundary_error_codes() {
         run(async {
-            let state = init_db(&temp_db("bounds")).await.expect("init_db");
+            let state = licensed_state("bounds").await;
             let pcs = add_ok(&state, "BND-PCS", 1000, 0, 100.0).await;
             // qty: zero/negative/NaN/infinite/fractional-pcs -> invalid_qty; fractional kg ok
             for q in [0.0, -1.0, f64::NAN, f64::INFINITY, 1.5] {
@@ -6832,7 +7409,7 @@ mod tests {
     fn capacity_caps() {
         run(async {
             // held bills cap = 3
-            let state = init_db(&temp_db("capheld")).await.expect("init_db");
+            let state = licensed_state("capheld").await;
             let p = add_ok(&state, "CAP-H", 100, 0, 1000.0).await;
             insert_customer(&state, "cap-cust", 0).await;
             for i in 0..3 {
@@ -6851,7 +7428,7 @@ mod tests {
             cleanup(&state).await;
 
             // cart cap = 200 (seed 201 products directly, then drive cart_add)
-            let state = init_db(&temp_db("capcart")).await.expect("init_db");
+            let state = licensed_state("capcart").await;
             {
                 let mut tx = state.pool_snapshot().await.begin().await.unwrap();
                 for i in 0..201 {
@@ -6879,7 +7456,7 @@ mod tests {
             cleanup(&state).await;
 
             // products cap = 10000 (seed 9999 directly, addProduct reaches cap)
-            let state = init_db(&temp_db("capprod")).await.expect("init_db");
+            let state = licensed_state("capprod").await;
             {
                 let mut tx = state.pool_snapshot().await.begin().await.unwrap();
                 for i in 0..9999 {
@@ -6901,7 +7478,7 @@ mod tests {
     #[test]
     fn gst_parity_credit_only_charge_and_stock_ledger() {
         run(async {
-            let state = init_db(&temp_db("parity")).await.expect("init_db");
+            let state = licensed_state("parity").await;
             insert_customer(&state, "par-cust", 0).await;
             let a = add_ok(&state, "PAR-A", 10000, 1200, 100.0).await;
             let b = add_ok(&state, "PAR-B", 5555, 2800, 100.0).await;
@@ -6978,7 +7555,7 @@ mod tests {
     #[test]
     fn insights_days_left_none_some_and_clamped_zero() {
         run(async {
-            let state = init_db(&temp_db("insights")).await.expect("init_db");
+            let state = licensed_state("insights").await;
             let p = add_ok(&state, "INS-1", 1000, 0, 60.0).await;
             let ins = unwrap(insights_list_core(&state).await);
             let row = ins.iter().find(|i| i.product_id == p.id).unwrap();
@@ -7030,7 +7607,7 @@ mod tests {
     #[test]
     fn backup_vacuum_into_and_restore_integrity() {
         run(async {
-            let state = init_db(&temp_db("backup")).await.expect("init_db");
+            let state = licensed_state("backup").await;
             add_ok(&state, "BKP-1", 1000, 0, 5.0).await;
             let dest = temp_db("backup-dest");
             backup_database(&state, dest.to_str().unwrap())
@@ -7115,7 +7692,7 @@ mod tests {
     #[test]
     fn cart_held_state_transitions_and_not_found_prechecks() {
         run(async {
-            let state = init_db(&temp_db("transitions")).await.expect("init_db");
+            let state = licensed_state("transitions").await;
             let a = add_ok(&state, "TR-A", 1000, 0, 100.0).await;
             let b = add_ok(&state, "TR-B", 2000, 0, 100.0).await;
             // cart_add on existing line increments (does not replace).
@@ -7164,7 +7741,7 @@ mod tests {
     #[test]
     fn line_gross_rounds_half_away_from_zero() {
         run(async {
-            let state = init_db(&temp_db("rounding")).await.expect("init_db");
+            let state = licensed_state("rounding").await;
             let mut np = new_product("RND-1", 5, 0, 100.0);
             np.unit = Unit::Kg;
             let p = unwrap(product_add_core(&state, np).await);
@@ -7209,7 +7786,7 @@ mod tests {
     #[test]
     fn product_add_rolls_back_product_when_ledger_fails() {
         run(async {
-            let state = init_db(&temp_db("rb-add")).await.expect("init_db");
+            let state = licensed_state("rb-add").await;
             // Force the paired ledger write to fail after the product INSERT.
             sqlx::query("DROP TABLE stock_ledger")
                 .execute(&state.pool_snapshot().await)
@@ -7229,7 +7806,7 @@ mod tests {
     #[test]
     fn stock_in_rolls_back_when_ledger_fails() {
         run(async {
-            let state = init_db(&temp_db("rb-stock")).await.expect("init_db");
+            let state = licensed_state("rb-stock").await;
             let p = add_ok(&state, "RB-STK", 1000, 0, 5.0).await;
             sqlx::query("DROP TABLE stock_ledger")
                 .execute(&state.pool_snapshot().await)
@@ -7268,7 +7845,7 @@ mod tests {
     fn checkout_rejects_unrepresentable_qty_and_amount_overflow() {
         run(async {
             // Unrepresentable cart qty -> typed InvalidQty, cart preserved.
-            let state = init_db(&temp_db("ovf-qty")).await.expect("init_db");
+            let state = licensed_state("ovf-qty").await;
             let mut np = new_product("OVF-KG", i64::MAX / 2, 0, 1.0);
             np.unit = Unit::Kg;
             np.mrp_paise = i64::MAX;
@@ -7295,7 +7872,7 @@ mod tests {
             cleanup(&state).await;
 
             // Subtotal accumulation overflow -> typed InvalidAmount, tx rolled back.
-            let state = init_db(&temp_db("ovf-sub")).await.expect("init_db");
+            let state = licensed_state("ovf-sub").await;
             let mut n1 = new_product("OVF-A", i64::MAX, 0, 1.0);
             n1.mrp_paise = i64::MAX;
             let a = unwrap(product_add_core(&state, n1).await);
@@ -7329,7 +7906,7 @@ mod tests {
     #[test]
     fn cart_add_locks_batch_id_option_a() {
         run(async {
-            let state = init_db(&temp_db("batch-lock")).await.expect("init_db");
+            let state = licensed_state("batch-lock").await;
             let prod = add_ok(&state, "LOCK-1", 1000, 0, 10.0).await;
             let batches = unwrap(list_product_batches_core(&state, &prod.id).await);
             assert_eq!(batches.len(), 1);
@@ -7361,7 +7938,7 @@ mod tests {
     #[test]
     fn b04_hardware_airlocks() {
         run(async {
-            let state = init_db(&temp_db("b04-airlock")).await.expect("init_db");
+            let state = licensed_state("b04-airlock").await;
             let _ = unwrap(store_settings_get_core(&state).await);
             // (a) store_settings_update_core rejects invalid hardware values.
             let bad_type = store_settings_update_core(&state, NewStoreSettings {
@@ -7819,7 +8396,7 @@ mod tests {
     #[test]
     fn product_update_records_stock_ledger_delta_atomically() {
         run(async {
-            let state = init_db(&temp_db("upd-ledger")).await.expect("init_db");
+            let state = licensed_state("upd-ledger").await;
             let mut np = new_product("UPD-LED", 1000, 0, 10.0);
             np.unit = Unit::Kg;
             let p = unwrap(product_add_core(&state, np).await);
@@ -7926,7 +8503,7 @@ mod tests {
     #[test]
     fn insights_exact_arithmetic_beyond_f64_integer_range() {
         run(async {
-            let state = init_db(&temp_db("ins-exact")).await.expect("init_db");
+            let state = licensed_state("ins-exact").await;
 
             // 3_002_399_751_580_331 * 3 = 9_007_199_254_740_993 = 2^53 + 1 (not exact in f64).
             // 3_002_399_751_580_329 * 3 = 9_007_199_254_740_987 (not exact in f64).
@@ -8009,7 +8586,7 @@ mod tests {
     #[test]
     fn stock_in_and_cart_add_reject_quantity_sum_overflow() {
         run(async {
-            let state = init_db(&temp_db("qty-ovf")).await.expect("init_db");
+            let state = licensed_state("qty-ovf").await;
             let mut np = new_product("OVF-SUM", 100, 0, 1e308);
             np.unit = Unit::Kg;
             let p = unwrap(product_add_core(&state, np).await);
@@ -8056,7 +8633,7 @@ mod tests {
         assert_eq!(ser_err.code, PosApiErrorCode::InvalidAmount);
 
         run(async {
-            let state = init_db(&temp_db("hold-ser")).await.expect("init_db");
+            let state = licensed_state("hold-ser").await;
             let mut np = new_product("HOLD-INF", 100, 0, 10.0);
             np.unit = Unit::Kg;
             let p = unwrap(product_add_core(&state, np).await);
@@ -8084,7 +8661,7 @@ mod tests {
             use std::sync::Arc;
             // Concurrent cart_add for 210 distinct products: BEGIN IMMEDIATE
             // serializes check+insert, so exactly 200 succeed, 10 get max_cart_items.
-            let state = Arc::new(init_db(&temp_db("capatomic")).await.expect("init_db"));
+            let state = Arc::new(licensed_state("capatomic").await);
             {
                 let mut tx = state.pool_snapshot().await.begin().await.unwrap();
                 for i in 0..210 {
@@ -8116,7 +8693,7 @@ mod tests {
 
             // Concurrent held_bill_hold: pre-fill 2, then 4 racers (each adds its own
             // product first) — exactly one wins the last slot; held never exceeds 3.
-            let state = Arc::new(init_db(&temp_db("capheldatomic")).await.expect("init_db"));
+            let state = Arc::new(licensed_state("capheldatomic").await);
             let p = add_ok(&state, "CHA-0", 100, 0, 100.0).await;
             for i in 0..2 {
                 unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
@@ -8158,7 +8735,7 @@ mod tests {
         run(async {
             // Product deleted after cart_add (via FK-off side pool): LEFT JOIN seam
             // yields typed not_found, cart preserved, no invoice written.
-            let state = init_db(&temp_db("precommit-prod")).await.expect("init_db");
+            let state = licensed_state("precommit-prod").await;
             let p = add_ok(&state, "PRE-1", 1000, 0, 0.0).await;
             unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
             {
@@ -8179,7 +8756,7 @@ mod tests {
             cleanup(&state).await;
 
             // Customer deleted after cart_add: in-tx pre-check -> not_found, cart preserved.
-            let state = init_db(&temp_db("precommit-cust")).await.expect("init_db");
+            let state = licensed_state("precommit-cust").await;
             insert_customer(&state, "pre-cust", 0).await;
             let p = add_ok(&state, "PRE-2", 1000, 0, 10.0).await;
             unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
@@ -8200,7 +8777,7 @@ mod tests {
     #[test]
     fn b031_roundoff_bound_formula_negative_airlock_and_barcode_normalization() {
         run(async {
-            let state = init_db(&temp_db("b031")).await.expect("init_db");
+            let state = licensed_state("b031").await;
             // Barcode "" -> NULL on add; duplicate/empty barcodes allowed.
             let mut np = new_product("B031-A", 10000, 1800, 10.0);
             np.barcode = Some("".into());
@@ -8327,7 +8904,7 @@ mod tests {
             let _ = std::fs::remove_file(format!("{}-shm", path.display()));
 
             // Part B: full migrate! path reaches v3 and is re-runnable.
-            let state = init_db(&temp_db("b031-mig")).await.expect("init_db");
+            let state = licensed_state("b031-mig").await;
             let mut np = new_product("B031-MIG", 100, 0, 1.0);
             np.barcode = Some("  ".into());
             let p = unwrap(product_add_core(&state, np).await);
@@ -8339,7 +8916,7 @@ mod tests {
             assert_eq!(empty, 0);
             let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
                 .fetch_one(&state.pool_snapshot().await).await.unwrap();
-            assert_eq!(version, 8);
+            assert_eq!(version, 10);
             cleanup(&state).await;
         });
     }
@@ -8347,7 +8924,7 @@ mod tests {
     #[test]
     fn b05_roundoff_backup_restore_reports_and_google_airlocks() {
         run(async {
-            let state = init_db(&temp_db("b05")).await.expect("init_db");
+            let state = licensed_state("b05").await;
             let prod = add_ok(&state, "B05-1", 1050, 0, 100.0).await;
             // customer mode: 1050 -> 1000 (-50)
             unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
@@ -8501,7 +9078,7 @@ mod tests {
     #[test]
     fn b05_oauth_loopback_and_drive_mock_flow() {
         run(async {
-            let state = init_db(&temp_db("b05-oauth")).await.expect("init_db");
+            let state = licensed_state("b05-oauth").await;
             let holder = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let base = start_mock_google_server(holder.clone());
             let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -8584,7 +9161,7 @@ mod tests {
     #[test]
     fn b05_clear_printer_persists_auto_print_false() {
         run(async {
-            let state = init_db(&temp_db("b05-clear-printer")).await.expect("init_db");
+            let state = licensed_state("b05-clear-printer").await;
             let _ = unwrap(store_settings_get_core(&state).await);
             let set = unwrap(store_settings_update_core(&state, NewStoreSettings {
                 invoice_prefix: None,
@@ -8620,7 +9197,7 @@ mod tests {
             let gz = gzip_compress(&vec![0u8; 2048]).expect("gzip zeros");
             assert!(gzip_decompress_bounded(&gz, 1024).is_err());
             // Archive bound: sparse file of MAX+1 bytes is rejected on preview.
-            let state = init_db(&temp_db("b05-bounds")).await.expect("init_db");
+            let state = licensed_state("b05-bounds").await;
             let big = std::env::temp_dir().join(format!("hal-b05-big-{}.halkhata.gz", Uuid::new_v4()));
             let f = std::fs::File::create(&big).unwrap();
             f.set_len((MAX_BACKUP_ARCHIVE_BYTES + 1) as u64).unwrap();
@@ -8635,7 +9212,7 @@ mod tests {
     #[test]
     fn b05_migration_0005_round_off_insert_and_update_triggers() {
         run(async {
-            let state = init_db(&temp_db("b05-mig-trigger")).await.expect("init_db");
+            let state = licensed_state("b05-mig-trigger").await;
             let pool = state.pool_snapshot().await;
             let ins_bad = sqlx::query("INSERT INTO store_settings (id, shop_name, updated_at, round_off_mode) VALUES ('2', 'X', '2026-01-01T00:00:00Z', 'bogus')")
                 .execute(&pool).await;
@@ -8654,7 +9231,7 @@ mod tests {
     fn b05_max_image_size_5mib_boundary() {
         run(async {
             assert_eq!(MAX_IMAGE_SIZE_BYTES, 5_242_880);
-            let state = init_db(&temp_db("b05-image")).await.expect("init_db");
+            let state = licensed_state("b05-image").await;
             let prod = add_ok(&state, "B05-IMG", 1000, 0, 1.0).await;
             let dir = std::env::temp_dir().join(format!("hal-b05-img-{}", Uuid::new_v4()));
             let exact = encode_base64(&vec![7u8; 5_242_880]);
@@ -9218,7 +9795,7 @@ mod tests {
     #[test]
     fn invoice_prefix_checkout_sequence_not_reset() {
         run(async {
-            let state = init_db(&temp_db("b09-pfx")).await.expect("init_db");
+            let state = licensed_state("b09-pfx").await;
             let prod = add_ok(&state, "B09-PFX", 1000, 0, 100.0).await;
             let fy_key = fy_scope_key_from_utc_secs(now_secs());
             assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, format!("INV/{fy_key}/AA01"));
@@ -9235,7 +9812,7 @@ mod tests {
     #[test]
     fn invoice_prefix_checkout_seq_grows_past_9999() {
         run(async {
-            let state = init_db(&temp_db("b09-seq")).await.expect("init_db");
+            let state = licensed_state("b09-seq").await;
             let pool = state.pool_snapshot().await;
             let fy_key = fy_scope_key_from_utc_secs(now_secs());
             // Seed 9999 in invoice_sequences for current FY.
@@ -9332,7 +9909,7 @@ mod tests {
     #[test]
     fn invoice_sequence_exhausted_rolls_back() {
         run(async {
-            let state = init_db(&temp_db("b09-exhaust")).await.expect("init_db");
+            let state = licensed_state("b09-exhaust").await;
             let pool = state.pool_snapshot().await;
             let fy_key = fy_scope_key_from_utc_secs(now_secs());
             sqlx::query("INSERT INTO invoice_sequences (fy_scope_key, last_seq) VALUES (?, 66924)")
@@ -9371,7 +9948,7 @@ mod tests {
     #[test]
     fn legacy_invoice_number_preserved() {
         run(async {
-            let state = init_db(&temp_db("b09-legacy")).await.expect("init_db");
+            let state = licensed_state("b09-legacy").await;
             let pool = state.pool_snapshot().await;
             let inv_id = "legacy-inv-1".to_string();
             sqlx::query("INSERT INTO invoices (id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at, device_id) VALUES (?, 'INV-0001', 0, 0, 0, 0, 0, 0, 0, 'cash', NULL, '2026-01-01T00:00:00Z', 'local-device')")
@@ -9451,7 +10028,7 @@ mod tests {
     #[test]
     fn khata_charge_note_readable_and_backfill() {
         run(async {
-            let state = init_db(&temp_db("b09-khata")).await.expect("init_db");
+            let state = licensed_state("b09-khata").await;
             let pool = state.pool_snapshot().await;
             sqlx::query("INSERT INTO customers (id, name, phone, credit_balance_paise, updated_at, device_id) VALUES ('cust-1', 'Test', '9000000000', 0, '2026-01-01T00:00:00Z', 'local-device')")
                 .execute(&pool)
@@ -9544,5 +10121,390 @@ mod tests {
         let s = String::from_utf8(bytes).unwrap();
         assert!(s.contains("Incl. CGST"), "receipt missing Incl. CGST: {s}");
         assert!(s.contains("Incl. SGST"), "receipt missing Incl. SGST: {s}");
+    }
+
+    // ---------- b-10 Ed25519 license / lease / checkout gate ----------
+
+    use ed25519_dalek::{Signer as _, SigningKey};
+
+    const B10_FIXTURE_KEY: &str = "eyJpc3N1ZWRfYXQiOiIyMDI3LTAxLTAxVDAwOjAwOjAwWiIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTE1VDAwOjAwOjAwWiIsInBsYW4iOiJwcm8ifQ.Y1c9ZlJqu44d378eCf_ilLDwGPRR_W6ZqSzDNkqroQW7BglqgxI8ZH7kTNZTrxNnGW3-PF7GmVoKXyyUF7CDBw";
+
+    fn b10_t0() -> i64 {
+        parse_iso_utc("2027-01-01T00:00:00Z").unwrap()
+    }
+
+    fn b10_test_seed() -> [u8; 32] {
+        let mut s = [0u8; 32];
+        for (i, b) in s.iter_mut().enumerate() {
+            *b = (i + 2) as u8;
+        }
+        s
+    }
+
+    fn b10_signing_key() -> SigningKey {
+        SigningKey::from_bytes(&b10_test_seed())
+    }
+
+    fn b10_make_key(sk: &SigningKey, issued: &str, expires: &str, plan: &str) -> String {
+        let msg = format!(
+            "{{\"issued_at\":\"{issued}\",\"expires_at\":\"{expires}\",\"plan\":\"{plan}\"}}"
+        )
+        .into_bytes();
+        let sig = sk.sign(&msg);
+        format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(&msg),
+            URL_SAFE_NO_PAD.encode(sig.to_bytes())
+        )
+    }
+
+    async fn b10_row_counts(state: &DbState) -> (i64, i64) {
+        let pool = state.pool_snapshot().await;
+        let keys: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM license_keys")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let leases: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM leases")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        (keys, leases)
+    }
+
+    #[test]
+    fn b10_ed25519_roundtrip_and_compiled_key_verifies_fixture() {
+        // Test-keypair seam round-trip.
+        let sk = b10_signing_key();
+        let vk = sk.verifying_key().to_bytes();
+        let msg = b"b10-roundtrip-payload";
+        let sig = sk.sign(msg).to_bytes();
+        assert!(verify_with_key(&vk, msg, &sig));
+        let mut tampered = sig;
+        tampered[0] ^= 0x01;
+        assert!(!verify_with_key(&vk, msg, &tampered));
+        let other = SigningKey::from_bytes(&[7u8; 32]).verifying_key().to_bytes();
+        assert!(!verify_with_key(&other, msg, &sig));
+
+        // Compiled-in public key verifies the known-good signed fixture.
+        let (json_part, sig_part) = B10_FIXTURE_KEY.split_once('.').unwrap();
+        let json = URL_SAFE_NO_PAD.decode(json_part).unwrap();
+        let sig_bytes = URL_SAFE_NO_PAD.decode(sig_part).unwrap();
+        let sig_arr: [u8; 64] = sig_bytes.as_slice().try_into().unwrap();
+        assert!(verify_with_key(&LICENSE_PUBLIC_KEY, &json, &sig_arr));
+        let tampered_fixture = B10_FIXTURE_KEY.replacen(".Y1c9", ".Z1c9", 1);
+        assert!(parse_license_key_with_key(&tampered_fixture, &LICENSE_PUBLIC_KEY).is_err());
+    }
+
+    #[test]
+    fn b10_iso_utc_parser_roundtrip_and_rejects_bad_dates() {
+        let t0 = b10_t0();
+        assert_eq!(format_iso(t0), "2027-01-01T00:00:00Z");
+        assert_eq!(parse_iso_utc("2027-01-01T00:00:00Z"), Some(t0));
+        assert_eq!(parse_iso_utc("2024-02-29T12:34:56Z"), Some(1_709_210_096));
+        assert_eq!(parse_iso_utc("2023-02-29T00:00:00Z"), None);
+        assert_eq!(parse_iso_utc("2027-01-01 00:00:00Z"), None);
+        assert_eq!(parse_iso_utc("2027-01-01T00:00:00+00:00"), None);
+    }
+
+    #[test]
+    fn b10_license_missing_returns_entitlement_required() {
+        run(async {
+            let state = init_db(&temp_db("b10-missing")).await.expect("init_db");
+            let out = unwrap(license_check_core(&state, b10_t0()).await);
+            assert_eq!(out.status, "missing");
+            assert_eq!(out.error_code.as_deref(), Some("ENTITLEMENT_REQUIRED"));
+            assert_eq!(out.message, MSG_ENTITLEMENT_REQUIRED);
+            assert_eq!(
+                MSG_ENTITLEMENT_REQUIRED,
+                "No license key installed; visit the account manager for more info."
+            );
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b10_license_verify_upserts_and_fixed_epoch_boundaries() {
+        run(async {
+            let state = init_db(&temp_db("b10-epoch")).await.expect("init_db");
+            let t0 = b10_t0();
+            let sk = b10_signing_key();
+            let vk = sk.verifying_key().to_bytes();
+            let issued = format_iso(t0);
+            let expires = format_iso(t0 + LICENSE_GRACE_DAYS * 86_400);
+            let key = b10_make_key(&sk, &issued, &expires, "pro");
+
+            // Compiled-in path: fixture verifies and installs rows atomically.
+            let out = unwrap(license_verify_core(&state, LicenseKeyInput { key: B10_FIXTURE_KEY.into() }, t0).await);
+            assert_eq!(out.status, "valid");
+            assert_eq!(out.error_code, None);
+            assert_eq!(b10_row_counts(&state).await, (1, 1));
+            let stored = license_check_core(&state, t0).await;
+            assert_eq!(unwrap(stored).status, "valid");
+
+            // Test-key path wrote separate key rows; upsert stays idempotent.
+            let out2 = unwrap(
+                license_verify_core_with_key(&state, LicenseKeyInput { key: key.clone() }, t0, &vk).await,
+            );
+            assert_eq!(out2.status, "valid");
+            assert_eq!(b10_row_counts(&state).await, (2, 2));
+            unwrap(
+                license_verify_core_with_key(&state, LicenseKeyInput { key: key.clone() }, t0 + 10, &vk).await,
+            );
+            assert_eq!(b10_row_counts(&state).await, (2, 2));
+
+            // Latest key is now the test-signed one (expires t0+14d, last_seen t0+10).
+            // Normal forward time works and advances last_seen.
+            let fwd = unwrap(license_check_core(&state, t0 + 100).await);
+            assert_eq!(fwd.status, "valid");
+            let last_seen: String = sqlx::query_scalar(
+                "SELECT last_seen FROM leases WHERE license_key = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+            )
+            .bind(&key)
+            .fetch_one(&state.pool_snapshot().await)
+            .await
+            .unwrap();
+            assert_eq!(last_seen, format_iso(t0 + 100));
+
+            // Clock moved backward: now < stored last_seen -> CLOCK_ROLLBACK.
+            let back = unwrap(license_check_core(&state, t0 + 99).await);
+            assert_eq!(back.status, "clock_rollback");
+            assert_eq!(back.error_code.as_deref(), Some("CLOCK_ROLLBACK"));
+            assert_eq!(back.message, MSG_CLOCK_ROLLBACK);
+            assert_eq!(
+                MSG_CLOCK_ROLLBACK,
+                "Clock moved backward; license check blocked."
+            );
+
+            // Expiry boundaries: now >= expires_at (t0+14d) and t0+14d+1s.
+            let exp = unwrap(license_check_core(&state, t0 + LICENSE_GRACE_DAYS * 86_400).await);
+            assert_eq!(exp.status, "expired");
+            assert_eq!(exp.error_code.as_deref(), Some("LICENSE_EXPIRED"));
+            assert_eq!(exp.message, MSG_LICENSE_EXPIRED);
+            assert_eq!(
+                MSG_LICENSE_EXPIRED,
+                "Your key has expired; visit the account manager for more info."
+            );
+            let exp1 = unwrap(license_check_core(&state, t0 + LICENSE_GRACE_DAYS * 86_400 + 1).await);
+            assert_eq!(exp1.status, "expired");
+            assert_eq!(exp1.error_code.as_deref(), Some("LICENSE_EXPIRED"));
+
+            // Verify at expiry fails closed with LICENSE_EXPIRED and 0 new rows.
+            let fresh = init_db(&temp_db("b10-verify-exp")).await.expect("init_db");
+            let expv = unwrap(
+                license_verify_core_with_key(&fresh, LicenseKeyInput { key: key.clone() }, t0 + LICENSE_GRACE_DAYS * 86_400, &vk).await,
+            );
+            assert_eq!(expv.status, "expired");
+            assert_eq!(expv.error_code.as_deref(), Some("LICENSE_EXPIRED"));
+            assert_eq!(b10_row_counts(&fresh).await, (0, 0));
+            cleanup(&fresh).await;
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b10_verify_tampered_and_bound_errors_write_zero_rows() {
+        run(async {
+            let state = init_db(&temp_db("b10-tamper")).await.expect("init_db");
+            let t0 = b10_t0();
+            let sk = b10_signing_key();
+            let vk = sk.verifying_key().to_bytes();
+            let issued = format_iso(t0);
+            let expires = format_iso(t0 + 2 * 86_400);
+            let good = b10_make_key(&sk, &issued, &expires, "pro");
+
+            // Tampered signature bytes, wrong key, malformed base64, oversized key.
+            let (j, s) = good.split_once('.').unwrap();
+            let flipped = format!("{j}.{}", if s.starts_with('A') { format!("B{}", &s[1..]) } else { format!("A{}", &s[1..]) });
+            for bad in [
+                flipped,
+                format!("{j}.{}", URL_SAFE_NO_PAD.encode([0u8; 64])),
+                "not-base64!!.also-bad!!".to_string(),
+                "no-dot-here".to_string(),
+                format!("{}.{}", "A".repeat(1024), s),
+            ] {
+                let r = license_verify_core_with_key(&state, LicenseKeyInput { key: bad }, t0, &vk).await;
+                assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
+                assert_eq!(r.error.unwrap().message, "Invalid license key signature.");
+            }
+            assert_eq!(
+                errcode(
+                    &license_verify_core_with_key(
+                        &state,
+                        LicenseKeyInput { key: good.clone() },
+                        t0,
+                        &SigningKey::from_bytes(&[9u8; 32]).verifying_key().to_bytes(),
+                    )
+                    .await
+                ),
+                PosApiErrorCode::InvalidAmount
+            );
+
+            // Invalid lease dates: expires <= issued, or span > 14 days.
+            for (i, e) in [format_iso(t0), format_iso(t0 - 1), format_iso(t0 + LICENSE_GRACE_DAYS * 86_400 + 1)].into_iter().enumerate() {
+                let k = b10_make_key(&sk, &issued, &e, "pro");
+                let r = license_verify_core_with_key(&state, LicenseKeyInput { key: k }, t0, &vk).await;
+                assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount, "case {i}");
+                assert_eq!(r.error.unwrap().message, "Invalid lease dates.", "case {i}");
+            }
+            assert_eq!(b10_row_counts(&state).await, (0, 0));
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b10_verify_is_atomic_when_lease_insert_fails() {
+        run(async {
+            let state = init_db(&temp_db("b10-atomic")).await.expect("init_db");
+            let t0 = b10_t0();
+            let sk = b10_signing_key();
+            let vk = sk.verifying_key().to_bytes();
+            let key = b10_make_key(&sk, &format_iso(t0), &format_iso(t0 + 86_400), "pro");
+            let pool = state.pool_snapshot().await;
+            sqlx::query("CREATE TRIGGER b10_fail_lease BEFORE INSERT ON leases BEGIN SELECT RAISE(ABORT, 'boom'); END")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let r = license_verify_core_with_key(&state, LicenseKeyInput { key }, t0, &vk).await;
+            assert!(!r.ok, "lease failure must fail verify");
+            assert_eq!(b10_row_counts(&state).await, (0, 0));
+            // No partial key row leaked by earlier statement.
+            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM license_keys")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(n, 0);
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b10_lease_monotonic_update_and_errors() {
+        run(async {
+            let state = init_db(&temp_db("b10-lease")).await.expect("init_db");
+            let t0 = b10_t0();
+            let sk = b10_signing_key();
+            let vk = sk.verifying_key().to_bytes();
+            let key = b10_make_key(&sk, &format_iso(t0), &format_iso(t0 + LICENSE_GRACE_DAYS * 86_400), "pro");
+            unwrap(license_verify_core_with_key(&state, LicenseKeyInput { key: key.clone() }, t0, &vk).await);
+
+            let l1 = unwrap(license_lease_core(&state, LeaseInput { license_key: key.clone() }, t0 + 30).await);
+            assert_eq!(l1.last_seen, format_iso(t0 + 30));
+            assert_eq!(l1.expires_at, format_iso(t0 + LICENSE_GRACE_DAYS * 86_400));
+            assert_eq!(b10_row_counts(&state).await, (1, 1));
+
+            let l2 = unwrap(license_lease_core(&state, LeaseInput { license_key: key.clone() }, t0 + 60).await);
+            assert_eq!(l2.id, l1.id, "lease row updates in place");
+            assert_eq!(l2.last_seen, format_iso(t0 + 60));
+            assert_eq!(b10_row_counts(&state).await, (1, 1));
+
+            let back = license_lease_core(&state, LeaseInput { license_key: key.clone() }, t0 + 59).await;
+            assert_eq!(errcode(&back), PosApiErrorCode::ClockRollback);
+            assert_eq!(back.error.unwrap().message, MSG_CLOCK_ROLLBACK);
+
+            let missing = license_lease_core(&state, LeaseInput { license_key: "nope".into() }, t0 + 60).await;
+            assert_eq!(errcode(&missing), PosApiErrorCode::EntitlementRequired);
+
+            let exp = license_lease_core(&state, LeaseInput { license_key: key.clone() }, t0 + LICENSE_GRACE_DAYS * 86_400).await;
+            assert_eq!(errcode(&exp), PosApiErrorCode::LicenseExpired);
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b10_checkout_gate_blocks_without_key_and_allows_with_valid_license() {
+        run(async {
+            // Missing key -> ENTITLEMENT_REQUIRED, bill blocked.
+            let state = init_db(&temp_db("b10-gate-missing")).await.expect("init_db");
+            let p = add_ok(&state, "GATE-1", 1000, 0, 10.0).await;
+            unwrap(cart_add_core(&state, p.id.clone(), 1.0, None).await);
+            let input = || CheckoutInput {
+                payment_mode: "cash".into(),
+                discount_paise: None,
+                round_off_paise: None,
+                round_off_mode: Some("off".into()),
+                customer_id: None,
+            };
+            let blocked = checkout_core(&state, input()).await;
+            assert_eq!(errcode(&blocked), PosApiErrorCode::EntitlementRequired);
+            assert_eq!(blocked.error.unwrap().message, MSG_ENTITLEMENT_REQUIRED);
+            let invoices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices")
+                .fetch_one(&state.pool_snapshot().await)
+                .await
+                .unwrap();
+            assert_eq!(invoices, 0);
+
+            // Expired -> LICENSE_EXPIRED.
+            seed_valid_license(&state).await;
+            let old = format_iso(now_secs() - 5);
+            sqlx::query("UPDATE license_keys SET expires_at = ?").bind(&old).execute(&state.pool_snapshot().await).await.unwrap();
+            sqlx::query("UPDATE leases SET expires_at = ?").bind(&old).execute(&state.pool_snapshot().await).await.unwrap();
+            let expired = checkout_core(&state, input()).await;
+            assert_eq!(errcode(&expired), PosApiErrorCode::LicenseExpired);
+            assert_eq!(expired.error.unwrap().message, MSG_LICENSE_EXPIRED);
+
+            // Clock rollback -> CLOCK_ROLLBACK.
+            let future = format_iso(now_secs() + 3600);
+            let valid_exp = format_iso(now_secs() + 13 * 86_400);
+            sqlx::query("UPDATE license_keys SET expires_at = ?").bind(&valid_exp).execute(&state.pool_snapshot().await).await.unwrap();
+            sqlx::query("UPDATE leases SET expires_at = ?, last_seen = ?").bind(&valid_exp).bind(&future).execute(&state.pool_snapshot().await).await.unwrap();
+            let rollback = checkout_core(&state, input()).await;
+            assert_eq!(errcode(&rollback), PosApiErrorCode::ClockRollback);
+            assert_eq!(rollback.error.unwrap().message, MSG_CLOCK_ROLLBACK);
+
+            // Valid license -> checkout succeeds.
+            sqlx::query("UPDATE leases SET last_seen = ?").bind(format_iso(now_secs() - 1)).execute(&state.pool_snapshot().await).await.unwrap();
+            let inv = unwrap(checkout_core(&state, input()).await);
+            assert_eq!(inv.total_paise, 1000);
+            cleanup(&state).await;
+        });
+    }
+
+    #[test]
+    fn b10_migration_0010_idempotent_with_fk_and_unique() {
+        run(async {
+            let opts = SqliteConnectOptions::from_str("sqlite::memory:")
+                .expect("opts")
+                .foreign_keys(true);
+            let pool = sqlx::sqlite::SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(opts)
+                .await
+                .expect("connect");
+            let ddl = include_str!("../migrations/0010_b10_license_lease.sql");
+            sqlx::raw_sql(ddl).execute(&pool).await.unwrap();
+            sqlx::raw_sql(ddl).execute(&pool).await.unwrap();
+            // FK: lease referencing absent license key is rejected.
+            let bad = sqlx::query("INSERT INTO leases (id, license_key, last_seen, expires_at, updated_at) VALUES ('l1', 'missing', 'x', 'y', 'z')")
+                .execute(&pool)
+                .await;
+            assert!(bad.is_err(), "leases FK must reject unknown license_key");
+            // UNIQUE: duplicate key_text rejected.
+            let ins = "INSERT INTO license_keys (id, key_text, issued_at, expires_at, plan, signature, created_at) VALUES (?, 'k', 'i', 'e', 'p', 's', 'c')";
+            sqlx::query(ins).bind("1").execute(&pool).await.unwrap();
+            let dup = sqlx::query(ins).bind("2").execute(&pool).await;
+            assert!(dup.is_err(), "license_keys.key_text must be UNIQUE");
+            // Index present.
+            let idx: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_leases_license_key'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(idx, 1);
+            pool.close().await;
+        });
+    }
+
+    #[test]
+    fn b10_license_check_api_wire_and_error_codes_serde() {
+        // Serde wire names: snake_case error codes, UPPER_SNAKE check output.
+        assert_eq!(serde_json::to_string(&PosApiErrorCode::LicenseExpired).unwrap(), "\"license_expired\"");
+        assert_eq!(serde_json::to_string(&PosApiErrorCode::EntitlementRequired).unwrap(), "\"entitlement_required\"");
+        assert_eq!(serde_json::to_string(&PosApiErrorCode::ClockRollback).unwrap(), "\"clock_rollback\"");
+        let out = LicenseCheckOutput {
+            status: "expired".into(),
+            error_code: Some("LICENSE_EXPIRED".into()),
+            message: MSG_LICENSE_EXPIRED.into(),
+        };
+        let wire = serde_json::to_string(&out).unwrap();
+        assert!(wire.contains("\"error_code\":\"LICENSE_EXPIRED\""), "{wire}");
     }
 }
