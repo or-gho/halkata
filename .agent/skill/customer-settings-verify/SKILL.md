@@ -5,6 +5,8 @@ description: Concrete verification playbook for b-07b customer creation, store_s
 
 # Customer-Settings Verification Playbook
 
+> **Superseded for b-09 invoice numbering/prefix** (new `{PREFIX}/{YY}-{YY}/{SEQ}` format, FY scope, 1-5 char prefix): use `.agent/skill/billing-numbering-verify/SKILL.md`. This playbook remains valid only for `customer_add` guards and the general settings-merge pattern as a historical b-07b artifact; do not apply its `RK-STORE`/`{PREFIX}-{SEQ:04}` examples to b-09.
+
 ## Scope, Freshness & Budget
 - **Applies To:** `apps/pos/src-tauri/src/lib.rs`, `apps/pos/src-tauri/migrations/0007_b07b_customer_invoiceprefix.sql`, `apps/pos/src/services/posApi.ts`, `apps/pos/tests/b07.spec.ts` (b-07b spec D1–D8)
 - **Invalidate When:** migration 0007 schema, `ensure_columns` guard, `store_settings` singleton merge, or checkout sequence source changes

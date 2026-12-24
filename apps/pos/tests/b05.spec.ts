@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { MockPosApi } from "../src/services/posApi";
+import { MockPosApi, fyScopeKeyFromUtcMs, formatInvoiceNo } from "../src/services/posApi";
 
 function freshApi() {
   const map = new Map<string, string>();
@@ -132,10 +132,10 @@ test("b05 UI: History nav, checkout invoice in history, reprint feedback", async
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
   await page.getByRole("button", { name: "History", exact: true }).click();
   await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
-  await expect(page.getByText(/INV-0001/).first()).toBeVisible();
-  await page.getByRole("button", { name: /View INV-0001/ }).click();
+  await expect(page.getByText(new RegExp(formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1))).first()).toBeVisible();
+  await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
   await expect(page.getByText(/58mm Thermal Receipt/).first()).toBeVisible();
-  await page.getByRole("button", { name: /Reprint Receipt INV-0001/ }).click();
+  await page.getByRole("button", { name: new RegExp(`Reprint Receipt ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
   await expect(page.getByText(/Printer not configured/).first()).toBeVisible();
 });
 
@@ -161,6 +161,7 @@ test("b05 UI: Account drawer sections, Drive connect, backup, reports, insights 
   await expect(page.getByText("Google Drive Sync")).toBeVisible();
   await expect(page.getByText("Offline Backup")).toBeVisible();
   await expect(page.getByText("CA Reports")).toBeVisible();
+  await page.getByRole("button", { name: "Google Drive Sync", exact: true }).click();
   await page.getByRole("button", { name: "Backup to Google Drive Now" }).click();
   await expect(page.getByText(/Google Drive not connected/).first()).toBeVisible();
   await page.getByLabel(/Google Client ID/).fill("test-client");
@@ -168,12 +169,15 @@ test("b05 UI: Account drawer sections, Drive connect, backup, reports, insights 
   await expect(page.getByText(/Google Account:/)).toBeVisible();
   await page.getByRole("button", { name: "Backup to Google Drive Now" }).click();
   await expect(page.getByText(/Google Drive backup created/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Offline Backup", exact: true }).click();
   await page.getByRole("button", { name: "Export backup" }).click();
   await expect(page.getByText(/Backup exported:/).first()).toBeVisible();
   await page.getByRole("button", { name: "Restore backup" }).click();
   await expect(page.getByText(/Backup restored/).first()).toBeVisible();
+  await page.getByRole("button", { name: "CA Reports", exact: true }).click();
   await page.getByRole("button", { name: "Export GST Report" }).click();
   await expect(page.getByText(/GST report exported:/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Insights", exact: true }).click();
   await page.getByRole("button", { name: "View Insights" }).click();
   await expect(page.getByRole("heading", { name: "Insights" }).first()).toBeVisible();
   await expect(page.getByText(/Discount Impact/).first()).toBeVisible();
@@ -188,7 +192,7 @@ test("b05 UI: checkout round-off pill switches Customer-Favored default", async 
   await expect(page.getByRole("radio", { name: "Customer-Favored" })).toBeVisible();
   await expect(page.getByRole("radio", { name: "Shop-Favored" })).toBeVisible();
   await page.getByRole("radio", { name: "Off / Manual" }).click();
-  await expect(page.getByLabel(/Round-off \(₹\)/)).toBeVisible();
+  await expect(page.getByLabel(/Round-off \(paise\)/)).toBeVisible();
 });
 
 test("b05 UI: History Share on WhatsApp copies invoice summary (mock fallback)", async ({ page }) => {
@@ -206,11 +210,11 @@ test("b05 UI: History Share on WhatsApp copies invoice summary (mock fallback)",
   await page.getByRole("button", { name: "Confirm checkout" }).click();
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
   await page.getByRole("button", { name: "History", exact: true }).click();
-  await page.getByRole("button", { name: /View INV-0001/ }).click();
-  await page.getByRole("button", { name: /Share on WhatsApp INV-0001/ }).click();
+  await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
+  await page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
   await expect(page.getByText(/Invoice summary copied/).first()).toBeVisible();
   const copied = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied ?? "");
-  expect(copied).toContain("INV-0001");
+  expect(copied).toContain(formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1));
 });
 
 test("b05 UI: Inventory header and Add/Import buttons not clipped at 360x800", async ({ page }) => {

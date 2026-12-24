@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "fs";
 import { join } from "path";
-import { MockPosApi, MAX_CUSTOMERS } from "../src/services/posApi";
+import { MockPosApi, MAX_CUSTOMERS, fyScopeKeyFromUtcMs, formatInvoiceNo } from "../src/services/posApi";
 
 async function resetPage(page: Page) {
   await page.goto("/");
@@ -184,18 +184,20 @@ test("D8 cap: mock seeded at MAX_CUSTOMERS=10000; next create fails max_customer
 test("D5 store settings Invoice Prefix saves and survives reload", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings" }).click();
   const prefixInput = page.getByLabel(/Invoice Prefix/);
   await expect(prefixInput).toHaveValue("INV");
-  await prefixInput.fill("RK-STORE");
+  await prefixInput.fill("RKSTO");
   await page.getByRole("button", { name: "Save settings" }).click();
   await page.reload();
   await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings" }).click();
-  await expect(page.getByLabel(/Invoice Prefix/)).toHaveValue("RK-STORE");
+  await expect(page.getByLabel(/Invoice Prefix/)).toHaveValue("RKSTO");
 });
 
-test("D6 invoiceNo uses the saved prefix (RK-STORE-0001)", async ({ page }) => {
+test("D6 invoiceNo uses the saved prefix (RKSTO/<fy>/AA01)", async ({ page }) => {
   const map = new Map<string, string>();
   (globalThis as Record<string, unknown>).localStorage = {
     getItem: (k: string) => map.get(k) ?? null,
@@ -207,7 +209,7 @@ test("D6 invoiceNo uses the saved prefix (RK-STORE-0001)", async ({ page }) => {
   const raw = map.get("hal-khata-pos-v1");
   expect(raw).not.toBeNull();
   const parsed = JSON.parse(raw!) as { storeSettings: { invoicePrefix?: string } };
-  parsed.storeSettings.invoicePrefix = "RK-STORE";
+  parsed.storeSettings.invoicePrefix = "RKSTO";
   const payload = JSON.stringify(parsed);
   await page.goto("/bill");
   await page.evaluate((json: string) => { localStorage.setItem("hal-khata-pos-v1", json); }, payload);
@@ -216,7 +218,7 @@ test("D6 invoiceNo uses the saved prefix (RK-STORE-0001)", async ({ page }) => {
   await page.getByRole("button", { name: "Checkout", exact: true }).click();
   await page.getByRole("button", { name: "Confirm checkout" }).click();
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
-  await expect(page.getByText(/Invoice RK-STORE-0001/).first()).toBeVisible();
+  await expect(page.getByText(new RegExp(`Invoice ${formatInvoiceNo("RKSTO", fyScopeKeyFromUtcMs(Date.now()), 1)}`))).toBeVisible();
 });
 
 test("D9+D10 khata BottomSheet format and record-payment inline parser", async ({ page }) => {
@@ -337,10 +339,10 @@ test("D15 history: Walk-in label, local date, no duplicate WhatsApp inside expan
   await page.getByRole("button", { name: "History", exact: true }).click();
   await expect(page.getByText(/Walk-in/).first()).toBeVisible();
   await expect(page.getByText(/\d{2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [AP]M • Walk-in • cash/).first()).toBeVisible();
-  await page.getByRole("button", { name: /View INV-0001/ }).click();
+  await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Share on WhatsApp", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Share on WhatsApp INV-0001/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) })).toBeVisible();
 });
 
 test("D16 account drawer: 5 collapsible sections, Not connected badge, no Disconnect, no Invoice Settings", async ({ page }) => {
@@ -352,8 +354,12 @@ test("D16 account drawer: 5 collapsible sections, Not connected badge, no Discon
   await expect(page.getByText(/Invoice Settings/)).toHaveCount(0);
   await expect(page.getByText("Not connected").first()).toBeVisible();
   await expect(page.getByRole("button", { name: /Disconnect Google Drive/ })).toHaveCount(0);
-  await page.getByRole("button", { name: "Offline Backup", exact: true }).click();
   await expect(page.getByRole("button", { name: "Export backup" })).toBeHidden();
+  await page.getByRole("button", { name: "Offline Backup", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Export backup" })).toBeVisible();
+  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Export backup" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Open Store Settings" })).toBeVisible();
   await page.getByRole("button", { name: "Offline Backup", exact: true }).click();
   await expect(page.getByRole("button", { name: "Export backup" })).toBeVisible();
   await page.getByRole("button", { name: "Close account" }).click();

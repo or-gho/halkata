@@ -8,7 +8,7 @@ import { TopNav, TopNavHeading } from "@astryxdesign/core/TopNav";
 import { Thumbnail } from "@astryxdesign/core/Thumbnail";
 import { FileInput } from "@astryxdesign/core/FileInput";
 import { TextArea } from "@astryxdesign/core/TextArea";
-import { Collapsible } from "@astryxdesign/core/Collapsible";
+import { Collapsible, CollapsibleGroup } from "@astryxdesign/core/Collapsible";
 import QRCode from "qrcode";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -36,6 +36,7 @@ import { Table } from "@astryxdesign/core/Table";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import {
   getPosApi, previewInvoiceTotals, lineGrossPaise, generateSku,
+  normalizeStoredInvoicePrefix, fyScopeKeyFromUtcMs, formatInvoiceNo,
   type Product, type Customer, type CartItem, type HeldBill, type Invoice,
   type StockInsight, type KhataEntry, type Unit, type PosApi, type Result,
   type StoreSettings, type ProductBatch, type ImportProduct, type ImportResult,
@@ -45,9 +46,15 @@ import {
 
 // Bottom tab bar (b-03 D12/D13 + b-07 D1/D2): 1-word labels, custom SVG icons.
 export type PosThemeSlug = "stone" | "y2k";
-export const ThemeContext = createContext<{ currentTheme: PosThemeSlug; toggleTheme: () => void }>({
+export type ColorMode = "light" | "dark";
+export const ThemeContext = createContext<{
+  currentTheme: PosThemeSlug; toggleTheme: () => void;
+  colorMode: ColorMode; toggleColorMode: () => void;
+}>({
   currentTheme: "stone",
   toggleTheme: () => undefined,
+  colorMode: "light",
+  toggleColorMode: () => undefined,
 });
 export function usePosTheme() {
   return useContext(ThemeContext);
@@ -129,6 +136,15 @@ function stockBadge(p: Product): { label: string; variant: "success" | "warning"
 }
 function stepFor(unit: Unit): number { return unit === "g" ? 100 : 1; }
 function parseRupeesToPaise(v: string): number { return Math.round(Number(v) * 100); }
+// b-09 D1: round-off manual input is integer paise directly (no rupees ×100).
+function parseRoundOffPaise(v: string): number {
+  const t = v.trim();
+  if (t === "") return 0;
+  if (!/^-?\d{1,2}$/.test(t)) return 0;
+  const n = Number(t);
+  if (n < -99 || n > 99) return 0;
+  return n;
+}
 // b-07 D10: finite positive rupees -> paise, otherwise a typed inline Error.
 function parseRupeesInput(v: string): { ok: true; paise: number } | { ok: false; error: string } {
   const rupees = Number(v.trim());
@@ -207,8 +223,8 @@ function buildReceiptText(invoice: Invoice, products: Product[], shopName: strin
     `Invoice ${invoice.invoiceNo}`,
     ...invoice.items.map((item) => `${nameOf(item.productId)} x${item.qty} ${fmt(lineGrossPaise(item))}`),
     `Subtotal ${fmt(invoice.subtotalPaise)}`,
-    `CGST ${fmt(invoice.cgstPaise)}`,
-    `SGST ${fmt(invoice.sgstPaise)}`,
+    `Incl. CGST ${fmt(invoice.cgstPaise)}`,
+    `Incl. SGST ${fmt(invoice.sgstPaise)}`,
     `Discount ${fmt(invoice.discountPaise)}`,
     `Round-off ${fmtSigned(invoice.roundOffPaise)}`,
     `Total ${fmt(invoice.totalPaise)}`,
@@ -267,7 +283,7 @@ function Feedback({ message, isError }: { message: string; isError?: boolean }) 
 }
 
 export function App() {
-  const { currentTheme, toggleTheme } = usePosTheme();
+  const { currentTheme, toggleTheme, colorMode, toggleColorMode } = usePosTheme();
   const api = useMemo<PosApi>(() => getPosApi(), []);
   const [route, setRoute] = useState<AnyRoute>(() => routeFromPath());
   const [products, setProducts] = useState<Product[]>([]);
@@ -353,6 +369,14 @@ export function App() {
                 variant="ghost"
                 icon={<SvgIcon name={currentTheme === "stone" ? "sun" : "moon"} />}
                 onClick={toggleTheme}
+              />
+              <Button
+                label={colorMode === "light" ? "Switch to dark mode" : "Switch to light mode"}
+                isIconOnly
+                size="lg"
+                variant="ghost"
+                icon={<SvgIcon name={colorMode === "light" ? "moon" : "sun"} />}
+                onClick={toggleColorMode}
               />
               <Button
                 label="Account"
@@ -483,10 +507,14 @@ function useAction() {
   return { error, notice, setError, setNotice, run };
 }
 
-function Receipt({ invoice, products, storeSettings, onNewBill, hideShareOnWhatsApp }: {
+// Receipt payment line only (§3.2): 'credit_khata' renders "Credit-Khata"; all other modes render unchanged.
+const paymentLabel = (m: string) => (m === "credit_khata" ? "Credit-Khata" : m);
+
+function Receipt({ invoice, products, storeSettings, onNewBill, hideShareOnWhatsApp, customerName }: {
   invoice: Invoice; products: Product[]; storeSettings?: StoreSettings | null;
   onNewBill?: () => void;
   hideShareOnWhatsApp?: boolean;
+  customerName?: string;
 }) {
   const nameOf = (id: string) => products.find((p) => p.id === id)?.name ?? id;
   const shopName = storeSettings?.shopName ?? "Hal-Khata";
@@ -537,21 +565,23 @@ function Receipt({ invoice, products, storeSettings, onNewBill, hideShareOnWhats
     <Card padding={3}>
       <VStack gap={1}>
         <Heading level={3} id="receipt-heading" tabIndex={-1}>58mm Thermal Receipt</Heading>
-        <Badge label="Paid" variant="success" />
+        <Badge label={invoice.paymentMode === "credit_khata" ? "On Khata" : "Paid"}
+          variant={invoice.paymentMode === "credit_khata" ? "warning" : "success"} />
         <Text type="code" display="block">{`Invoice ${invoice.invoiceNo}`}</Text>
         <Text type="body" display="block">{shopName}</Text>
+        <Text type="body" display="block">{customerName && customerName.trim() !== "" ? customerName : "Walk-in"}</Text>
         {invoice.items.map((item) => (
           <Text key={item.productId} type="code" display="block">
             {`${nameOf(item.productId)} x${item.qty}  ${fmt(lineGrossPaise(item))}`}
           </Text>
         ))}
         <Text type="code" display="block" justify="end">{`Subtotal  ${fmt(invoice.subtotalPaise)}`}</Text>
-        <Text type="code" display="block" justify="end">{`CGST  ${fmt(invoice.cgstPaise)}`}</Text>
-        <Text type="code" display="block" justify="end">{`SGST  ${fmt(invoice.sgstPaise)}`}</Text>
+        <Text type="code" display="block" justify="end">{`Incl. CGST  ${fmt(invoice.cgstPaise)}`}</Text>
+        <Text type="code" display="block" justify="end">{`Incl. SGST  ${fmt(invoice.sgstPaise)}`}</Text>
         <Text type="code" display="block" justify="end">{`Discount  ${fmt(invoice.discountPaise)}`}</Text>
         <Text type="code" display="block" justify="end">{`Round-off  ${fmtSigned(invoice.roundOffPaise)}`}</Text>
         <Text type="code" display="block" justify="end" weight="bold">{`Total  ${fmt(invoice.totalPaise)}`}</Text>
-        <Text type="code" display="block" justify="end">{`Payment  ${invoice.paymentMode}`}</Text>
+        <Text type="code" display="block" justify="end">{`Payment  ${paymentLabel(invoice.paymentMode)}`}</Text>
         {invoice.paymentMode === "upi" && storeSettings?.upiId && (
           <UpiQrImage uri={buildUpiUri(storeSettings.upiId, shopName, invoice.totalPaise, invoice.invoiceNo)} />
         )}
@@ -634,6 +664,7 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
         <TextInput label="Address" value={address} onChange={(v) => setAddress(v)} />
         <TextInput label="GSTIN" value={gstin} onChange={(v) => setGstin(v)} />
         <TextInput label="Invoice Prefix" value={invoicePrefix} onChange={setInvoicePrefix} />
+        <Text type="supporting">{`Preview: ${formatInvoiceNo(normalizeStoredInvoicePrefix(invoicePrefix), fyScopeKeyFromUtcMs(Date.now()), 1)}`}</Text>
         <Selector label="Rounding mode" options={[
           { value: "customer", label: "Customer-Favored" },
           { value: "shop", label: "Shop-Favored" },
@@ -847,12 +878,13 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
   };
 
   return (
-    <VStack gap={4}>
+    <VStack gap={4} style={{ paddingBlockEnd: "var(--spacing-12)" }}>
       <Heading level={1}>Billing</Heading>
       <Feedback message={error} isError />
       <Feedback message={notice} />
       {lastInvoice && (
         <Receipt invoice={lastInvoice} products={products} storeSettings={storeSettings}
+          customerName={customers.find((c) => c.id === lastInvoice.customerId)?.name}
           onNewBill={() => { setQuery(""); onNewBill?.(); }} />
       )}
       <Section>
@@ -1046,12 +1078,8 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
     if (isOpen) setRoundOffMode(storeSettings?.roundOffMode ?? "customer");
   }, [isOpen, storeSettings]);
   const discountPaise = discount.trim() === "" ? 0 : parseRupeesToPaise(discount);
-  const roundOffPaise = roundOff.trim() === "" ? 0 : parseRupeesToPaise(roundOff);
+  const roundOffPaise = roundOff.trim() === "" ? 0 : parseRoundOffPaise(roundOff);
   const totals = previewInvoiceTotals(cart, products, Number.isSafeInteger(discountPaise) ? discountPaise : 0, Number.isSafeInteger(roundOffPaise) ? roundOffPaise : 0, roundOffMode);
-  const selectedCustomer = customerSelection && customerSelection !== "__walkin__"
-    ? localCustomers.find((c) => c.id === customerSelection)
-    : undefined;
-
   const createCustomer = async () => {
     setAddCustomerError("");
     const res = await api.addCustomer({ name: newCustomerName, phone: newCustomerPhone });
@@ -1091,7 +1119,11 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
       if (discountPaise > totals.subtotalPaise) { setDiscountError("Discount exceeds subtotal"); return; }
     }
     if (roundOffMode === "off" && roundOff.trim() !== "") {
-      if (!Number.isSafeInteger(roundOffPaise) || Math.abs(roundOffPaise) > 99) { setRoundOffError("Round-off too large (roundOffPaise must be between -99 and 99)"); return; }
+      const t = roundOff.trim();
+      if (!/^-?\d{1,2}$/.test(t) || Number(t) < -99 || Number(t) > 99) {
+        setRoundOffError("Round-off must be an integer between -99 and 99 paise");
+        return;
+      }
     }
     const res = await run(() => api.checkout({
       paymentMode: mode, discountPaise, roundOffPaise: roundOffMode === "off" ? roundOffPaise : 0, roundOffMode,
@@ -1169,6 +1201,7 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
         )}
         <TextInput label="Search customers" placeholder="Search customers" value={customerQuery}
           onChange={(v) => setCustomerQuery(v.trim().slice(0, 64))} />
+        <Button label="Add new customer" size="lg" variant="secondary" onClick={() => { setShowAddCustomer((s) => !s); setAddCustomerError(""); }}>+ Add new customer</Button>
         <Selector label="Customer" placeholder="Select customer" size="lg"
           options={[
             { value: "__walkin__", label: "Walk-in" },
@@ -1177,11 +1210,7 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
               .map((c) => ({ value: c.id, label: `${c.name} — ${fmtBalance(c.creditBalancePaise)}` })),
           ]}
           value={customerSelection} onChange={(v) => { setCustomerSelection(v ?? undefined); setCustomerError(""); }} />
-        {selectedCustomer && (
-          <Text type="body" hasTabularNumbers display="block">{`${selectedCustomer.name} — ${fmtBalance(selectedCustomer.creditBalancePaise)}`}</Text>
-        )}
         <Feedback message={customerError} isError />
-        <Button label="Add new customer" size="lg" variant="secondary" onClick={() => { setShowAddCustomer((s) => !s); setAddCustomerError(""); }}>+ Add new customer</Button>
         {showAddCustomer && (
           <VStack gap={2}>
             <TextInput label="New customer name" value={newCustomerName} onChange={setNewCustomerName} />
@@ -1199,7 +1228,7 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
         </SegmentedControl>
         {roundOffMode === "off" && (
           <>
-            <TextInput label="Round-off (₹)" value={roundOff} inputMode="decimal" onChange={(v) => { setRoundOff(v); setRoundOffError(""); }} />
+            <TextInput label="Round-off (paise)" value={roundOff} inputMode="numeric" onChange={(v) => { setRoundOff(v); setRoundOffError(""); }} />
             <Feedback message={roundOffError} isError />
           </>
         )}
@@ -1344,26 +1373,36 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
           })}
         </VStack>
       ) : (
-        <Table<Product & Record<string, unknown>>
-          data={filtered as Array<Product & Record<string, unknown>>}
-          idKey="id"
-          hasHover
-          columns={[
-            { key: "name", header: "Product", renderCell: (p: Product) => `${p.name} (${p.sku})` },
-            { key: "stockQty", header: "Stock", renderCell: (p: Product) => `${p.stockQty} ${p.unit}` },
-            { key: "status", header: "Status", renderCell: (p: Product) => { const b = stockBadge(p); return <Badge label={b.label} variant={b.variant} />; } },
-            { key: "unitPricePaise", header: "Price", renderCell: (p: Product) => fmt(p.unitPricePaise) },
-            {
-              key: "actions", header: "Actions", renderCell: (p: Product) => (
-                <HStack gap={1}>
-                  <Button label={`Restock ${p.name}`} size="lg" onClick={() => { setRestockProduct(p); setRestockQty("1"); setError(""); }}>Restock</Button>
-                  <Button label={`Edit ${p.name}`} size="lg" onClick={() => openEdit(p)}>Edit</Button>
-                  <Button label={`Details ${p.name}`} size="lg" onClick={() => void openDetails(p)}>Details</Button>
-                </HStack>
-              ),
-            },
-          ]}
-        />
+        <VStack style={{ maxWidth: "calc(var(--spacing-12) * 24)", whiteSpace: "nowrap" }}>
+          <Table<Product & Record<string, unknown>>
+            data={filtered as Array<Product & Record<string, unknown>>}
+            idKey="id"
+            hasHover
+            plugins={{
+              nowrapHeaders: {
+                transformHeaderCell: (props) => ({
+                  ...props,
+                  htmlProps: { ...props.htmlProps, style: { ...props.htmlProps.style, whiteSpace: "nowrap" } },
+                }),
+              },
+            }}
+            columns={[
+              { key: "name", header: "Product", renderCell: (p: Product) => `${p.name} (${p.sku})` },
+              { key: "stockQty", header: "Stock", renderCell: (p: Product) => `${p.stockQty} ${p.unit}` },
+              { key: "status", header: "Status", renderCell: (p: Product) => { const b = stockBadge(p); return <Badge label={b.label} variant={b.variant} />; } },
+              { key: "unitPricePaise", header: "Price", renderCell: (p: Product) => fmt(p.unitPricePaise) },
+              {
+                key: "actions", header: "Actions", renderCell: (p: Product) => (
+                  <HStack gap={1}>
+                    <Button label={`Restock ${p.name}`} size="lg" onClick={() => { setRestockProduct(p); setRestockQty("1"); setError(""); }}>Restock</Button>
+                    <Button label={`Edit ${p.name}`} size="lg" onClick={() => openEdit(p)}>Edit</Button>
+                    <Button label={`Details ${p.name}`} size="lg" onClick={() => void openDetails(p)}>Details</Button>
+                  </HStack>
+                ),
+              },
+            ]}
+          />
+        </VStack>
       )}
       <BottomSheet isOpen={formOpen} onOpenChange={setFormOpen} label={editing ? "Edit product" : "Add product"} padding={4} height="tall">
         <VStack gap={3}>
@@ -1810,7 +1849,7 @@ function HistoryScreen({ api, products, customers, storeSettings }: {
         if (!inv) return null;
         return (
           <VStack gap={2}>
-            <Receipt invoice={inv} products={products} storeSettings={storeSettings} hideShareOnWhatsApp />
+            <Receipt invoice={inv} products={products} storeSettings={storeSettings} hideShareOnWhatsApp customerName={customerName(inv.customerId)} />
             <Button label={`Share on WhatsApp ${inv.invoiceNo}`} size="lg" variant="secondary" icon={<SvgIcon name="message" />}
               onClick={() => void shareInvoiceOnWhatsApp(inv)}>Share on WhatsApp</Button>
           </VStack>
@@ -1836,6 +1875,7 @@ function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSet
   const [lastBackup, setLastBackup] = useState<BackupArtifact | null>(null);
   const [driveBackups, setDriveBackups] = useState<readonly GoogleDriveBackupInfo[]>([]);
   const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [openSection, setOpenSection] = useState<string | null>(null);
   useEffect(() => {
     if (!isOpen) return;
     if (envClientId) setClientId((cur) => cur || envClientId);
@@ -1855,27 +1895,34 @@ function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSet
     <Drawer isOpen={isOpen} onOpenChange={onOpenChange} label="Account" padding={4} side="end">
       <VStack gap={4}>
         <HStack gap={2} justify="between" vAlign="center" style={{ position: "sticky", top: 0, zIndex: 1 }}>
-          <Heading level={2}>Account</Heading>
+          <HStack gap={2} vAlign="center">
+            <Heading level={2}>Account</Heading>
+            {settings?.googleEmail ? (
+              <Badge label="Drive connected" variant="success" />
+            ) : (
+              <Badge label="Not connected" variant="warning" />
+            )}
+          </HStack>
           <Button label="Close account" size="lg" variant="ghost" isIconOnly icon={<SvgIcon name="close" />}
             onClick={() => onOpenChange(false)} />
         </HStack>
         <Feedback message={error} isError />
         <Feedback message={notice} />
+        <CollapsibleGroup type="single" value={openSection ?? ""} onChange={(v) => setOpenSection(typeof v === "string" && v ? v : null)}>
         <Section>
-          <Collapsible trigger={<Heading level={3}>Google Drive Sync</Heading>} defaultIsOpen>
+          <Collapsible value="drive" trigger={<Heading level={3}>Google Drive Sync</Heading>}>
           <VStack gap={3}>
             {settings?.googleEmail ? (
               <Text type="body" display="block">{`Google Account: ${settings.googleEmail}`}</Text>
             ) : (
-              <>
-                <Badge label="Not connected" variant="warning" />
-                <Text type="body" color="secondary">Google Drive not connected</Text>
-              </>
+              <Text type="body" color="secondary">Google Drive not connected</Text>
             )}
             <Text type="body" hasTabularNumbers display="block">
               {settings?.lastDriveBackupAt ? `Last Drive backup ${settings.lastDriveBackupAt} (${settings.lastDriveBackupSizeBytes ?? 0} bytes)` : "No Drive backup yet"}
             </Text>
-            <TextInput label="Google Client ID" value={clientId} onChange={setClientId} placeholder="Google Desktop/Android Client ID" />
+            {!settings?.googleEmail && (
+              <TextInput label="Google Client ID" value={clientId} onChange={setClientId} placeholder="Google Desktop/Android Client ID" />
+            )}
             <HStack gap={2} wrap="wrap">
               <Button label="Connect Google Drive" size="lg" variant="secondary" onClick={async () => {
                 const res = await run(() => api.googleDriveConnect(clientId), "Google Drive connected");
@@ -1910,7 +1957,7 @@ function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSet
           </Collapsible>
         </Section>
         <Section>
-          <Collapsible trigger={<Heading level={3}>Offline Backup</Heading>} defaultIsOpen>
+          <Collapsible value="backup" trigger={<Heading level={3}>Offline Backup</Heading>}>
           <VStack gap={3}>
             <TextInput label="Backup file path" value={backupPath} onChange={setBackupPath} placeholder="Export a backup first" />
             <HStack gap={2} wrap="wrap">
@@ -1934,7 +1981,7 @@ function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSet
           </Collapsible>
         </Section>
         <Section>
-          <Collapsible trigger={<Heading level={3}>Insights</Heading>} defaultIsOpen>
+          <Collapsible value="insights" trigger={<Heading level={3}>Insights</Heading>}>
           <VStack gap={3}>
             <DiscountImpactCard summary={summary} />
             <Button label="View Insights" size="lg" variant="secondary" onClick={onOpenInsights}>View Insights</Button>
@@ -1942,7 +1989,7 @@ function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSet
           </Collapsible>
         </Section>
         <Section>
-          <Collapsible trigger={<Heading level={3}>Store Settings</Heading>} defaultIsOpen>
+          <Collapsible value="settings" trigger={<Heading level={3}>Store Settings</Heading>}>
           <VStack gap={3}>
             {printerConfigured && settings && (
               <HStack gap={2} vAlign="center" wrap="wrap">
@@ -1958,7 +2005,7 @@ function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSet
           </Collapsible>
         </Section>
         <Section>
-          <Collapsible trigger={<Heading level={3}>CA Reports</Heading>} defaultIsOpen>
+          <Collapsible value="reports" trigger={<Heading level={3}>CA Reports</Heading>}>
           <VStack gap={3}>
             <TextInput label="Report month (YYYY-MM)" value={reportMonth} onChange={setReportMonth} placeholder="YYYY-MM" />
             <HStack gap={2} wrap="wrap">
@@ -1974,6 +2021,7 @@ function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSet
           </VStack>
           </Collapsible>
         </Section>
+        </CollapsibleGroup>
       </VStack>
     </Drawer>
   );

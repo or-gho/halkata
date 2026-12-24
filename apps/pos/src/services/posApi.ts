@@ -12,7 +12,8 @@ export type PosApiErrorCode =
   | 'not_found' | 'empty_cart' | 'customer_required'
   | 'max_cart_items' | 'max_held_bills' | 'max_products' | 'max_customers' | 'not_implemented'
   | 'printer_not_configured'
-  | 'insufficient_dues' | 'insufficient_stock' | 'idempotency_conflict';
+  | 'insufficient_dues' | 'insufficient_stock' | 'idempotency_conflict'
+  | 'invoice_sequence_exhausted';
 
 export interface PosApiError { readonly code: PosApiErrorCode; readonly message: string; }
 
@@ -243,6 +244,8 @@ export const MAX_IMPORT_ROWS = 1000;
 export const MAX_IMAGE_SIZE_BYTES = 5242880;
 export const MAX_BACKUP_ARCHIVE_BYTES = 52428800;
 export const MAX_BACKUP_DECOMPRESSED_BYTES = 134217728;
+export const MAX_INVOICE_SEQ_PER_FY = 66924;
+export const IST_OFFSET_MS = 19_800_000;
 export const GST_RATES_BPS: readonly number[] = [0, 500, 1200, 1800, 2800];
 
 export function lineGrossPaise(item: CartItem): number {
@@ -285,6 +288,44 @@ export function generateSku(name: string, seq: number): string {
 
 export function generateBatchCode(sku: string, batchNum: number): string {
   return `${sku}-B${String(batchNum).padStart(2, '0')}`;
+}
+
+// --- b-09: FY-scoped invoice numbering helpers (locked §3.2) ---
+
+export function normalizeStoredInvoicePrefix(raw: string | undefined): string {
+  const t = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  const alnum = t.replace(/[^A-Z0-9]/g, '');
+  const sliced = alnum.slice(0, 5);
+  return sliced === '' ? 'INV' : sliced;
+}
+
+export function parseInvoicePrefix(raw: string | undefined): string | null {
+  const t = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  if (t === '') return 'INV';
+  if (!/^[A-Z0-9]{1,5}$/.test(t)) return null;
+  return t;
+}
+
+export function fyScopeKeyFromUtcMs(utcMs: number): string {
+  const istMs = utcMs + IST_OFFSET_MS;
+  const d = new Date(istMs);
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth(); // 0 = Jan ... 3 = Apr
+  const fyStart = month >= 3 ? year : year - 1; // FY starts April
+  return `${String(fyStart % 100).padStart(2, '0')}-${String((fyStart + 1) % 100).padStart(2, '0')}`;
+}
+
+export function sequenceCode(seq: number): string {
+  const n = seq - 1;
+  const num = (n % 99) + 1;
+  const pair = Math.floor(n / 99);
+  const c1 = String.fromCharCode('A'.charCodeAt(0) + Math.floor(pair / 26));
+  const c2 = String.fromCharCode('A'.charCodeAt(0) + (pair % 26));
+  return `${c1}${c2}${String(num).padStart(2, '0')}`;
+}
+
+export function formatInvoiceNo(prefix: string, fyKey: string, seq: number): string {
+  return `${prefix}/${fyKey}/${sequenceCode(seq)}`;
 }
 
 export interface PosApi {
@@ -780,12 +821,16 @@ function storageSet(key: string, value: string): void {
   } catch { /* in-memory fallback retained */ }
 }
 
+interface MockKhataEntry extends KhataEntry {
+  invoiceId?: string;
+}
+
 interface MockState {
-  products: Product[]; customers: Customer[]; khata: KhataEntry[];
+  products: Product[]; customers: Customer[]; khata: MockKhataEntry[];
   cart: CartItem[]; heldBills: HeldBill[]; invoices: Invoice[];
   batches: ProductBatch[];
   storeSettings: StoreSettings;
-  invoiceSeq: number;
+  invoiceSequences: Record<string, number>;
   backupBlob?: string;
   backupPath?: string;
   googleBackups?: GoogleDriveBackupInfo[];
@@ -797,18 +842,7 @@ interface MockState {
   idempotencyKeys?: Array<{ domain: 'purchase_order' | 'debit_note'; key: string; payloadHash: string; referenceId: string }>;
 }
 
-// b-07b D4/D5: prefix normalize per spec §4.2 (trim -> uppercase; empty -> 'INV';
-// else ^[A-Z0-9][A-Z0-9-]{0,15}$). Strict variant returns null on invalid input.
-function parseInvoicePrefix(raw: string | undefined): string | null {
-  const t = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
-  if (t === '') return 'INV';
-  if (!/^[A-Z0-9][A-Z0-9-]{0,15}$/.test(t)) return null;
-  return t;
-}
-function normalizeInvoicePrefixValue(raw: unknown): string {
-  const t = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
-  return t === '' ? 'INV' : t;
-}
+// b-09: parseInvoicePrefix and normalizeStoredInvoicePrefix are exported above (§3.2).
 
 function defaultStoreSettings(): StoreSettings {
   return {
@@ -835,7 +869,7 @@ function normalizeState(raw: MockState): MockState {
     invoices: Array.isArray(raw.invoices) ? raw.invoices : [],
     batches: Array.isArray(raw.batches) ? raw.batches : [],
     storeSettings: raw.storeSettings ?? defaultStoreSettings(),
-    invoiceSeq: typeof raw.invoiceSeq === 'number' ? raw.invoiceSeq : (raw.invoices?.length ?? 0),
+    invoiceSequences: typeof raw.invoiceSequences === 'object' && raw.invoiceSequences !== null ? raw.invoiceSequences : {},
     backupBlob: raw.backupBlob, backupPath: raw.backupPath,
     googleBackups: Array.isArray(raw.googleBackups) ? raw.googleBackups : [],
     lastReportCsv: raw.lastReportCsv,
@@ -845,10 +879,15 @@ function normalizeState(raw: MockState): MockState {
     debitNotes: Array.isArray(raw.debitNotes) ? raw.debitNotes : [],
     idempotencyKeys: Array.isArray(raw.idempotencyKeys) ? raw.idempotencyKeys : [],
   };
+  // b-09: migrate legacy invoiceSeq into per-FY sequence map (keyed by current FY)
+  const legacySeq = (raw as { invoiceSeq?: number }).invoiceSeq;
+  if (typeof legacySeq === 'number' && legacySeq > 0) {
+    state.invoiceSequences[fyScopeKeyFromUtcMs(Date.now())] = legacySeq;
+  }
   { const hw = { ...defaultStoreSettings().hardware, ...(state.storeSettings?.hardware ?? {}) };
     if (hw.paperWidth !== 80) hw.paperWidth = 58;
     if (!['none', 'bluetooth', 'usb'].includes(hw.printerType)) hw.printerType = 'none';
-    state.storeSettings = { ...defaultStoreSettings(), ...state.storeSettings, invoicePrefix: normalizeInvoicePrefixValue(state.storeSettings.invoicePrefix), hardware: hw };
+    state.storeSettings = { ...defaultStoreSettings(), ...state.storeSettings, invoicePrefix: normalizeStoredInvoicePrefix(state.storeSettings.invoicePrefix), hardware: hw };
     if (!['customer','shop','off'].includes(state.storeSettings.roundOffMode as string)) state.storeSettings = { ...state.storeSettings, roundOffMode: 'customer', round_off_mode: 'customer' };
     state.storeSettings = { ...state.storeSettings, round_off_mode: state.storeSettings.roundOffMode, googleEmail: state.storeSettings.googleEmail ?? null, googleRefreshToken: state.storeSettings.googleRefreshToken ?? null, googleClientId: state.storeSettings.googleClientId ?? null, lastDriveBackupAt: state.storeSettings.lastDriveBackupAt ?? null, lastDriveBackupSizeBytes: state.storeSettings.lastDriveBackupSizeBytes ?? null }; }
   for (const p of state.products) {
@@ -870,6 +909,17 @@ function normalizeState(raw: MockState): MockState {
     for (const item of b.items ?? []) {
       item.batchId = item.batchId ?? null;
       item.costPricePaise = item.costPricePaise ?? null;
+    }
+  }
+  // b-09: backfill legacy khata charge entries whose note is 'Invoice <uuid>'
+  // matching an invoice id -> readable note 'Invoice <invoiceNo>'
+  const invById = new Map(state.invoices.map((i) => [i.id, i.invoiceNo]));
+  for (const k of state.khata) {
+    if (k.kind !== 'charge') continue;
+    const m = k.note.match(/^Invoice (.+)$/);
+    if (m && invById.has(m[1])) {
+      k.note = `Invoice ${invById.get(m[1])}`;
+      (k as MockKhataEntry).invoiceId = m[1];
     }
   }
   return state;
@@ -935,7 +985,7 @@ function seedState(): MockState {
     }));
   return {
     products, customers, khata, cart: [], heldBills: [], invoices: [],
-    batches, storeSettings: defaultStoreSettings(), invoiceSeq: 0, googleBackups: [],
+    batches, storeSettings: defaultStoreSettings(), invoiceSequences: {}, googleBackups: [],
   };
 }
 
@@ -1093,7 +1143,18 @@ export class MockPosApi implements PosApi {
 
   async listKhata(customerId: string): Promise<Result<KhataEntry[]>> {
     if (!this.state.customers.some((x) => x.id === customerId)) return err('not_found', 'Customer not found');
-    return ok(clone(this.state.khata.filter((k) => k.customerId === customerId)));
+    const invById = new Map(this.state.invoices.map((i) => [i.id, i.invoiceNo]));
+    return ok(clone(this.state.khata
+      .filter((k) => k.customerId === customerId)
+      .map((k) => {
+        if (k.kind === 'payment') return k;
+        const note = k.invoiceId && invById.has(k.invoiceId)
+          ? `Invoice ${invById.get(k.invoiceId)}`
+          : k.note;
+        const { invoiceId, ...rest } = k;
+        return { ...rest, note };
+      })
+    ));
   }
 
   async listCart(): Promise<Result<CartItem[]>> { return ok(clone(this.state.cart)); }
@@ -1168,7 +1229,7 @@ export class MockPosApi implements PosApi {
     if (!Number.isSafeInteger(roundOffPaise)) return err('invalid_amount', 'roundOffPaise must be a safe integer (paise)');
     if (discountPaise < 0) return err('invalid_amount', 'discountPaise must not be negative');
     // b-03.1 D4: |roundOffPaise| < 100 (reject >= ₹1 round-off).
-    if (Math.abs(roundOffPaise) > 99) return err('invalid_amount', 'roundOffPaise must be between -99 and 99');
+    if (Math.abs(roundOffPaise) > 99) return err('invalid_amount', 'Round-off must be an integer between -99 and 99 paise');
     if (input.paymentMode !== 'cash' && input.paymentMode !== 'upi' && input.paymentMode !== 'credit_khata')
       return err('invalid_payment_mode', 'Invalid payment mode');
     if (this.state.cart.length === 0) return err('empty_cart', 'Cart is empty');
@@ -1205,6 +1266,14 @@ export class MockPosApi implements PosApi {
     // Internal post-calculation asserts (never boundary errors).
     assertInvariant(cgstPaise + sgstPaise === gstPaise, 'cgstPaise + sgstPaise === gstPaise');
     assertInvariant(totalPaise >= 0, 'totalPaise >= 0');
+    // Sequence exhaustion must be checked BEFORE any stock/batch mutation so a
+    // failed checkout leaves quantities and invoice count untouched (§4.1 atomicity).
+    const effectivePrefix = normalizeStoredInvoicePrefix(this.state.storeSettings.invoicePrefix);
+    const fyKey = fyScopeKeyFromUtcMs(Date.now());
+    const next = (this.state.invoiceSequences[fyKey] ?? 0) + 1;
+    if (next > MAX_INVOICE_SEQ_PER_FY) {
+      return err('invoice_sequence_exhausted', 'Invoice sequence exhausted for fiscal year');
+    }
     // FEFO/FIFO batch deduction (spec §6.4) before mutating stock.
     const invoiceItems: CartItem[] = [];
     for (const item of this.state.cart) {
@@ -1250,10 +1319,10 @@ export class MockPosApi implements PosApi {
       const product = this.state.products.find((p) => p.id === item.productId);
       if (product) product.stockQty -= item.qty;
     }
-    const invoicePrefix = parseInvoicePrefix(this.state.storeSettings.invoicePrefix) ?? 'INV';
-    this.state.invoiceSeq += 1;
+    this.state.invoiceSequences[fyKey] = next;
+    const invoiceNo = formatInvoiceNo(effectivePrefix, fyKey, next);
     const invoice: Invoice = {
-      id: uid('inv'), invoiceNo: `${invoicePrefix}-${String(this.state.invoiceSeq).padStart(4, '0')}`, items: invoiceItems, subtotalPaise, gstPaise, cgstPaise, sgstPaise,
+      id: uid('inv'), invoiceNo, items: invoiceItems, subtotalPaise, gstPaise, cgstPaise, sgstPaise,
       totalPaise, roundOffPaise: effectiveRoundOffPaise, discountPaise, paymentMode: input.paymentMode,
       ...(input.customerId ? { customerId: input.customerId } : {}), createdAt: new Date().toISOString(),
     };
@@ -1261,7 +1330,7 @@ export class MockPosApi implements PosApi {
     while (this.state.invoices.length > MAX_INVOICES) this.state.invoices.shift();
     if (input.paymentMode === 'credit_khata' && customer) {
       customer.creditBalancePaise += totalPaise;
-      this.state.khata.push({ id: uid('k'), customerId: customer.id, amountPaise: totalPaise, kind: 'charge', note: `Invoice ${invoice.id}`, createdAt: invoice.createdAt });
+      this.state.khata.push({ id: uid('k'), customerId: customer.id, amountPaise: totalPaise, kind: 'charge', note: `Invoice ${invoice.invoiceNo}`, invoiceId: invoice.id, createdAt: invoice.createdAt });
     }
     this.state.cart = []; this.save();
     return ok(clone(invoice));
@@ -1316,7 +1385,7 @@ export class MockPosApi implements PosApi {
     let nextInvoicePrefix = cur.invoicePrefix;
     if (input.invoicePrefix !== undefined) {
       const n = parseInvoicePrefix(input.invoicePrefix);
-      if (n === null) return err('invalid_amount', 'Invalid invoice prefix');
+      if (n === null) return err('invalid_amount', 'Invoice prefix must be 1-5 uppercase letters or digits');
       nextInvoicePrefix = n;
     }
     const next: StoreSettings = {

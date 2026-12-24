@@ -86,6 +86,7 @@ test.beforeEach(async ({ page }) => { await resetPage(page); });
 
 test("settings: Counter Hardware card, printer list, Save & Test Print, auto-print toggle", async ({ page }) => {
   await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings" }).click();
   await expect(page.getByRole("heading", { name: "Counter Hardware" })).toBeVisible();
   await page.getByRole("button", { name: "Scan / Refresh Printers" }).click();
@@ -100,6 +101,7 @@ test("settings: Counter Hardware card, printer list, Save & Test Print, auto-pri
 test("settings: desktop HID scanner test captures rapid burst (desktop only)", async ({ page }) => {
   const width = page.viewportSize()?.width ?? 1280;
   await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings" }).click();
   await expect(page.getByText(/Desktop Scanner Test/)).toBeVisible();
   if (width > 600) {
@@ -119,6 +121,7 @@ test("settings: HID burst over 128 chars is discarded (bounded buffer)", async (
   const width = page.viewportSize()?.width ?? 1280;
   test.skip(width <= 600, "desktop HID only");
   await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings" }).click();
   await expect(page.getByText(/Desktop Scanner Test/)).toBeVisible();
   await page.evaluate(() => {
@@ -178,6 +181,7 @@ test("desktop HID burst on BillScreen adds to cart; ignored while Settings/Check
   await expect(page.getByText(/1 pcs • ₹28\.00/)).toBeVisible();
   // Settings open: BillScreen HID gated off; Settings' own scanner test captures instead.
   await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings" }).click();
   await expect(page.getByRole("heading", { name: "Counter Hardware" })).toBeVisible();
   await fireBurst(page, "SKU-001");

@@ -3,7 +3,7 @@ import "@astryxdesign/core/astryx.css";
 import { StrictMode, useCallback, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Theme, defineTheme } from "@astryxdesign/core/theme";
-import { App, ThemeContext, type PosThemeSlug } from "./App";
+import { App, ThemeContext, type PosThemeSlug, type ColorMode } from "./App";
 import { themes, defaultThemeSlug, type ThemeSlug } from "./astryx-themes";
 
 // Theme: @astryxdesign/theme-stone (default) + @astryxdesign/theme-y2k (b-07 D5).
@@ -44,8 +44,20 @@ function initThemeSlug(): PosThemeSlug {
   }
 }
 
+// b-08 #8: persisted color mode in localStorage['hk-color-mode']; default Light,
+// fail closed to Light when storage is unavailable or the value is invalid.
+function initColorMode(): ColorMode {
+  try {
+    const saved = localStorage.getItem("hk-color-mode");
+    return saved === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
 function ThemedApp() {
   const [currentTheme, setCurrentTheme] = useState<PosThemeSlug>(() => initThemeSlug());
+  const [colorMode, setColorMode] = useState<ColorMode>(() => initColorMode());
   const toggleTheme = useCallback(() => {
     setCurrentTheme((prev) => {
       const next: PosThemeSlug = prev === "stone" ? "y2k" : "stone";
@@ -57,9 +69,20 @@ function ThemedApp() {
       return next;
     });
   }, []);
+  const toggleColorMode = useCallback(() => {
+    setColorMode((prev) => {
+      const next: ColorMode = prev === "light" ? "dark" : "light";
+      try {
+        localStorage.setItem("hk-color-mode", next);
+      } catch {
+        /* in-memory fallback only (spec assumption §4.4) */
+      }
+      return next;
+    });
+  }, []);
   return (
-    <ThemeContext.Provider value={{ currentTheme, toggleTheme }}>
-      <Theme theme={currentTheme === "y2k" ? posThemeY2k : posThemeStone}>
+    <ThemeContext.Provider value={{ currentTheme, toggleTheme, colorMode, toggleColorMode }}>
+      <Theme theme={currentTheme === "y2k" ? posThemeY2k : posThemeStone} mode={colorMode}>
         <App />
       </Theme>
     </ThemeContext.Provider>

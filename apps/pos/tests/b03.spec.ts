@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import fc from "fast-check";
 import {
   MockPosApi, generateSku, generateBatchCode,
+  fyScopeKeyFromUtcMs, formatInvoiceNo,
   type ImportProduct,
 } from "../src/services/posApi";
 
@@ -106,7 +107,7 @@ test("MockPosApi: factory barcode FIFO deduction across batches", async () => {
   const inv = await api.checkout({ paymentMode: "cash" });
   expect(inv.ok).toBe(true);
   if (!inv.ok) return;
-  expect(inv.value.invoiceNo).toBe("INV-0001");
+  expect(inv.value.invoiceNo).toBe(formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1));
   const codeOf = new Map(batches.value.map((b) => [b.id, b.batchCode]));
   expect(inv.value.items.map((i) => [i.qty, i.batchId ? codeOf.get(i.batchId) : null])).toEqual([
     [120, `${tata.sku}-B01`],
@@ -228,6 +229,7 @@ async function addProduct(page: Page, search: string, name: string) {
 
 test("store settings sheet: live UPI badge, save updates top bar", async ({ page }) => {
   await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings" }).click();
   await expect(page.getByRole("heading", { name: "Store Settings" })).toBeVisible();
   await expect(page.getByText("UPI QR needs setup")).toBeVisible();
@@ -248,6 +250,7 @@ test("UPI checkout: prompt without UPI ID, dynamic QR with am=<total> after setu
 
   // Configure UPI ID via Store Settings.
   await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Store Settings", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings" }).click();
   await page.getByLabel(/UPI ID/).fill("shop@okicici");
   await page.getByRole("button", { name: "Save settings" }).click();
@@ -259,7 +262,7 @@ test("UPI checkout: prompt without UPI ID, dynamic QR with am=<total> after setu
   await expect(page.getByText(/am=28\.00/)).toBeVisible();
   await page.getByRole("button", { name: "Confirm checkout" }).click();
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
-  await expect(page.getByText(/INV-0001/).first()).toBeVisible();
+  await expect(page.getByText(new RegExp(`Invoice ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`))).toBeVisible();
 });
 
 test("WhatsApp PNG receipt: download + wa.me popup, New Bill resets", async ({ page }) => {
@@ -272,7 +275,7 @@ test("WhatsApp PNG receipt: download + wa.me popup, New Bill resets", async ({ p
   const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Share on WhatsApp" }).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe("receipt-INV-0001.png");
+  expect(download.suggestedFilename()).toBe(`receipt-${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1).replace(/\//g, "_")}.png`);
   const popup = await popupPromise;
   // wa.me redirects to api.whatsapp.com/send in the popup.
   expect(popup.url()).toMatch(/wa\.me|whatsapp\.com/);

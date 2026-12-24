@@ -158,8 +158,8 @@ pub fn format_invoice_receipt(builder: &mut EscPosBuilder, invoice: &Invoice, st
     }
     b.feed_lines(1);
     b.text(&format!("Subtotal {}", rupees(invoice.subtotal_paise)));
-    b.text(&format!("CGST {}", rupees(invoice.cgst_paise)));
-    b.text(&format!("SGST {}", rupees(invoice.sgst_paise)));
+    b.text(&format!("Incl. CGST {}", rupees(invoice.cgst_paise)));
+    b.text(&format!("Incl. SGST {}", rupees(invoice.sgst_paise)));
     if invoice.discount_paise != 0 { b.text(&format!("Discount {}", rupees(invoice.discount_paise))); }
     if invoice.round_off_paise != 0 { b.text(&format!("Round-off {}", rupees(invoice.round_off_paise))); }
     b.bold_on();

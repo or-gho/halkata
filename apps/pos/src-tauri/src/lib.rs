@@ -16,7 +16,9 @@ pub const MAX_HELD_BILLS: i64 = 3;
 pub const MAX_CART_ITEMS: i64 = 200;
 pub const MAX_PRODUCTS: i64 = 10000;
 pub const MAX_CUSTOMERS: i64 = 10000;
-pub const MAX_MIGRATION_VERSION: i64 = 7;
+pub const MAX_MIGRATION_VERSION: i64 = 8;
+pub const MAX_INVOICE_SEQ_PER_FY: i64 = 66924;
+pub const IST_OFFSET_SECS: i64 = 19_800;
 pub const MAX_SUPPLIER_QTY: f64 = 1_000_000.0;
 pub const MAX_SUPPLIER_ITEMS: usize = 500;
 pub const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
@@ -64,6 +66,7 @@ pub enum PosApiErrorCode {
     InsufficientDues,
     InsufficientStock,
     IdempotencyConflict,
+    InvoiceSequenceExhausted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1304,7 +1307,7 @@ pub async fn init_db(db_path: &Path) -> Result<DbState, String> {
 /// Idempotent column guard (spec D20): check `SELECT name FROM pragma_table_info('<table>')` before
 /// each `ALTER TABLE ... ADD COLUMN`; skip columns that already exist.
 async fn ensure_columns(pool: &SqlitePool) -> Result<(), String> {
-    let wanted: [(&str, &str, &str); 15] = [
+    let wanted: [(&str, &str, &str); 16] = [
         ("products", "image_path", "ALTER TABLE products ADD COLUMN image_path TEXT"),
         ("products", "barcode", "ALTER TABLE products ADD COLUMN barcode TEXT"),
         ("invoices", "invoice_no", "ALTER TABLE invoices ADD COLUMN invoice_no TEXT NOT NULL DEFAULT 'INV-0001'"),
@@ -1320,6 +1323,7 @@ async fn ensure_columns(pool: &SqlitePool) -> Result<(), String> {
         ("store_settings", "last_drive_backup_size_bytes", "ALTER TABLE store_settings ADD COLUMN last_drive_backup_size_bytes INTEGER"),
         ("store_settings", "google_client_id", "ALTER TABLE store_settings ADD COLUMN google_client_id TEXT"),
         ("store_settings", "invoice_prefix", "ALTER TABLE store_settings ADD COLUMN invoice_prefix TEXT NOT NULL DEFAULT 'INV'"),
+        ("khata_ledger", "invoice_id", "ALTER TABLE khata_ledger ADD COLUMN invoice_id TEXT"),
     ];
     for (table, column, ddl) in wanted {
         let names: Vec<String> = sqlx::query_scalar(&format!(
@@ -1710,19 +1714,71 @@ fn normalize_new_customer(input: &NewCustomer) -> Result<(String, String), PosAp
     Ok((name, digits))
 }
 
-/// §4.2 prefix: trim -> uppercase; empty -> "INV"; else ^[A-Z0-9][A-Z0-9-]{0,15}$.
+/// §4.2 prefix: strict save — trim → uppercase; empty → "INV"; else ^[A-Z0-9]{1,5}$.
 fn normalize_invoice_prefix(raw: &str) -> Result<String, PosApiError> {
     let upper = raw.trim().to_uppercase();
     if upper.is_empty() {
         return Ok(default_invoice_prefix());
     }
-    let mut chars = upper.chars();
-    let first_ok = chars.next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false);
-    let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || c == '-');
-    if !first_ok || !rest_ok || upper.chars().count() > 16 {
-        return Err(err_code(PosApiErrorCode::InvalidAmount, "Invalid invoice prefix"));
+    let len = upper.chars().count();
+    if len < 1 || len > 5 || !upper.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(err_code(
+            PosApiErrorCode::InvalidAmount,
+            "Invoice prefix must be 1-5 uppercase letters or digits",
+        ));
     }
     Ok(upper)
+}
+
+/// Legacy stored prefix normalization: trim → uppercase → ASCII alnum only → first 5 → empty → "INV".
+pub fn normalize_stored_invoice_prefix(raw: &str) -> String {
+    let upper = raw.trim().to_uppercase();
+    let alnum: String = upper.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let taken: String = alnum.chars().take(5).collect();
+    if taken.is_empty() {
+        default_invoice_prefix()
+    } else {
+        taken
+    }
+}
+
+/// §4.2 FY scope key from UTC seconds: IST = UTC + 19800s, FY Apr–Mar, format "%02d-%02d".
+pub fn fy_scope_key_from_utc_secs(secs: i64) -> String {
+    let ist_secs = secs + IST_OFFSET_SECS;
+    let days = ist_secs.div_euclid(86_400);
+    // civil_from_days (Howard Hinnant) — same math as format_iso.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let _d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    let fy_start = if m >= 4 { y } else { y - 1 };
+    format!("{:02}-{:02}", fy_start % 100, (fy_start + 1) % 100)
+}
+pub fn sequence_code(seq: i64) -> Result<String, PosApiError> {
+    if seq < 1 || seq > MAX_INVOICE_SEQ_PER_FY {
+        return Err(err_code(
+            PosApiErrorCode::InvoiceSequenceExhausted,
+            "Invoice sequence exhausted for fiscal year",
+        ));
+    }
+    let n = seq - 1;
+    let num = (n % 99) + 1;
+    let pair = n / 99;
+    let c1 = (b'A' + (pair / 26) as u8) as char;
+    let c2 = (b'A' + (pair % 26) as u8) as char;
+    Ok(format!("{c1}{c2}{num:02}"))
+}
+
+pub fn format_invoice_no(prefix: &str, fy_key: &str, seq: i64) -> String {
+    format!("{prefix}/{fy_key}/{}", sequence_code(seq).unwrap_or_default())
 }
 
 async fn customer_add_core(state: &DbState, input: NewCustomer) -> PosResult<Customer> {
@@ -1830,7 +1886,11 @@ async fn khata_list_core(state: &DbState, customer_id: String) -> PosResult<Vec<
         return PosResult::err(PosApiErrorCode::NotFound, "Customer not found");
     }
     match sqlx::query_as::<_, KhataRow>(
-        "SELECT * FROM khata_ledger WHERE customer_id = ? ORDER BY rowid",
+        "SELECT k.id AS id, k.customer_id AS customer_id, k.amount_paise AS amount_paise, k.kind AS kind, \
+         CASE WHEN i.invoice_no IS NOT NULL THEN 'Invoice ' || i.invoice_no ELSE k.note END AS note, \
+         k.created_at AS created_at \
+         FROM khata_ledger k LEFT JOIN invoices i ON k.invoice_id = i.id \
+         WHERE k.customer_id = ? ORDER BY k.rowid",
     )
     .bind(&customer_id)
     .fetch_all(&state.pool_snapshot().await)
@@ -2192,7 +2252,7 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
     if round_off_paise < -99 || round_off_paise > 99 {
         return PosResult::err(
             PosApiErrorCode::InvalidAmount,
-            "roundOffPaise must be between -99 and 99",
+            "Round-off must be an integer between -99 and 99 paise",
         );
     }
     if discount_paise < 0 {
@@ -2348,28 +2408,42 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
     assert!(total_paise >= 0, "totalPaise >= 0 invariant");
 
     let invoice_id = new_id();
-    let created_at = now_iso();
-    let invoice_count: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM invoices")
-        .fetch_one(&mut *tx)
-        .await
-    {
-        Ok(c) => c,
-        Err(e) => {
-            let _ = tx.rollback().await;
-            return tx_err(e);
-        }
-    };
-    // b-07b D6: prefix from persisted settings inside this transaction;
-    // sequence source (COUNT(*)+1) unchanged, prefix change never resets it.
+    let created_at_secs = now_secs();
+    let created_at = format_iso(created_at_secs);
+    let fy_key = fy_scope_key_from_utc_secs(created_at_secs);
+    // b-09 D4: FY-scoped sequence from invoice_sequences (keyed by FY only), inside the tx.
     let invoice_prefix = match fetch_store_settings(&mut *tx).await {
-        Ok(Some(s)) => {
-            let p = s.invoice_prefix.trim().to_uppercase();
-            if p.is_empty() { default_invoice_prefix() } else { p }
-        }
+        Ok(Some(s)) => s.invoice_prefix,
         Ok(None) => default_invoice_prefix(),
         Err(e) => { let _ = tx.rollback().await; return tx_err(e); }
     };
-    let invoice_no = format!("{}-{:04}", invoice_prefix, invoice_count + 1);
+    let r = sqlx::query(
+        "INSERT INTO invoice_sequences (fy_scope_key, last_seq) VALUES (?, 1) \
+         ON CONFLICT(fy_scope_key) DO UPDATE SET last_seq = last_seq + 1",
+    )
+    .bind(&fy_key)
+    .execute(&mut *tx)
+    .await;
+    if let Err(e) = r {
+        let _ = tx.rollback().await;
+        return tx_err(e);
+    }
+    let last_seq: i64 = match sqlx::query_scalar("SELECT last_seq FROM invoice_sequences WHERE fy_scope_key = ?")
+        .bind(&fy_key)
+        .fetch_one(&mut *tx)
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => { let _ = tx.rollback().await; return tx_err(e); }
+    };
+    if last_seq > MAX_INVOICE_SEQ_PER_FY {
+        let _ = tx.rollback().await;
+        return PosResult::err(
+            PosApiErrorCode::InvoiceSequenceExhausted,
+            "Invoice sequence exhausted for fiscal year",
+        );
+    }
+    let invoice_no = format_invoice_no(&invoice_prefix, &fy_key, last_seq);
     let r = sqlx::query("INSERT INTO invoices (id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(&invoice_id).bind(&invoice_no).bind(subtotal_paise).bind(gst_paise).bind(cgst_paise).bind(sgst_paise)
         .bind(total_paise).bind(round_off_paise).bind(discount_paise).bind(payment_mode.as_str())
@@ -2530,8 +2604,9 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
     }
     if payment_mode == PaymentMode::CreditKhata {
         let cid = input.customer_id.clone().unwrap_or_default();
-        let r = sqlx::query("INSERT INTO khata_ledger (id, customer_id, amount_paise, kind, note, created_at, device_id) VALUES (?, ?, ?, 'charge', ?, ?, ?)")
-            .bind(new_id()).bind(&cid).bind(total_paise).bind(format!("Invoice {invoice_id}")).bind(&created_at).bind(DEVICE_ID)
+        let note = format!("Invoice {invoice_no}");
+        let r = sqlx::query("INSERT INTO khata_ledger (id, customer_id, amount_paise, kind, note, created_at, device_id, invoice_id) VALUES (?, ?, ?, 'charge', ?, ?, ?, ?)")
+            .bind(new_id()).bind(&cid).bind(total_paise).bind(&note).bind(&created_at).bind(DEVICE_ID).bind(&invoice_id)
             .execute(&mut *tx).await;
         if let Err(e) = r {
             let _ = tx.rollback().await;
@@ -2778,7 +2853,7 @@ impl From<StoreSettingsRow> for StoreSettings {
         Self {
             id: r.id,
             shop_name: r.shop_name,
-            invoice_prefix: if r.invoice_prefix.trim().is_empty() { default_invoice_prefix() } else { r.invoice_prefix },
+            invoice_prefix: normalize_stored_invoice_prefix(&r.invoice_prefix),
             upi_id: r.upi_id,
             phone: r.phone,
             address: r.address,
@@ -3839,8 +3914,11 @@ pub async fn export_khata_statement_csv(state: &DbState, customer_id: Option<&st
     #[derive(Debug, FromRow)]
     struct KhataRow2 { created_at: String, customer_name: String, phone: String, kind: String, note: String, amount_paise: i64, customer_id: String }
     let rows = match sqlx::query_as::<_, KhataRow2>(
-        "SELECT k.created_at AS created_at, c.name AS customer_name, c.phone AS phone, k.kind AS kind, k.note AS note, k.amount_paise AS amount_paise, k.customer_id AS customer_id \
+        "SELECT k.created_at AS created_at, c.name AS customer_name, c.phone AS phone, k.kind AS kind, \
+         CASE WHEN i.invoice_no IS NOT NULL THEN 'Invoice ' || i.invoice_no ELSE k.note END AS note, \
+         k.amount_paise AS amount_paise, k.customer_id AS customer_id \
          FROM khata_ledger k JOIN customers c ON c.id = k.customer_id \
+         LEFT JOIN invoices i ON k.invoice_id = i.id \
          WHERE (? IS NULL OR k.customer_id = ?) ORDER BY k.created_at ASC, k.rowid ASC",
     ).bind(customer_id).bind(customer_id).fetch_all(&pool).await {
         Ok(v) => v, Err(e) => return db_err(e),
@@ -6015,7 +6093,7 @@ mod tests {
     fn migrations_apply_with_pragmas_and_version_cap() {
         run(async {
             let state = init_db(&temp_db("mig")).await.expect("init_db");
-            assert_eq!(MAX_MIGRATION_VERSION, 7);
+            assert_eq!(MAX_MIGRATION_VERSION, 8);
             let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
                 .fetch_one(&state.pool_snapshot().await)
                 .await
@@ -6031,7 +6109,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(version <= MAX_MIGRATION_VERSION);
-            assert_eq!(version, 7);
+            assert_eq!(version, 8);
             let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != '_sqlx_migrations' ORDER BY name")
                 .fetch_all(&state.pool_snapshot().await).await.unwrap();
             assert_eq!(
@@ -6044,6 +6122,7 @@ mod tests {
                     "held_bills",
                     "idempotency_keys",
                     "invoice_items",
+                    "invoice_sequences",
                     "invoices",
                     "khata_ledger",
                     "product_batches",
@@ -6225,7 +6304,8 @@ mod tests {
                 )
                 .await,
             );
-            assert_eq!(inv.invoice_no, "INV-0001");
+            let fy_key = fy_scope_key_from_utc_secs(now_secs());
+            assert_eq!(inv.invoice_no, format!("INV/{fy_key}/AA01"));
             assert_eq!(inv.items.len(), 2);
             assert_eq!(inv.items[0].qty, 10.0);
             assert_eq!(inv.items[1].qty, 2.0);
@@ -8259,7 +8339,7 @@ mod tests {
             assert_eq!(empty, 0);
             let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
                 .fetch_one(&state.pool_snapshot().await).await.unwrap();
-            assert_eq!(version, 7);
+            assert_eq!(version, 8);
             cleanup(&state).await;
         });
     }
@@ -9119,52 +9199,55 @@ mod tests {
             // Some("")/whitespace -> INV.
             assert_eq!(unwrap(store_settings_update_core(&state, settings_with_prefix(Some(String::new()))).await).invoice_prefix, "INV");
             assert_eq!(unwrap(store_settings_update_core(&state, settings_with_prefix(Some("   ".into()))).await).invoice_prefix, "INV");
-            // Hyphenated 8-char and 16-char valid.
-            assert_eq!(unwrap(store_settings_update_core(&state, settings_with_prefix(Some("RK-STORE".into()))).await).invoice_prefix, "RK-STORE");
-            let p16 = "A".repeat(16);
-            assert_eq!(unwrap(store_settings_update_core(&state, settings_with_prefix(Some(p16))).await).invoice_prefix, "A".repeat(16));
-            assert_eq!(unwrap(store_settings_update_core(&state, settings_with_prefix(Some("RK-STORE".into()))).await).invoice_prefix, "RK-STORE");
-            // Invalid: 17 chars, bad charset, leading hyphen -> invalid_amount, settings unchanged.
-            for bad in ["A".repeat(17), "BAD_PREFIX!".to_string(), "-ABC".to_string()] {
+            // Valid 5-char alnum.
+            assert_eq!(unwrap(store_settings_update_core(&state, settings_with_prefix(Some("RKSTO".into()))).await).invoice_prefix, "RKSTO");
+            // Invalid: hyphen, 6 chars, bad charset, leading hyphen -> invalid_amount, settings unchanged.
+            for bad in ["RK-STORE".to_string(), "ABCDEF".to_string(), "BAD_PREFIX!".to_string(), "-ABC".to_string()] {
                 let r = store_settings_update_core(&state, settings_with_prefix(Some(bad.clone()))).await;
                 assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount, "prefix={bad}");
-                assert_eq!(unwrap(store_settings_get_core(&state).await).invoice_prefix, "RK-STORE");
+                assert_eq!(unwrap(store_settings_get_core(&state).await).invoice_prefix, "RKSTO");
             }
+            // Legacy stored prefix with hyphen normalizes on read (RK-STORE -> RKSTO).
+            let pool = state.pool_snapshot().await;
+            sqlx::query("UPDATE store_settings SET invoice_prefix = 'RK-STORE' WHERE id='1'")
+                .execute(&pool).await.expect("store legacy prefix");
+            assert_eq!(unwrap(store_settings_get_core(&state).await).invoice_prefix, "RKSTO");
         });
     }
 
     #[test]
     fn invoice_prefix_checkout_sequence_not_reset() {
         run(async {
-            let state = init_db(&temp_db("b07b-pfx")).await.expect("init_db");
-            let prod = add_ok(&state, "B07B-PFX", 1000, 0, 100.0).await;
-            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, "INV-0001");
-            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, "INV-0002");
-            unwrap(store_settings_update_core(&state, settings_with_prefix(Some("RK-STORE".into()))).await);
-            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, "RK-STORE-0003");
+            let state = init_db(&temp_db("b09-pfx")).await.expect("init_db");
+            let prod = add_ok(&state, "B09-PFX", 1000, 0, 100.0).await;
+            let fy_key = fy_scope_key_from_utc_secs(now_secs());
+            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, format!("INV/{fy_key}/AA01"));
+            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, format!("INV/{fy_key}/AA02"));
+            // RK-STORE rejected (hyphen + 8 chars); use valid RKSTO.
+            unwrap(store_settings_update_core(&state, settings_with_prefix(Some("RKSTO".into()))).await);
+            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, format!("RKSTO/{fy_key}/AA03"));
             unwrap(store_settings_update_core(&state, settings_with_prefix(Some("INV".into()))).await);
-            // Prefix change must NOT reset the global sequence.
-            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, "INV-0004");
+            // Prefix change must NOT reset the per-FY sequence.
+            assert_eq!(checkout_cash_with_product(&state, prod.id.clone()).await.invoice_no, format!("INV/{fy_key}/AA04"));
         });
     }
 
     #[test]
     fn invoice_prefix_checkout_seq_grows_past_9999() {
         run(async {
-            let state = init_db(&temp_db("b07b-seq")).await.expect("init_db");
+            let state = init_db(&temp_db("b09-seq")).await.expect("init_db");
             let pool = state.pool_snapshot().await;
-            sqlx::query(
-                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 9999) \
-                 INSERT INTO invoices (id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at, device_id) \
-                 SELECT 'seed-inv-' || x, 'INV-' || printf('%04d', x), 0, 0, 0, 0, 0, 0, 0, 'cash', NULL, '2026-01-01T00:00:00Z', 'local-device' FROM cnt",
-            ).execute(&pool).await.expect("seed 9999 invoices");
-            let prod = add_ok(&state, "B07B-SEQ", 1000, 0, 10.0).await;
+            let fy_key = fy_scope_key_from_utc_secs(now_secs());
+            // Seed 9999 in invoice_sequences for current FY.
+            sqlx::query("INSERT INTO invoice_sequences (fy_scope_key, last_seq) VALUES (?, 9999)")
+                .bind(&fy_key).execute(&pool).await.expect("seed seq");
+            let prod = add_ok(&state, "B09-SEQ", 1000, 0, 10.0).await;
             unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
             let inv = unwrap(checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
                 round_off_mode: Some("off".into()), customer_id: None,
             }).await);
-            assert_eq!(inv.invoice_no, "INV-10000");
+            assert_eq!(inv.invoice_no, format!("INV/{fy_key}/DX01"));
         });
     }
 
@@ -9180,6 +9263,7 @@ mod tests {
                 "CREATE TABLE invoices (id TEXT PRIMARY KEY)",
                 "CREATE TABLE invoice_items (id TEXT PRIMARY KEY)",
                 "CREATE TABLE cart_items (product_id TEXT PRIMARY KEY)",
+                "CREATE TABLE khata_ledger (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, amount_paise INTEGER NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL, device_id TEXT NOT NULL)",
                 "CREATE TABLE store_settings (id TEXT PRIMARY KEY, shop_name TEXT NOT NULL)",
             ] {
                 sqlx::query(ddl).execute(&pool).await.expect("create legacy table");
@@ -9195,5 +9279,270 @@ mod tests {
             assert_eq!(prefix, "INV");
             assert_eq!(shop, "Old Shop");
         });
+    }
+
+    #[test]
+    fn normalize_stored_invoice_prefix_legacy() {
+        assert_eq!(normalize_stored_invoice_prefix("RK-STORE"), "RKSTO");
+        assert_eq!(normalize_stored_invoice_prefix("  rksto  "), "RKSTO");
+        assert_eq!(normalize_stored_invoice_prefix("RK-STORE-EXTRA"), "RKSTO");
+        assert_eq!(normalize_stored_invoice_prefix("ab12!"), "AB12");
+        assert_eq!(normalize_stored_invoice_prefix(""), "INV");
+        assert_eq!(normalize_stored_invoice_prefix("   "), "INV");
+    }
+
+    #[test]
+    fn normalize_invoice_prefix_strict() {
+        assert_eq!(normalize_invoice_prefix("RKSTO").unwrap(), "RKSTO");
+        assert_eq!(normalize_invoice_prefix("  rksto  ").unwrap(), "RKSTO");
+        assert_eq!(normalize_invoice_prefix("").unwrap(), "INV");
+        assert_eq!(normalize_invoice_prefix("   ").unwrap(), "INV");
+        assert!(normalize_invoice_prefix("RK-STORE").is_err());
+        assert!(normalize_invoice_prefix("ABCDEF").is_err());
+        assert!(normalize_invoice_prefix("BAD_PREFIX!").is_err());
+        assert!(matches!(
+            normalize_invoice_prefix("RK-STORE"),
+            Err(e) if e.code == PosApiErrorCode::InvalidAmount
+                && e.message == "Invoice prefix must be 1-5 uppercase letters or digits"
+        ));
+    }
+
+    #[test]
+    fn invoice_fy_scope_boundary_ist() {
+        assert_eq!(fy_scope_key_from_utc_secs(1_774_981_799), "25-26");
+        assert_eq!(fy_scope_key_from_utc_secs(1_774_981_800), "26-27");
+    }
+
+    #[test]
+    fn invoice_sequence_code_aa01_zz99() {
+        assert_eq!(sequence_code(1).unwrap(), "AA01");
+        assert_eq!(sequence_code(99).unwrap(), "AA99");
+        assert_eq!(sequence_code(100).unwrap(), "AB01");
+        assert_eq!(sequence_code(66924).unwrap(), "ZZ99");
+        assert!(matches!(
+            sequence_code(66925),
+            Err(e) if e.code == PosApiErrorCode::InvoiceSequenceExhausted
+        ));
+        assert!(matches!(
+            sequence_code(0),
+            Err(e) if e.code == PosApiErrorCode::InvoiceSequenceExhausted
+        ));
+    }
+
+    #[test]
+    fn invoice_sequence_exhausted_rolls_back() {
+        run(async {
+            let state = init_db(&temp_db("b09-exhaust")).await.expect("init_db");
+            let pool = state.pool_snapshot().await;
+            let fy_key = fy_scope_key_from_utc_secs(now_secs());
+            sqlx::query("INSERT INTO invoice_sequences (fy_scope_key, last_seq) VALUES (?, 66924)")
+                .bind(&fy_key)
+                .execute(&pool)
+                .await
+                .expect("seed seq");
+            let prod = add_ok(&state, "B09-EXH", 1000, 0, 10.0).await;
+            unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
+            let r = checkout_core(
+                &state,
+                CheckoutInput {
+                    payment_mode: "cash".into(),
+                    discount_paise: None,
+                    round_off_paise: None,
+                    round_off_mode: Some("off".into()),
+                    customer_id: None,
+                },
+            )
+            .await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvoiceSequenceExhausted);
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(count, 0, "exhaustion must write 0 invoice rows");
+            let seq: i64 = sqlx::query_scalar("SELECT last_seq FROM invoice_sequences WHERE fy_scope_key = ?")
+                .bind(&fy_key)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(seq, 66924, "last_seq must stay 66924 after rollback");
+        });
+    }
+
+    #[test]
+    fn legacy_invoice_number_preserved() {
+        run(async {
+            let state = init_db(&temp_db("b09-legacy")).await.expect("init_db");
+            let pool = state.pool_snapshot().await;
+            let inv_id = "legacy-inv-1".to_string();
+            sqlx::query("INSERT INTO invoices (id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at, device_id) VALUES (?, 'INV-0001', 0, 0, 0, 0, 0, 0, 0, 'cash', NULL, '2026-01-01T00:00:00Z', 'local-device')")
+                .bind(&inv_id)
+                .execute(&pool)
+                .await
+                .expect("insert legacy invoice");
+            let existing: Option<String> = sqlx::query_scalar("SELECT invoice_no FROM invoices WHERE id = ?")
+                .bind(&inv_id)
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+            assert_eq!(existing, Some("INV-0001".to_string()));
+            let prod = add_ok(&state, "B09-LEG", 1000, 0, 10.0).await;
+            unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
+            let inv = unwrap(checkout_core(
+                &state,
+                CheckoutInput {
+                    payment_mode: "cash".into(),
+                    discount_paise: None,
+                    round_off_paise: None,
+                    round_off_mode: Some("off".into()),
+                    customer_id: None,
+                },
+            )
+            .await);
+            let fy_key = fy_scope_key_from_utc_secs(now_secs());
+            assert_eq!(inv.invoice_no, format!("INV/{fy_key}/AA01"));
+            let existing2: Option<String> = sqlx::query_scalar("SELECT invoice_no FROM invoices WHERE id = ?")
+                .bind(&inv_id)
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+            assert_eq!(existing2, Some("INV-0001".to_string()));
+        });
+    }
+
+    #[test]
+    fn legacy_db_ensure_columns_adds_khata_invoice_id() {
+        run(async {
+            let opts = SqliteConnectOptions::from_str("sqlite::memory:").expect("opts").foreign_keys(true);
+            let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.expect("connect");
+            for ddl in [
+                "CREATE TABLE products (id TEXT PRIMARY KEY)",
+                "CREATE TABLE product_batches (id TEXT PRIMARY KEY)",
+                "CREATE TABLE invoices (id TEXT PRIMARY KEY, invoice_no TEXT NOT NULL DEFAULT 'INV-0001')",
+                "CREATE TABLE invoice_items (id TEXT PRIMARY KEY)",
+                "CREATE TABLE cart_items (product_id TEXT PRIMARY KEY)",
+                "CREATE TABLE customers (id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT, credit_balance_paise INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, device_id TEXT NOT NULL)",
+                "CREATE TABLE khata_ledger (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, amount_paise INTEGER NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL, device_id TEXT NOT NULL)",
+                "CREATE TABLE store_settings (id TEXT PRIMARY KEY, shop_name TEXT NOT NULL)",
+            ] {
+                sqlx::query(ddl).execute(&pool).await.expect("create legacy table");
+            }
+            sqlx::query("INSERT INTO customers (id, name, phone, credit_balance_paise, updated_at, device_id) VALUES ('1', 'Old Shop', NULL, 0, '2026-01-01T00:00:00Z', 'local-device')")
+                .execute(&pool)
+                .await
+                .expect("seed legacy row");
+            sqlx::query("INSERT INTO khata_ledger (id, customer_id, amount_paise, kind, note, created_at, device_id) VALUES ('k1', '1', 10000, 'charge', 'Invoice abc-123', '2026-01-01T00:00:00Z', 'local-device')")
+                .execute(&pool)
+                .await
+                .expect("seed legacy khata");
+            ensure_columns(&pool).await.expect("ensure_columns");
+            let cols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('khata_ledger')")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            assert!(cols.iter().any(|c| c == "invoice_id"), "cols={cols:?}");
+            let note: String = sqlx::query_scalar("SELECT note FROM khata_ledger WHERE id = 'k1'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(note, "Invoice abc-123");
+        });
+    }
+
+    #[test]
+    fn khata_charge_note_readable_and_backfill() {
+        run(async {
+            let state = init_db(&temp_db("b09-khata")).await.expect("init_db");
+            let pool = state.pool_snapshot().await;
+            sqlx::query("INSERT INTO customers (id, name, phone, credit_balance_paise, updated_at, device_id) VALUES ('cust-1', 'Test', '9000000000', 0, '2026-01-01T00:00:00Z', 'local-device')")
+                .execute(&pool)
+                .await
+                .expect("insert customer");
+            let now = "2026-01-01T00:00:00Z".to_string();
+            let inv_id = "legacy-inv-1".to_string();
+            sqlx::query("INSERT INTO invoices (id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at, device_id) VALUES (?, 'INV-0001', 10000, 0, 0, 0, 10000, 0, 0, 'cash', 'cust-1', ?, 'local-device')")
+                .bind(&inv_id)
+                .bind(&now)
+                .execute(&pool)
+                .await
+                .expect("insert legacy invoice");
+            sqlx::query("INSERT INTO khata_ledger (id, customer_id, amount_paise, kind, note, created_at, device_id) VALUES ('khata-1', 'cust-1', 10000, 'charge', 'Invoice legacy-inv-1', ?, 'local-device')")
+                .bind(&now)
+                .execute(&pool)
+                .await
+                .expect("insert legacy khata");
+            // Backfill invoice_id from legacy UUID note.
+            sqlx::query("UPDATE khata_ledger SET invoice_id = substr(note, 9) WHERE kind = 'charge' AND note LIKE 'Invoice %' AND EXISTS (SELECT 1 FROM invoices WHERE id = substr(note, 9))")
+                .execute(&pool)
+                .await
+                .expect("backfill");
+            // Legacy row resolves to readable note via join.
+            let khata = unwrap(khata_list_core(&state, "cust-1".into()).await);
+            assert_eq!(khata.len(), 1);
+            assert_eq!(khata[0].note, "Invoice INV-0001");
+            // New credit checkout charge has invoice_id + readable note.
+            let prod = add_ok(&state, "B09-KH", 1000, 0, 5.0).await;
+            unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
+            let inv = unwrap(checkout_core(
+                &state,
+                CheckoutInput {
+                    payment_mode: "credit_khata".into(),
+                    discount_paise: None,
+                    round_off_paise: None,
+                    round_off_mode: Some("off".into()),
+                    customer_id: Some("cust-1".into()),
+                },
+            )
+            .await);
+            let fy_key = fy_scope_key_from_utc_secs(now_secs());
+            assert_eq!(inv.invoice_no, format!("INV/{fy_key}/AA01"));
+            let khata = unwrap(khata_list_core(&state, "cust-1".into()).await);
+            assert_eq!(khata.len(), 2);
+            assert_eq!(khata[1].note, format!("Invoice {}", inv.invoice_no));
+        });
+    }
+
+    #[test]
+    fn escpos_receipt_incl_gst_labels() {
+        let invoice = crate::Invoice {
+            id: "i1".into(),
+            invoice_no: "INV/26-27/AA01".into(),
+            items: vec![],
+            subtotal_paise: 10000,
+            gst_paise: 1800,
+            cgst_paise: 900,
+            sgst_paise: 900,
+            total_paise: 11800,
+            round_off_paise: 0,
+            discount_paise: 0,
+            payment_mode: crate::PaymentMode::Cash,
+            customer_id: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        };
+        let store = crate::StoreSettings {
+            id: "1".into(),
+            shop_name: "Test Shop".into(),
+            upi_id: None,
+            phone: None,
+            address: None,
+            gstin: None,
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            invoice_prefix: "INV".into(),
+            printer_type: "none".into(),
+            printer_name: String::new(),
+            printer_address: String::new(),
+            paper_width_mm: 58,
+            auto_print: false,
+            round_off_mode: "customer".into(),
+            google_email: None,
+            google_refresh_token: None,
+            google_client_id: None,
+            last_drive_backup_at: None,
+            last_drive_backup_size_bytes: None,
+        };
+        let mut b = crate::escpos::EscPosBuilder::new(crate::escpos::PaperWidth::Mm58);
+        let bytes = crate::escpos::format_invoice_receipt(&mut b, &invoice, &store, &[]);
+        let s = String::from_utf8(bytes).unwrap();
+        assert!(s.contains("Incl. CGST"), "receipt missing Incl. CGST: {s}");
+        assert!(s.contains("Incl. SGST"), "receipt missing Incl. SGST: {s}");
     }
 }
