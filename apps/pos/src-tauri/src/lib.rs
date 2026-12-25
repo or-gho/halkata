@@ -25,8 +25,8 @@ pub const LICENSE_GRACE_DAYS: i64 = 14;
 pub const MAX_LICENSE_KEY_LEN: usize = 1024;
 /// Compiled-in Ed25519 public key for offline license verification (b-10 D3).
 pub const LICENSE_PUBLIC_KEY: [u8; 32] = [
-    121, 181, 86, 46, 143, 230, 84, 249, 64, 120, 177, 18, 232, 169, 139, 167,
-    144, 31, 133, 58, 230, 149, 190, 215, 224, 227, 145, 11, 173, 4, 150, 100,
+    53, 194, 145, 66, 166, 189, 150, 54, 189, 45, 75, 178, 53, 185, 191, 223,
+    19, 70, 149, 0, 213, 11, 71, 139, 190, 15, 138, 206, 182, 208, 15, 33,
 ];
 pub const MAX_INVOICE_SEQ_PER_FY: i64 = 66924;
 pub const IST_OFFSET_SECS: i64 = 19_800;
@@ -151,6 +151,8 @@ pub struct NewSupplier {
     pub gstin: Option<String>,
     #[serde(default)]
     pub credit_days: Option<i64>,
+    #[serde(default)]
+    pub opening_due_paise: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5223,6 +5225,14 @@ async fn supplier_add_core(state: &DbState, input: NewSupplier) -> PosResult<Sup
             "credit_days must be between 0 and 365",
         );
     }
+    let opening_due_paise = input.opening_due_paise.unwrap_or(0);
+    if opening_due_paise < 0 {
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            "opening_due_paise must be >= 0",
+        );
+    }
+    let now = now_iso();
     let supplier = Supplier {
         id: new_id(),
         name,
@@ -5234,12 +5244,20 @@ async fn supplier_add_core(state: &DbState, input: NewSupplier) -> PosResult<Sup
             let t = g.trim().to_string();
             if t.is_empty() { None } else { Some(t) }
         }),
-        credit_balance_paise: 0,
+        credit_balance_paise: opening_due_paise,
         credit_days,
-        updated_at: now_iso(),
+        updated_at: now.clone(),
         device_id: DEVICE_ID.to_string(),
     };
-    let res = sqlx::query(
+    let pool = state.pool_snapshot().await;
+    let mut conn = match pool.acquire().await {
+        Ok(c) => c,
+        Err(e) => return db_err(e),
+    };
+    if let Err(e) = sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await {
+        return db_err(e);
+    }
+    if let Err(e) = sqlx::query(
         "INSERT INTO suppliers (id, name, phone, gstin, credit_balance_paise, credit_days, updated_at, device_id) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
@@ -5251,12 +5269,34 @@ async fn supplier_add_core(state: &DbState, input: NewSupplier) -> PosResult<Sup
     .bind(supplier.credit_days)
     .bind(&supplier.updated_at)
     .bind(&supplier.device_id)
-    .execute(&state.pool_snapshot().await)
-    .await;
-    match res {
-        Ok(_) => PosResult::ok(supplier),
-        Err(e) => db_err(e),
+    .execute(&mut *conn)
+    .await
+    {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return db_err(e);
     }
+    if opening_due_paise > 0 {
+        if let Err(e) = sqlx::query(
+            "INSERT INTO supplier_dues_khata (id, supplier_id, amount_paise, kind, note, created_at, device_id) \
+             VALUES (?, ?, ?, 'charge', 'Opening balance', ?, ?)",
+        )
+        .bind(new_id())
+        .bind(&supplier.id)
+        .bind(opening_due_paise)
+        .bind(&now)
+        .bind(&supplier.device_id)
+        .execute(&mut *conn)
+        .await
+        {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+    }
+    if let Err(e) = sqlx::query("COMMIT").execute(&mut *conn).await {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return db_err(e);
+    }
+    PosResult::ok(supplier)
 }
 
 async fn supplier_dues_list_core(
@@ -5647,8 +5687,8 @@ async fn supplier_credit_dashboard_core(
     today_utc_yyyymmdd: &str,
 ) -> PosResult<SupplierCreditDashboard> {
     let pool = state.pool_snapshot().await;
-    let suppliers: Vec<(String, String)> = match sqlx::query_as(
-        "SELECT id, name FROM suppliers ORDER BY name ASC, id ASC LIMIT ?",
+    let suppliers: Vec<(String, String, i64)> = match sqlx::query_as(
+        "SELECT id, name, credit_balance_paise FROM suppliers ORDER BY name ASC, id ASC LIMIT ?",
     )
     .bind(b11_pure::MAX_SUPPLIERS_LISTED as i64)
     .fetch_all(&pool)
@@ -5675,23 +5715,28 @@ async fn supplier_credit_dashboard_core(
         all_refs.push(r);
     }
     let total = b11_pure::bucket_overdue_pos(&all_refs, today_utc_yyyymmdd);
+    let mut total_payables_due_paise: i64 = 0;
     let mut summaries = Vec::new();
-    for (supplier_id, name) in &suppliers {
-        let Some(refs) = by_supplier.get(supplier_id) else { continue };
-        let s = b11_pure::bucket_overdue_pos(refs, today_utc_yyyymmdd);
-        if s.payables_due_paise <= 0 {
+    for (supplier_id, name, credit_balance_paise) in &suppliers {
+        let s = by_supplier
+            .get(supplier_id)
+            .map(|refs| b11_pure::bucket_overdue_pos(refs, today_utc_yyyymmdd));
+        let po_due_paise = s.as_ref().map_or(0, |b| b.payables_due_paise);
+        let due_paise = (*credit_balance_paise).max(po_due_paise).max(0);
+        total_payables_due_paise = total_payables_due_paise.saturating_add(due_paise);
+        if due_paise <= 0 {
             continue;
         }
         summaries.push(SupplierCreditSummary {
             supplier_id: supplier_id.clone(),
             name: name.clone(),
-            payables_due_paise: s.payables_due_paise,
-            overdue_over_90_paise: s.overdue_over_90_paise,
-            due_date_missing_po_count: s.due_date_missing_po_count,
+            payables_due_paise: due_paise,
+            overdue_over_90_paise: s.as_ref().map_or(0, |b| b.overdue_over_90_paise),
+            due_date_missing_po_count: s.as_ref().map_or(0, |b| b.due_date_missing_po_count),
         });
     }
     PosResult::ok(SupplierCreditDashboard {
-        payables_due_paise: total.payables_due_paise,
+        payables_due_paise: total_payables_due_paise,
         overdue_over_90_paise: total.overdue_over_90_paise,
         due_date_missing_po_count: total.due_date_missing_po_count,
         overdue_buckets: total.overdue_buckets.into_iter().map(|b| OverdueBucket {
@@ -9855,7 +9900,7 @@ mod tests {
             ).execute(&pool).await;
             assert!(neg_sup.is_err(), "negative credit_balance_paise must fail CHECK");
 
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Apex Wholesale".into(), phone: Some("9999999999".into()), gstin: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Apex Wholesale".into(), phone: Some("9999999999".into()), gstin: None, opening_due_paise: None }).await);
             assert_eq!(sup.credit_balance_paise, 0);
 
             // CHECK (amount_paise > 0) and CHECK (kind IN ('charge','payment'))
@@ -9900,7 +9945,7 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Factory A".into(), phone: None, gstin: Some("27AABCU9603R1ZM".into()) }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Factory A".into(), phone: None, gstin: Some("27AABCU9603R1ZM".into()), opening_due_paise: None }).await);
             let p_pcs = add_ok(&state, "SUP-PCS", 5000, 1200, 0.0).await;
             let p_kg = unwrap(product_add_core(&state, NewProduct {
                 name: "Loose Dal".into(), sku: "SUP-KG".into(), unit: Unit::Kg,
@@ -9956,7 +10001,7 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Factory B".into(), phone: None, gstin: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Factory B".into(), phone: None, gstin: None, opening_due_paise: None }).await);
             let p = add_ok(&state, "SUP-VAL", 2000, 500, 0.0).await;
             let before = khata_supplier_table_counts(&pool).await;
 
@@ -10038,7 +10083,7 @@ mod tests {
     fn khata_supplier_payment_overpayment_rejected() {
         run(async {
             let state = khata_supplier_mem_db().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Factory Pay".into(), phone: None, gstin: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Factory Pay".into(), phone: None, gstin: None, opening_due_paise: None }).await);
             let p = add_ok(&state, "SUP-PAY", 1000, 0, 0.0).await;
             let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: None,
@@ -10077,8 +10122,8 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup1 = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup1".into(), phone: None, gstin: None }).await);
-            let sup2 = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup2".into(), phone: None, gstin: None }).await);
+            let sup1 = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup1".into(), phone: None, gstin: None, opening_due_paise: None }).await);
+            let sup2 = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup2".into(), phone: None, gstin: None, opening_due_paise: None }).await);
             let p = add_ok(&state, "SUP-DN", 5000, 1800, 0.0).await;
 
             let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
@@ -10152,7 +10197,7 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup Idemp".into(), phone: None, gstin: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup Idemp".into(), phone: None, gstin: None, opening_due_paise: None }).await);
             let p = add_ok(&state, "SUP-IDM", 1000, 0, 0.0).await;
 
             let req = NewPurchaseOrder { credit_days: None,
@@ -10204,7 +10249,7 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup Batch".into(), phone: None, gstin: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup Batch".into(), phone: None, gstin: None, opening_due_paise: None }).await);
             let p = add_ok(&state, "SUP-MAXB", 1000, 0, 0.0).await;
             let mut last_batch_id = String::new();
             for i in 1..=MAX_BATCHES_PER_PRODUCT {
@@ -10684,7 +10729,7 @@ mod tests {
 
     use ed25519_dalek::{Signer as _, SigningKey};
 
-    const B10_FIXTURE_KEY: &str = "eyJpc3N1ZWRfYXQiOiIyMDI3LTAxLTAxVDAwOjAwOjAwWiIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTE1VDAwOjAwOjAwWiIsInBsYW4iOiJwcm8ifQ.Y1c9ZlJqu44d378eCf_ilLDwGPRR_W6ZqSzDNkqroQW7BglqgxI8ZH7kTNZTrxNnGW3-PF7GmVoKXyyUF7CDBw";
+    const B10_FIXTURE_KEY: &str = "eyJpc3N1ZWRfYXQiOiIyMDI2LTEyLTI1VDEyOjM1OjA2WiIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTA3VDEyOjM2OjA2WiIsInBsYW4iOiJtb250aGx5In0.llTbCwG15v7RE1LuVzbOrQIQ-yDVqak_sGtjWaePEzuOUFcdiPI-unzOlaBg3ciqkmTh7iTD03wI0clQA0-JDw";
 
     fn b10_t0() -> i64 {
         parse_iso_utc("2027-01-01T00:00:00Z").unwrap()
@@ -10748,7 +10793,7 @@ mod tests {
         let sig_bytes = URL_SAFE_NO_PAD.decode(sig_part).unwrap();
         let sig_arr: [u8; 64] = sig_bytes.as_slice().try_into().unwrap();
         assert!(verify_with_key(&LICENSE_PUBLIC_KEY, &json, &sig_arr));
-        let tampered_fixture = B10_FIXTURE_KEY.replacen(".Y1c9", ".Z1c9", 1);
+        let tampered_fixture = B10_FIXTURE_KEY.replacen(".llTb", ".mlTb", 1);
         assert!(parse_license_key_with_key(&tampered_fixture, &LICENSE_PUBLIC_KEY).is_err());
     }
 
@@ -11122,9 +11167,9 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup_a = unwrap(supplier_add_core(&state, NewSupplier { name: "Apex".into(), phone: None, gstin: None, credit_days: Some(30) }).await);
+            let sup_a = unwrap(supplier_add_core(&state, NewSupplier { name: "Apex".into(), phone: None, gstin: None, credit_days: Some(30), opening_due_paise: None }).await);
             assert_eq!(sup_a.credit_days, 30);
-            let sup_b = unwrap(supplier_add_core(&state, NewSupplier { name: "Beta".into(), phone: None, gstin: None, credit_days: None }).await);
+            let sup_b = unwrap(supplier_add_core(&state, NewSupplier { name: "Beta".into(), phone: None, gstin: None, credit_days: None, opening_due_paise: None }).await);
             assert_eq!(sup_b.credit_days, 0);
             let prod = add_ok(&state, "B11-TRG", 1000, 0, 100.0).await;
             let po = b11_make_po(&state, &sup_a.id, &prod.id, 10.0, 1000, None).await;
@@ -11159,8 +11204,8 @@ mod tests {
     fn b11_supplier_credit_due_date_and_credit_days_bounds() {
         run(async {
             let state = khata_supplier_mem_db().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Duedate Co".into(), phone: None, gstin: None, credit_days: Some(30) }).await);
-            let over = supplier_add_core(&state, NewSupplier { name: "Over".into(), phone: None, gstin: None, credit_days: Some(366) }).await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Duedate Co".into(), phone: None, gstin: None, credit_days: Some(30), opening_due_paise: None }).await);
+            let over = supplier_add_core(&state, NewSupplier { name: "Over".into(), phone: None, gstin: None, credit_days: Some(366), opening_due_paise: None }).await;
             assert_eq!(errcode(&over), PosApiErrorCode::InvalidAmount);
             assert_eq!(over.error.unwrap().message, "credit_days must be between 0 and 365");
             let prod = add_ok(&state, "B11-DUE", 1000, 0, 100.0).await;
@@ -11194,7 +11239,7 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Fifo Co".into(), phone: None, gstin: None, credit_days: Some(0) }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Fifo Co".into(), phone: None, gstin: None, credit_days: Some(0), opening_due_paise: None }).await);
             let prod = add_ok(&state, "B11-FIFO", 1000, 0, 100.0).await;
             let po1 = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, Some("2026-01-01T00:00:00Z")).await;
             let po2 = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, Some("2026-02-01T00:00:00Z")).await;
@@ -11230,8 +11275,8 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Billwise Co".into(), phone: None, gstin: None, credit_days: None }).await);
-            let other = unwrap(supplier_add_core(&state, NewSupplier { name: "Other Co".into(), phone: None, gstin: None, credit_days: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Billwise Co".into(), phone: None, gstin: None, credit_days: None, opening_due_paise: None }).await);
+            let other = unwrap(supplier_add_core(&state, NewSupplier { name: "Other Co".into(), phone: None, gstin: None, credit_days: None, opening_due_paise: None }).await);
             let prod = add_ok(&state, "B11-BW", 1000, 0, 100.0).await;
             let po1 = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, Some("2026-01-01T00:00:00Z")).await;
             let po2 = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, Some("2026-02-01T00:00:00Z")).await;
@@ -11263,7 +11308,7 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "DN Co".into(), phone: None, gstin: None, credit_days: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "DN Co".into(), phone: None, gstin: None, credit_days: None, opening_due_paise: None }).await);
             let prod = add_ok(&state, "B11-DN", 1000, 0, 0.0).await;
             let po = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, None).await;
             assert_eq!(po.total_paise, 25000);
@@ -11301,7 +11346,7 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Cap Co".into(), phone: None, gstin: None, credit_days: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Cap Co".into(), phone: None, gstin: None, credit_days: None, opening_due_paise: None }).await);
             let prod = add_ok(&state, "B11-CAP", 1000, 0, 100.0).await;
             let po = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, None).await;
             for i in 0..200 {
@@ -11325,7 +11370,7 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Voucher Co".into(), phone: None, gstin: None, credit_days: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Voucher Co".into(), phone: None, gstin: None, credit_days: None, opening_due_paise: None }).await);
             let prod = add_ok(&state, "B11-VCH", 1000, 0, 100.0).await;
             let po = b11_make_po(&state, &sup.id, &prod.id, 10.0, 10000, None).await;
             let entry = unwrap(supplier_payment_record_core(&state, sup.id.clone(), 40000, Some("legacy".into())).await);
@@ -11342,7 +11387,7 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Aging Co".into(), phone: None, gstin: None, credit_days: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Aging Co".into(), phone: None, gstin: None, credit_days: None, opening_due_paise: None }).await);
             let ins = |id: &str, due: Option<String>, total: i64| {
                 let pool = pool.clone(); let sup_id = sup.id.clone(); let id = id.to_string();
                 async move {

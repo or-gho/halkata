@@ -2077,26 +2077,29 @@ function DashboardScreen({ api, license, onOpenAccount, onOpenSuppliers }: {
       {!dash && !error && <Text type="body" color="secondary">Loading dashboard…</Text>}
       {dash && (
         <>
-          <Card padding={3}>
-            <VStack gap={2}>
-              <Heading level={3}>Payables Due</Heading>
-              <Text type="large" weight="bold" hasTabularNumbers display="block">{fmt(dash.payablesDuePaise)}</Text>
-            </VStack>
-          </Card>
-          <Card padding={3}>
-            <VStack gap={2}>
-              <Heading level={3}>Overdue &gt;90d</Heading>
-              <Text type="large" weight="bold" hasTabularNumbers display="block">{fmt(dash.overdueOver90Paise)}</Text>
-              <Button label="View suppliers" size="lg" variant="secondary" onClick={onOpenSuppliers}>View suppliers</Button>
-            </VStack>
-          </Card>
-          <Card padding={3}>
-            <VStack gap={2}>
-              <Heading level={3}>Account</Heading>
-              <Badge label={licenseActive ? "Active" : "Key needed"} variant={licenseActive ? "success" : "warning"} />
-              <Button label="Open account" size="lg" variant="secondary" onClick={onOpenAccount}>Open account</Button>
-            </VStack>
-          </Card>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 14rem), 1fr))", gap: "var(--spacing-3)", width: "100%" }}>
+            <Card padding={4}>
+              <VStack gap={2}>
+                <Heading level={3}>Payables Due</Heading>
+                <Text type="large" weight="bold" hasTabularNumbers display="block">{fmt(dash.payablesDuePaise)}</Text>
+                <Button label="Manage suppliers" size="lg" variant="secondary" onClick={onOpenSuppliers}>Manage suppliers</Button>
+              </VStack>
+            </Card>
+            <Card padding={4}>
+              <VStack gap={2}>
+                <Heading level={3}>Overdue &gt;90d</Heading>
+                <Text type="large" weight="bold" hasTabularNumbers display="block">{fmt(dash.overdueOver90Paise)}</Text>
+                <Button label="View suppliers" size="lg" variant="secondary" onClick={onOpenSuppliers}>View suppliers</Button>
+              </VStack>
+            </Card>
+            <Card padding={4}>
+              <VStack gap={2}>
+                <Heading level={3}>Account</Heading>
+                <Badge label={licenseActive ? "Active" : "Key needed"} variant={licenseActive ? "success" : "warning"} />
+                <Button label="Open account" size="lg" variant="secondary" onClick={onOpenAccount}>Open account</Button>
+              </VStack>
+            </Card>
+          </div>
           {dash.dueDateMissingPoCount > 0 && (
             <Badge label={`Due date missing on ${dash.dueDateMissingPoCount} POs`} variant="warning" />
           )}
@@ -2108,6 +2111,7 @@ function DashboardScreen({ api, license, onOpenAccount, onOpenSuppliers }: {
 
 function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [dashboard, setDashboard] = useState<SupplierCreditDashboard | null>(null);
   const [showAdd, setShowAdd] = useState(false);
@@ -2115,7 +2119,16 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
   const [newPhone, setNewPhone] = useState("");
   const [newGstin, setNewGstin] = useState("");
   const [newCreditDays, setNewCreditDays] = useState("0");
+  const [newOpeningDue, setNewOpeningDue] = useState("");
   const [addError, setAddError] = useState("");
+  const [showNewPo, setShowNewPo] = useState(false);
+  const [poSupplierId, setPoSupplierId] = useState("");
+  const [poProductId, setPoProductId] = useState("");
+  const [poQty, setPoQty] = useState("1");
+  const [poCost, setPoCost] = useState("");
+  const [poCreditDays, setPoCreditDays] = useState("");
+  const [poGstBps, setPoGstBps] = useState<0 | 500 | 1200 | 1800 | 2800>(0);
+  const [poError, setPoError] = useState("");
   const [paySupplier, setPaySupplier] = useState<Supplier | null>(null);
   const [payAmount, setPayAmount] = useState("");
   const [payNote, setPayNote] = useState("");
@@ -2128,10 +2141,11 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
   const { error, notice, setError, setNotice, run } = useAction();
 
   const load = useCallback(async () => {
-    const [s, p, d] = await Promise.all([api.listSuppliers(), api.listPurchaseOrders(), api.getSupplierCreditDashboard()]);
+    const [s, p, d, prods] = await Promise.all([api.listSuppliers(), api.listPurchaseOrders(), api.getSupplierCreditDashboard(), api.listProducts()]);
     if (s.ok) setSuppliers(s.value); else setError(s.error.message);
     if (p.ok) setPurchaseOrders(p.value);
     if (d.ok) setDashboard(d.value);
+    if (prods.ok) setProducts(prods.value);
   }, [api, setError]);
   useEffect(() => { void load(); }, [load]);
 
@@ -2139,9 +2153,64 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
     setAddError("");
     const days = Number(newCreditDays.trim() === "" ? "0" : newCreditDays.trim());
     if (!Number.isInteger(days) || days < 0 || days > 365) { setAddError("credit_days must be between 0 and 365"); return; }
-    const res = await api.addSupplier({ name: newName, phone: newPhone.trim() === "" ? null : newPhone.trim(), gstin: newGstin.trim() === "" ? null : newGstin.trim(), creditDays: days });
+    let openingDuePaise = 0;
+    const rawOpening = newOpeningDue.trim();
+    if (rawOpening !== "") {
+      const asNum = Number(rawOpening);
+      if (!Number.isFinite(asNum) || asNum < 0) { setAddError("Opening due must be a valid amount"); return; }
+      if (asNum > 0) {
+        const parsed = parseRupeesInput(rawOpening);
+        if (!parsed.ok) { setAddError("Opening due must be a valid amount"); return; }
+        openingDuePaise = parsed.paise;
+      }
+    }
+    const res = await api.addSupplier({
+      name: newName,
+      phone: newPhone.trim() === "" ? null : newPhone.trim(),
+      gstin: newGstin.trim() === "" ? null : newGstin.trim(),
+      creditDays: days,
+      openingDuePaise,
+    });
     if (!res.ok) { setAddError(res.error.message); return; }
-    setShowAdd(false); setNewName(""); setNewPhone(""); setNewGstin(""); setNewCreditDays("0");
+    setShowAdd(false); setNewName(""); setNewPhone(""); setNewGstin(""); setNewCreditDays("0"); setNewOpeningDue("");
+    setNotice("Supplier created");
+    await load();
+  };
+
+  const openNewPo = () => {
+    setPoError("");
+    const firstSup = suppliers[0];
+    setPoSupplierId(firstSup?.id ?? "");
+    setPoProductId(products[0]?.id ?? "");
+    setPoQty("1");
+    setPoCost("");
+    setPoCreditDays(firstSup ? String(firstSup.creditDays) : "");
+    setPoGstBps(0);
+    setShowNewPo(true);
+  };
+
+  const createPo = async () => {
+    setPoError("");
+    if (!poSupplierId) { setPoError("Select a supplier"); return; }
+    if (!poProductId) { setPoError("Select a product"); return; }
+    const qty = Number(poQty.trim());
+    if (!Number.isFinite(qty) || qty <= 0) { setPoError("Quantity must be greater than 0"); return; }
+    const costParsed = parseRupeesInput(poCost);
+    if (!costParsed.ok) { setPoError("Unit cost must be greater than 0"); return; }
+    let creditDays: number | undefined;
+    if (poCreditDays.trim() !== "") {
+      const cd = Number(poCreditDays.trim());
+      if (!Number.isInteger(cd) || cd < 0 || cd > 365) { setPoError("credit_days must be between 0 and 365"); return; }
+      creditDays = cd;
+    }
+    const res = await api.createPurchaseOrder({
+      supplierId: poSupplierId,
+      creditDays,
+      items: [{ productId: poProductId, qty, costPricePaise: costParsed.paise, gstRateBps: poGstBps }],
+    });
+    if (!res.ok) { setPoError(res.error.message); return; }
+    setShowNewPo(false);
+    setNotice("Purchase order created");
     await load();
   };
 
@@ -2190,12 +2259,16 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
   };
 
   const supplierOfPo = (po: PurchaseOrder) => suppliers.find((s) => s.id === po.supplierId)?.name ?? po.supplierId;
+  const shortPoLabel = (id: string) => (id.length > 16 ? `PO ${id.replace(/^po-/, "").slice(0, 8)}` : `PO ${id}`);
 
   return (
     <VStack gap={4}>
-      <HStack gap={2} justify="between" vAlign="center">
+      <HStack gap={2} justify="between" vAlign="center" wrap="wrap">
         <Heading level={1}>Suppliers</Heading>
-        <Button label="Add supplier" size="lg" variant="primary" onClick={() => { setShowAdd((s) => !s); setAddError(""); }}>+ Add</Button>
+        <HStack gap={2} wrap="wrap">
+          <Button label="New purchase order" size="lg" variant="secondary" isDisabled={suppliers.length === 0 || products.length === 0} onClick={openNewPo}>+ New PO</Button>
+          <Button label="Add supplier" size="lg" variant="primary" onClick={() => { setShowAdd((s) => !s); setAddError(""); }}>+ Add</Button>
+        </HStack>
       </HStack>
       <Feedback message={error} isError />
       <Feedback message={notice} />
@@ -2206,6 +2279,7 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
             <TextInput label="Supplier phone" value={newPhone} onChange={setNewPhone} />
             <TextInput label="Supplier GSTIN" value={newGstin} onChange={setNewGstin} />
             <TextInput label="Credit days" inputMode="numeric" value={newCreditDays} onChange={setNewCreditDays} />
+            <TextInput label="Opening due (₹)" inputMode="decimal" value={newOpeningDue} onChange={setNewOpeningDue} placeholder="0.00" />
             <Feedback message={addError} isError />
             <HStack gap={2} wrap="wrap">
               <Button label="Create supplier" size="lg" variant="primary" onClick={() => void createSupplier()} />
@@ -2214,10 +2288,68 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
           </VStack>
         </Section>
       )}
+      {showNewPo && (
+        <Section>
+          <VStack gap={2}>
+            <Heading level={2}>New Purchase Order</Heading>
+            <label style={{ display: "grid", gap: "var(--spacing-1)" }}>
+              <Text type="label">Supplier</Text>
+              <select
+                aria-label="PO Supplier"
+                value={poSupplierId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setPoSupplierId(id);
+                  const found = suppliers.find((s) => s.id === id);
+                  if (found) setPoCreditDays(String(found.creditDays));
+                }}
+                style={{ minBlockSize: "2.8rem", paddingInline: "var(--spacing-3)", borderRadius: "var(--radius-element)", border: "thin solid var(--color-border)", background: "var(--color-background-card)", color: "var(--color-text-primary)" }}
+              >
+                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </label>
+            <label style={{ display: "grid", gap: "var(--spacing-1)" }}>
+              <Text type="label">Product</Text>
+              <select
+                aria-label="PO Product"
+                value={poProductId}
+                onChange={(e) => setPoProductId(e.target.value)}
+                style={{ minBlockSize: "2.8rem", paddingInline: "var(--spacing-3)", borderRadius: "var(--radius-element)", border: "thin solid var(--color-border)", background: "var(--color-background-card)", color: "var(--color-text-primary)" }}
+              >
+                {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+            <TextInput label="Quantity" inputMode="decimal" value={poQty} onChange={setPoQty} />
+            <TextInput label="Unit cost (₹)" inputMode="decimal" value={poCost} onChange={setPoCost} placeholder="100.00" />
+            <TextInput label="PO Credit days" inputMode="numeric" value={poCreditDays} onChange={setPoCreditDays} placeholder="0" />
+            <label style={{ display: "grid", gap: "var(--spacing-1)" }}>
+              <Text type="label">GST rate</Text>
+              <select
+                aria-label="PO GST rate"
+                value={String(poGstBps)}
+                onChange={(e) => setPoGstBps(Number(e.target.value) as 0 | 500 | 1200 | 1800 | 2800)}
+                style={{ minBlockSize: "2.8rem", paddingInline: "var(--spacing-3)", borderRadius: "var(--radius-element)", border: "thin solid var(--color-border)", background: "var(--color-background-card)", color: "var(--color-text-primary)" }}
+              >
+                <option value="0">0%</option>
+                <option value="500">5%</option>
+                <option value="1200">12%</option>
+                <option value="1800">18%</option>
+                <option value="2800">28%</option>
+              </select>
+            </label>
+            <Feedback message={poError} isError />
+            <HStack gap={2} wrap="wrap">
+              <Button label="Create PO" size="lg" variant="primary" onClick={() => void createPo()} />
+              <Button label="Cancel PO" size="lg" variant="ghost" onClick={() => setShowNewPo(false)}>Cancel</Button>
+            </HStack>
+          </VStack>
+        </Section>
+      )}
       {dashboard && (
         <Section>
           <VStack gap={2}>
             <Heading level={2}>Aging</Heading>
+            <Text type="supporting" color="secondary" display="block">Overdue POs only</Text>
             <List hasDividers>
               {dashboard.overdueBuckets.map((b) => (
                 <ListItem key={b.label} label={b.label} endContent={<Text type="body" hasTabularNumbers justify="end">{fmt(b.amountPaise)}</Text>} />
@@ -2243,7 +2375,7 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
           <Heading level={2}>Purchase orders</Heading>
           <List hasDividers>
             {purchaseOrders.map((po) => (
-              <ListItem key={po.id} label={`PO ${po.id}`}
+              <ListItem key={po.id} label={shortPoLabel(po.id)}
                 description={`${supplierOfPo(po)} • ${po.dueDate ? `Due ${po.dueDate}` : "No due date"} • Open ${fmt(po.openBalancePaise)} • Credit ${po.creditDays ?? "—"} days • Total ${fmt(po.totalPaise)}`} />
             ))}
           </List>

@@ -588,3 +588,34 @@ test("D10 supplier payment voucher UI: Previous/Paid/Remaining + bill nos + PNG 
   await page.getByRole("button", { name: "Share voucher on WhatsApp" }).click();
   await expect(page.getByRole("img", { name: "Supplier payment voucher PNG" })).toBeVisible();
 });
+
+test("Suppliers UI: Add supplier with Opening due + create New PO updates supplier due and dashboard Payables Due", async ({ page }) => {
+  await freshPage(page, true);
+  await page.goto("/suppliers");
+  await expect(page.getByRole("heading", { name: "Suppliers" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Add supplier" }).click();
+  await page.getByLabel("Supplier name").fill("Apex Distributors");
+  await page.getByLabel("Credit days").fill("15");
+  await page.getByLabel("Opening due (₹)").fill("250");
+  await page.getByRole("button", { name: "Create supplier" }).click();
+
+  await expect(page.getByText("Apex Distributors")).toBeVisible();
+  await expect(page.getByText(/^Due ₹250\.00/)).toBeVisible();
+  await expect(page.getByText(/Payables Due ₹250\.00/)).toBeVisible();
+
+  await page.getByRole("button", { name: "New purchase order" }).click();
+  await expect(page.getByRole("heading", { name: "New Purchase Order" })).toBeVisible();
+  await page.getByLabel("Quantity").fill("2");
+  await page.getByLabel("Unit cost (₹)").fill("100");
+  await page.getByRole("button", { name: "Create PO" }).click();
+
+  await expect(page.getByText("Purchase order created")).toBeVisible();
+  await expect(page.getByText(/^Due ₹450\.00/)).toBeVisible();
+  await expect(page.getByText(/Payables Due ₹450\.00/)).toBeVisible();
+  await expect(page.getByText(/Open ₹200\.00/).first()).toBeVisible();
+
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "Payables Due" })).toBeVisible();
+  await expect(page.getByText("₹450.00").first()).toBeVisible();
+});

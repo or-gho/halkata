@@ -233,7 +233,7 @@ export interface Supplier {
   creditBalancePaise: number; creditDays: number; updatedAt: string; deviceId: string;
 }
 export interface NewSupplier {
-  name: string; phone?: string | null; gstin?: string | null; creditDays?: number;
+  name: string; phone?: string | null; gstin?: string | null; creditDays?: number; openingDuePaise?: number;
 }
 export interface SupplierDuesEntry {
   id: string; supplierId: string; amountPaise: number;
@@ -598,7 +598,7 @@ export interface RustSupplier {
   credit_balance_paise: number; credit_days: number; updated_at: string; device_id: string;
 }
 export interface RustNewSupplier {
-  name: string; phone?: string | null; gstin?: string | null; credit_days?: number | null;
+  name: string; phone?: string | null; gstin?: string | null; credit_days?: number | null; opening_due_paise?: number | null;
 }
 export interface RustSupplierDuesEntry {
   id: string; supplier_id: string; amount_paise: number;
@@ -665,7 +665,7 @@ export function toSupplier(r: RustSupplier): Supplier {
   };
 }
 export function fromNewSupplier(input: NewSupplier): RustNewSupplier {
-  return { name: input.name, phone: input.phone ?? null, gstin: input.gstin ?? null, credit_days: input.creditDays ?? null };
+  return { name: input.name, phone: input.phone ?? null, gstin: input.gstin ?? null, credit_days: input.creditDays ?? null, opening_due_paise: input.openingDuePaise ?? null };
 }
 export function fromSupplierPaymentAllocationInput(input: SupplierPaymentAllocationInput): RustSupplierPaymentAllocationInput {
   return { po_id: input.poId, amount_paise: input.amountPaise };
@@ -2076,11 +2076,21 @@ export class MockPosApi implements PosApi {
     if (!input.name || input.name.trim() === '') return err('invalid_amount', 'Supplier name is required');
     const creditDays = input.creditDays ?? 0;
     if (!Number.isInteger(creditDays) || creditDays < 0 || creditDays > MAX_CREDIT_DAYS) return err('invalid_amount', 'credit_days must be between 0 and 365');
+    const openingDuePaise = input.openingDuePaise ?? 0;
+    if (!Number.isSafeInteger(openingDuePaise) || openingDuePaise < 0) return err('invalid_amount', 'opening_due_paise must be >= 0');
+    const now = new Date().toISOString();
     const supplier: Supplier = {
       id: uid('sup'), name: input.name.trim(), phone: input.phone ?? null, gstin: input.gstin ?? null,
-      creditBalancePaise: 0, creditDays, updatedAt: new Date().toISOString(), deviceId: 'mock-device',
+      creditBalancePaise: openingDuePaise, creditDays, updatedAt: now, deviceId: 'mock-device',
     };
     this.state.suppliers = [...(this.state.suppliers ?? []), supplier];
+    if (openingDuePaise > 0) {
+      const entry: SupplierDuesEntry = {
+        id: uid('sde'), supplierId: supplier.id, amountPaise: openingDuePaise,
+        kind: 'charge', note: 'Opening balance', createdAt: now,
+      };
+      this.state.supplierDues = [...(this.state.supplierDues ?? []), entry];
+    }
     this.save();
     return ok(clone(supplier));
   }
@@ -2117,14 +2127,17 @@ export class MockPosApi implements PosApi {
       .slice(0, MAX_SUPPLIERS_LISTED);
     const allRefs: OpenPoRef[] = (this.state.purchaseOrders ?? []).map((p) => ({ poId: p.id, openBalancePaise: p.totalPaise - this.b11AllocSum(p.id), dueDate: p.dueDate ?? null, createdAt: p.createdAt }));
     const total = bucketOverduePos(allRefs, today);
+    let totalPayablesDuePaise = 0;
     const summaries: SupplierCreditSummary[] = [];
     for (const s of suppliers) {
       const sum = bucketOverduePos(this.b11OpenPos(s.id), today);
-      if (sum.payablesDuePaise <= 0) continue;
-      summaries.push({ supplierId: s.id, name: s.name, payablesDuePaise: sum.payablesDuePaise, overdueOver90Paise: sum.overdueOver90Paise, dueDateMissingPoCount: sum.dueDateMissingPoCount });
+      const duePaise = Math.max(0, s.creditBalancePaise, sum.payablesDuePaise);
+      totalPayablesDuePaise += duePaise;
+      if (duePaise <= 0) continue;
+      summaries.push({ supplierId: s.id, name: s.name, payablesDuePaise: duePaise, overdueOver90Paise: sum.overdueOver90Paise, dueDateMissingPoCount: sum.dueDateMissingPoCount });
     }
     return ok({
-      payablesDuePaise: total.payablesDuePaise, overdueOver90Paise: total.overdueOver90Paise,
+      payablesDuePaise: totalPayablesDuePaise, overdueOver90Paise: total.overdueOver90Paise,
       dueDateMissingPoCount: total.dueDateMissingPoCount, overdueBuckets: total.overdueBuckets, suppliers: summaries,
     });
   }
