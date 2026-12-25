@@ -1,0 +1,21 @@
+name = "hal-khata-web-api"
+main = "worker/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Local dev / staging bindings. Production secrets MUST be set via `wrangler secret put`:
+# - LICENSE_PRIVATE_KEY (base64url Ed25519 PKCS#8 private key matching apps/pos LICENSE_PUBLIC_KEY)
+# - RAZORPAY_WEBHOOK_SECRET (HMAC-SHA256 webhook secret)
+# - RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET (order creation)
+# - GOOGLE_CLIENT_ID (OIDC audience)
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hal-khata-licensing"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[vars]
+ALLOWED_ORIGINS = "http://localhost:1421,https://hal-khata-web.pages.dev"
+RAZORPAY_PLAN_MONTHLY_ID = "plan_test_monthly_199"
+RAZORPAY_PLAN_YEARLY_ID = "plan_test_yearly_1950"
