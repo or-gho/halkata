@@ -7,575 +7,559 @@ VCS: jj
 ### status --short
 ```text
 Working copy changes:
-M .agent/plan/INDEX.md
-A .agent/plan/b-10-audit-packet.md
-A .agent/plan/b-10-goldfish.md
-A .agent/plan/b-10-scout.md
-A .agent/plan/b-10-spec.md
-A .agent/skill/licensing-verify/SKILL.md
-M apps/pos/src/App.tsx
+M .agent/plan/b-10-audit-packet.md
+A .agent/plan/b-10-audit.md
+M .agent/plan/b-10-spec.md
 M apps/pos/src/services/posApi.ts
-M apps/pos/src-tauri/Cargo.lock
-M apps/pos/src-tauri/Cargo.toml
-A apps/pos/src-tauri/migrations/0010_b10_license_lease.sql
-M apps/pos/src-tauri/src/lib.rs
+M apps/pos/test-results/.last-run.json
 M apps/pos/tests/b03.spec.ts
 M apps/pos/tests/b031.spec.ts
-M apps/pos/tests/b04.spec.ts
 M apps/pos/tests/b05.spec.ts
 M apps/pos/tests/b07.spec.ts
-M apps/pos/tests/b08.spec.ts
 M apps/pos/tests/b09.spec.ts
-A apps/pos/tests/b10.spec.ts
-M apps/pos/tests/pos.spec.ts
-Working copy  (@) : lpskostm 46c21e9f (no description set)
-Parent commit (@-): lpnyxqkt 71b13039 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+M apps/pos/tests/b10.spec.ts
+M apps/pos/tests/bridge.spec.ts
+M apps/pos/tests/property.spec.ts
+Working copy  (@) : punpyulz 6ced9223 (no description set)
+Parent commit (@-): rnxsoskx 866b1ccc feat(b-10): key-based licensing gate, neutral anti-steering UI & account/bill layout
 ```
 
 ### diff --stat
 ```text
-.agent/plan/INDEX.md                              |     1 +
-.agent/plan/b-10-audit-packet.md                  | 15684 ++++++++++++++++++++++
-.agent/plan/b-10-goldfish.md                      |    16 +
-.agent/plan/b-10-scout.md                         |    72 +
-.agent/plan/b-10-spec.md                          |   281 +
-.agent/skill/licensing-verify/SKILL.md            |    30 +
-apps/pos/src/App.tsx                              |   581 +-
-apps/pos/src/services/posApi.ts                   |   257 +-
-apps/pos/src-tauri/Cargo.lock                     |    89 +-
-apps/pos/src-tauri/Cargo.toml                     |     2 +
-...rc-tauri/migrations/0010_b10_license_lease.sql |    17 +
-apps/pos/src-tauri/src/lib.rs                     |  1054 +-
-apps/pos/tests/b03.spec.ts                        |    30 +-
-apps/pos/tests/b031.spec.ts                       |    26 +-
-apps/pos/tests/b04.spec.ts                        |    36 +-
-apps/pos/tests/b05.spec.ts                        |    52 +-
-apps/pos/tests/b07.spec.ts                        |    73 +-
-apps/pos/tests/b08.spec.ts                        |    81 +-
-apps/pos/tests/b09.spec.ts                        |    33 +-
-apps/pos/tests/b10.spec.ts                        |   362 +
-apps/pos/tests/pos.spec.ts                        |    25 +-
-21 files changed, 18445 insertions(+), 357 deletions(-)
+.agent/plan/b-10-audit-packet.md     | 9719 +++++++++++++++++++-----------------
+.agent/plan/b-10-audit.md            |   21 +
+.agent/plan/b-10-spec.md             |    4 +-
+apps/pos/src/services/posApi.ts      |   41 +-
+apps/pos/test-results/.last-run.json |    6 +-
+apps/pos/tests/b03.spec.ts           |   19 +
+apps/pos/tests/b031.spec.ts          |    9 +
+apps/pos/tests/b05.spec.ts           |    9 +
+apps/pos/tests/b07.spec.ts           |    1 +
+apps/pos/tests/b09.spec.ts           |    2 +
+apps/pos/tests/b10.spec.ts           |  250 +-
+apps/pos/tests/bridge.spec.ts        |    8 +
+apps/pos/tests/property.spec.ts      |   23 +-
+13 files changed, 5687 insertions(+), 4425 deletions(-)
 ```
 
 ### recent log
 ```text
+punpyulz 135854002+or-gho@users.noreply.github.com 2026-12-25 04:43:43 6ced9223
+(no description set)
+rnxsoskx 135854002+or-gho@users.noreply.github.com 2026-12-24 19:34:57 866b1ccc
+feat(b-10): key-based licensing gate, neutral anti-steering UI & account/bill layout
 lpskostm 135854002+or-gho@users.noreply.github.com 2026-12-24 19:30:02 46c21e9f
 (no description set)
 lpnyxqkt 135854002+or-gho@users.noreply.github.com 2026-12-24 13:13:23 71b13039
 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
 nmntukvl 135854002+or-gho@users.noreply.github.com 2026-12-24 11:59:10 e533b623
 (no description set)
-knvzszrw 135854002+or-gho@users.noreply.github.com 2026-12-23 09:56:33 b0a2648e
-feat(b-07b): customer creation, invoice prefix & store settings persistence (Audit R2 PASS)
-ponxkozy 135854002+or-gho@users.noreply.github.com 2026-12-23 08:22:55 ecb28ec6
-plan(b-07b): Goldfish R3 PASS + pramana verify, mark spec READY
 ```
 
 ### diff
-````````text
-Modified regular file .agent/plan/INDEX.md:
-   1    1: | b-09 | Billing Math, Khata Display & Invoice Numbering: #3 round-off paise input, #4 GST Option A Incl. CGST/SGST receipt labels, #6 khata readable invoice number (invoice_id+backfill+join), #7 FY-scoped `{PREFIX}/{YY}-{YY}/{SEQ}` AA01-ZZ99 numbering + prefix rule/preview | DONE | .agent/plan/b-09-spec.md | .agent/plan/b-09-goldfish.md | Goldfish R1 PASS (direct agy); human approve; @mimansa §5 factored; lint-spec PASS; audit R1 NEEDS FIXES (B1 packet timeout, B2 pos.spec paise, H2 stock-order, H3 share test) fixed; direct-agy audit R2 PASS (blocking 0, hygiene H1-H4); full just verify exit 0 (Playwright full 5-suite 125 passed/1 skipped + cargo 71 passed); DONE set by orchestrator |
-        2: | b-10 | Companion Account & Play Store Licensing UI: Google Account = backup only (decoupled from licensing), Ed25519 key-only billing gate on /bill, 14-day offline lease + clock-rollback guard, 402/403 typed errors + neutral anti-steering UI, Free/Gated matrix, UI layout changes | IN_PROGRESS | .agent/plan/b-10-spec.md | .agent/plan/b-10-goldfish.md | Goldfish R6 PASS (direct agy); human approve; T2 Rust (81 cargo tests) + T3 TS + T4 App + T5 tests (163 + 65 passed) + TN all PASS; audit packet/audit pending |
-   2    3: | b-08 | Pure UI & Layout Fixes: AccountDrawer accordions/header Drive badge, Checkout Customer Picker order, 58mm Receipt On-Khata badge/Credit-Khata/customer name, Theme (Stone/Y2K) ⊥ Color Mode (Light/Dark) decoupling, empty-Cart bottom padding, Inventory table width/nowrap (zero Rust/schema/PosApi) | DONE | .agent/plan/b-08-spec.md | .agent/plan/b-08-goldfish.md | Goldfish R2 PASS; @mimansa §5 factored; lint-spec PASS; TN PASS; audit R1 PASS (direct agy); full just verify exit 0 (180 Playwright incl b08/b07 + b03/b04/b05 collapse adaptations, 0 cargo fails); Done set by orchestrator |
-   3    4: | b-07b | Backend Customer Creation (PosApi.addCustomer), Custom Invoice Prefix Persistence & Sequential Numbering, Full Store Settings Persistence | DONE | .agent/plan/b-07b-spec.md | .agent/plan/b-07b-goldfish.md | Goldfish R4 PASS; just verify exit 0 (180 Playwright, 62 cargo); Audit R2 PASS (agy, blocking: 0); hygiene H1-H4 logged in b-07b-audit.md |
-   4    5: | b-07 | UI Polish, Custom SVG Icons, High-Contrast Theme Toggle (Y2K vs Stone) & Frontend UX Fixes | DONE | .agent/plan/b-07-spec.md | .agent/plan/b-07-goldfish.md | Worker verify PASS: `just check` exit 0; build+doctor 25/0/0; Playwright 170 passed/4 skipped (b07 29/1 skipped); D13 create-customer BLOCKED→b-07b (no PosApi.addCustomer) |
+````````````text
+Modified regular file .agent/plan/b-10-audit-packet.md:
     ...
-Added regular file .agent/plan/b-10-audit-packet.md:
-        1: # Audit Packet: b-10
-        2: Generated: deterministic build-audit-packet.py
-        3: 
-        4: ## VCS Status
-        5: VCS: jj
-        6: 
-        7: ### status --short
-        8: ```text
-        9: Working copy changes:
-       10: M .agent/plan/INDEX.md
-       11: A .agent/plan/b-10-audit-packet.md
-       12: A .agent/plan/b-10-goldfish.md
-       13: A .agent/plan/b-10-scout.md
-       14: A .agent/plan/b-10-spec.md
-       15: A .agent/skill/licensing-verify/SKILL.md
-       16: M apps/pos/src/App.tsx
-       17: M apps/pos/src/services/posApi.ts
-       18: M apps/pos/src-tauri/Cargo.lock
-       19: M apps/pos/src-tauri/Cargo.toml
-       20: A apps/pos/src-tauri/migrations/0010_b10_license_lease.sql
-       21: M apps/pos/src-tauri/src/lib.rs
-       22: M apps/pos/tests/b03.spec.ts
-       23: M apps/pos/tests/b031.spec.ts
-       24: M apps/pos/tests/b04.spec.ts
-       25: M apps/pos/tests/b05.spec.ts
-       26: M apps/pos/tests/b07.spec.ts
-       27: M apps/pos/tests/b08.spec.ts
-       28: M apps/pos/tests/b09.spec.ts
-       29: A apps/pos/tests/b10.spec.ts
-       30: M apps/pos/tests/pos.spec.ts
-       31: Working copy  (@) : lpskostm 61ae513c (no description set)
-       32: Parent commit (@-): lpnyxqkt 71b13039 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
-       33: ```
-       34: 
-       35: ### diff --stat
-       36: ```text
-       37: .agent/plan/INDEX.md                              |     1 +
-       38: .agent/plan/b-10-audit-packet.md                  | 15684 ++++++++++++++++++++++
-       39: .agent/plan/b-10-goldfish.md                      |    16 +
-       40: .agent/plan/b-10-scout.md                         |    72 +
-       41: .agent/plan/b-10-spec.md                          |   281 +
-       42: .agent/skill/licensing-verify/SKILL.md            |    30 +
-       43: apps/pos/src/App.tsx                              |   581 +-
-       44: apps/pos/src/services/posApi.ts                   |   257 +-
-       45: apps/pos/src-tauri/Cargo.lock                     |    89 +-
-       46: apps/pos/src-tauri/Cargo.toml                     |     2 +
-       47: ...rc-tauri/migrations/0010_b10_license_lease.sql |    17 +
-       48: apps/pos/src-tauri/src/lib.rs                     |  1054 +-
-       49: apps/pos/tests/b03.spec.ts                        |    30 +-
-       50: apps/pos/tests/b031.spec.ts                       |    26 +-
-       51: apps/pos/tests/b04.spec.ts                        |    36 +-
-       52: apps/pos/tests/b05.spec.ts                        |    52 +-
-       53: apps/pos/tests/b07.spec.ts                        |    73 +-
-       54: apps/pos/tests/b08.spec.ts                        |    81 +-
-       55: apps/pos/tests/b09.spec.ts                        |    33 +-
-       56: apps/pos/tests/b10.spec.ts                        |   362 +
-       57: apps/pos/tests/pos.spec.ts                        |    25 +-
-       58: 21 files changed, 18445 insertions(+), 357 deletions(-)
-       59: ```
-       60: 
-       61: ### recent log
-       62: ```text
-       63: lpskostm 135854002+or-gho@users.noreply.github.com 2026-12-24 19:27:37 61ae513c
-       64: (no description set)
-       65: lpnyxqkt 135854002+or-gho@users.noreply.github.com 2026-12-24 13:13:23 71b13039
-       66: feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
-       67: nmntukvl 135854002+or-gho@users.noreply.github.com 2026-12-24 11:59:10 e533b623
-       68: (no description set)
-       69: knvzszrw 135854002+or-gho@users.noreply.github.com 2026-12-23 09:56:33 b0a2648e
-       70: feat(b-07b): customer creation, invoice prefix & store settings persistence (Audit R2 PASS)
-       71: ponxkozy 135854002+or-gho@users.noreply.github.com 2026-12-23 08:22:55 ecb28ec6
-       72: plan(b-07b): Goldfish R3 PASS + pramana verify, mark spec READY
-       73: ```
-       74: 
-       75: ### diff
-       76: ```````text
-       77: Modified regular file .agent/plan/INDEX.md:
-       78:    1    1: | b-09 | Billing Math, Khata Display & Invoice Numbering: #3 round-off paise input, #4 GST Option A Incl. CGST/SGST receipt labels, #6 khata readable invoice number (invoice_id+backfill+join), #7 FY-scoped `{PREFIX}/{YY}-{YY}/{SEQ}` AA01-ZZ99 numbering + prefix rule/preview | DONE | .agent/plan/b-09-spec.md | .agent/plan/b-09-goldfish.md | Goldfish R1 PASS (direct agy); human approve; @mimansa §5 factored; lint-spec PASS; audit R1 NEEDS FIXES (B1 packet timeout, B2 pos.spec paise, H2 stock-order, H3 share test) fixed; direct-agy audit R2 PASS (blocking 0, hygiene H1-H4); full just verify exit 0 (Playwright full 5-suite 125 passed/1 skipped + cargo 71 passed); DONE set by orchestrator |
-       79:         2: | b-10 | Companion Account & Play Store Licensing UI: Google Account = backup only (decoupled from licensing), Ed25519 key-only billing gate on /bill, 14-day offline lease + clock-rollback guard, 402/403 typed errors + neutral anti-steering UI, Free/Gated matrix, UI layout changes | IN_PROGRESS | .agent/plan/b-10-spec.md | .agent/plan/b-10-goldfish.md | Goldfish R6 PASS (direct agy); human approve; T2 Rust (81 cargo tests) + T3 TS + T4 App + T5 tests (163 + 65 passed) + TN all PASS; audit packet/audit pending |
-       80:    2    3: | b-08 | Pure UI & Layout Fixes: AccountDrawer accordions/header Drive badge, Checkout Customer Picker order, 58mm Receipt On-Khata badge/Credit-Khata/customer name, Theme (Stone/Y2K) ⊥ Color Mode (Light/Dark) decoupling, empty-Cart bottom padding, Inventory table width/nowrap (zero Rust/schema/PosApi) | DONE | .agent/plan/b-08-spec.md | .agent/plan/b-08-goldfish.md | Goldfish R2 PASS; @mimansa §5 factored; lint-spec PASS; TN PASS; audit R1 PASS (direct agy); full just verify exit 0 (180 Playwright incl b08/b07 + b03/b04/b05 collapse adaptations, 0 cargo fails); Done set by orchestrator |
-       81:    3    4: | b-07b | Backend Customer Creation (PosApi.addCustomer), Custom Invoice Prefix Persistence & Sequential Numbering, Full Store Settings Persistence | DONE | .agent/plan/b-07b-spec.md | .agent/plan/b-07b-goldfish.md | Goldfish R4 PASS; just verify exit 0 (180 Playwright, 62 cargo); Audit R2 PASS (agy, blocking: 0); hygiene H1-H4 logged in b-07b-audit.md |
-       82:    4    5: | b-07 | UI Polish, Custom SVG Icons, High-Contrast Theme Toggle (Y2K vs Stone) & Frontend UX Fixes | DONE | .agent/plan/b-07-spec.md | .agent/plan/b-07-goldfish.md | Worker verify PASS: `just check` exit 0; build+doctor 25/0/0; Playwright 170 passed/4 skipped (b07 29/1 skipped); D13 create-customer BLOCKED→b-07b (no PosApi.addCustomer) |
-       83:     ...
-       84: Added regular file .agent/plan/b-10-audit-packet.md:
-       85:         1: # Audit Packet: b-10
-       86:         2: Generated: deterministic build-audit-packet.py
-       87:         3: 
-       88:         4: ## VCS Status
-       89:         5: VCS: jj
-       90:         6: 
-       91:         7: ### status --short
-       92:         8: ```text
-       93:         9: Working copy changes:
-       94:        10: M .agent/plan/INDEX.md
-       95:        11: A .agent/plan/b-10-audit-packet.md
-       96:        12: A .agent/plan/b-10-goldfish.md
-       97:        13: A .agent/plan/b-10-scout.md
-       98:        14: A .agent/plan/b-10-spec.md
-       99:        15: A .agent/skill/licensing-verify/SKILL.md
-      100:        16: M apps/pos/src/App.tsx
-      101:        17: M apps/pos/src/services/posApi.ts
-      102:        18: M apps/pos/src-tauri/Cargo.lock
-      103:        19: M apps/pos/src-tauri/Cargo.toml
-      104:        20: A apps/pos/src-tauri/migrations/0010_b10_license_lease.sql
-      105:        21: M apps/pos/src-tauri/src/lib.rs
-      106:        22: M apps/pos/tests/b03.spec.ts
-      107:        23: M apps/pos/tests/b031.spec.ts
-      108:        24: M apps/pos/tests/b04.spec.ts
-      109:        25: M apps/pos/tests/b05.spec.ts
-      110:        26: M apps/pos/tests/b07.spec.ts
-      111:        27: M apps/pos/tests/b08.spec.ts
-      112:        28: M apps/pos/tests/b09.spec.ts
-      113:        29: A apps/pos/tests/b10.spec.ts
-      114:        30: M apps/pos/tests/pos.spec.ts
-      115:        31: Working copy  (@) : lpskostm cd62cb30 (no description set)
-      116:        32: Parent commit (@-): lpnyxqkt 71b13039 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
-      117:        33: ```
-      118:        34: 
-      119:        35: ### diff --stat
-      120:        36: ```text
-      121:        37: .agent/plan/INDEX.md                              |     1 +
-      122:        38: .agent/plan/b-10-audit-packet.md                  | 15684 ++++++++++++++++++++++
-      123:        39: .agent/plan/b-10-goldfish.md                      |    16 +
-      124:        40: .agent/plan/b-10-scout.md                         |    72 +
-      125:        41: .agent/plan/b-10-spec.md                          |   281 +
-      126:        42: .agent/skill/licensing-verify/SKILL.md            |    30 +
-      127:        43: apps/pos/src/App.tsx                              |   581 +-
-      128:        44: apps/pos/src/services/posApi.ts                   |   257 +-
-      129:        45: apps/pos/src-tauri/Cargo.lock                     |    89 +-
-      130:        46: apps/pos/src-tauri/Cargo.toml                     |     2 +
-      131:        47: ...rc-tauri/migrations/0010_b10_license_lease.sql |    17 +
-      132:        48: apps/pos/src-tauri/src/lib.rs                     |  1054 +-
-      133:        49: apps/pos/tests/b03.spec.ts                        |    30 +-
-      134:        50: apps/pos/tests/b031.spec.ts                       |    26 +-
-      135:        51: apps/pos/tests/b04.spec.ts                        |    36 +-
-      136:        52: apps/pos/tests/b05.spec.ts                        |    52 +-
-      137:        53: apps/pos/tests/b07.spec.ts                        |    73 +-
-      138:        54: apps/pos/tests/b08.spec.ts                        |    81 +-
-      139:        55: apps/pos/tests/b09.spec.ts                        |    33 +-
-      140:        56: apps/pos/tests/b10.spec.ts                        |   362 +
-      141:        57: apps/pos/tests/pos.spec.ts                        |    25 +-
-      142:        58: 21 files changed, 18445 insertions(+), 357 deletions(-)
-      143:        59: ```
-      144:        60: 
-      145:        61: ### recent log
-      146:        62: ```text
-      147:        63: lpskostm 135854002+or-gho@users.noreply.github.com 2026-12-24 19:25:33 cd62cb30
-      148:        64: (no description set)
-      149:        65: lpnyxqkt 135854002+or-gho@users.noreply.github.com 2026-12-24 13:13:23 71b13039
-      150:        66: feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
-      151:        67: nmntukvl 135854002+or-gho@users.noreply.github.com 2026-12-24 11:59:10 e533b623
-      152:        68: (no description set)
-      153:        69: knvzszrw 135854002+or-gho@users.noreply.github.com 2026-12-23 09:56:33 b0a2648e
-      154:        70: feat(b-07b): customer creation, invoice prefix & store settings persistence (Audit R2 PASS)
-      155:        71: ponxkozy 135854002+or-gho@users.noreply.github.com 2026-12-23 08:22:55 ecb28ec6
-      156:        72: plan(b-07b): Goldfish R3 PASS + pramana verify, mark spec READY
-      157:        73: ```
-      158:        74: 
-      159:        75: ### diff
-      160:        76: ``````text
-      161:        77: Modified regular file .agent/plan/INDEX.md:
-      162:        78:    1    1: | b-09 | Billing Math, Khata Display & Invoice Numbering: #3 round-off paise input, #4 GST Option A Incl. CGST/SGST receipt labels, #6 khata readable invoice number (invoice_id+backfill+join), #7 FY-scoped `{PREFIX}/{YY}-{YY}/{SEQ}` AA01-ZZ99 numbering + prefix rule/preview | DONE | .agent/plan/b-09-spec.md | .agent/plan/b-09-goldfish.md | Goldfish R1 PASS (direct agy); human approve; @mimansa §5 factored; lint-spec PASS; audit R1 NEEDS FIXES (B1 packet timeout, B2 pos.spec paise, H2 stock-order, H3 share test) fixed; direct-agy audit R2 PASS (blocking 0, hygiene H1-H4); full just verify exit 0 (Playwright full 5-suite 125 passed/1 skipped + cargo 71 passed); DONE set by orchestrator |
-      163:        79:         2: | b-10 | Companion Account & Play Store Licensing UI: Google Account = backup only (decoupled from licensing), Ed25519 key-only billing gate on /bill, 14-day offline lease + clock-rollback guard, 402/403 typed errors + neutral anti-steering UI, Free/Gated matrix, UI layout changes | IN_PROGRESS | .agent/plan/b-10-spec.md | .agent/plan/b-10-goldfish.md | Goldfish R6 PASS (direct agy); human approve; T2 Rust (81 cargo tests) + T3 TS + T4 App + T5 tests (163 + 65 passed) + TN all PASS; audit packet/audit pending |
-      164:        80:    2    3: | b-08 | Pure UI & Layout Fixes: AccountDrawer accordions/header Drive badge, Checkout Customer Picker order, 58mm Receipt On-Khata badge/Credit-Khata/customer name, Theme (Stone/Y2K) ⊥ Color Mode (Light/Dark) decoupling, empty-Cart bottom padding, Inventory table width/nowrap (zero Rust/schema/PosApi) | DONE | .agent/plan/b-08-spec.md | .agent/plan/b-08-goldfish.md | Goldfish R2 PASS; @mimansa §5 factored; lint-spec PASS; TN PASS; audit R1 PASS (direct agy); full just verify exit 0 (180 Playwright incl b08/b07 + b03/b04/b05 collapse adaptations, 0 cargo fails); Done set by orchestrator |
-      165:        81:    3    4: | b-07b | Backend Customer Creation (PosApi.addCustomer), Custom Invoice Prefix Persistence & Sequential Numbering, Full Store Settings Persistence | DONE | .agent/plan/b-07b-spec.md | .agent/plan/b-07b-goldfish.md | Goldfish R4 PASS; just verify exit 0 (180 Playwright, 62 cargo); Audit R2 PASS (agy, blocking: 0); hygiene H1-H4 logged in b-07b-audit.md |
-      166:        82:    4    5: | b-07 | UI Polish, Custom SVG Icons, High-Contrast Theme Toggle (Y2K vs Stone) & Frontend UX Fixes | DONE | .agent/plan/b-07-spec.md | .agent/plan/b-07-goldfish.md | Worker verify PASS: `just check` exit 0; build+doctor 25/0/0; Playwright 170 passed/4 skipped (b07 29/1 skipped); D13 create-customer BLOCKED→b-07b (no PosApi.addCustomer) |
-      167:        83:     ...
-      168:        84: Added regular file .agent/plan/b-10-audit-packet.md:
-      169:        85:         1: # Audit Packet: b-10
-      170:        86:         2: Generated: deterministic build-audit-packet.py
-      171:        87:         3: 
-      172:        88:         4: ## VCS Status
-      173:        89:         5: VCS: jj
-      174:        90:         6: 
-      175:        91:         7: ### status --short
-      176:        92:         8: ```text
-      177:        93:         9: Working copy changes:
-      178:        94:        10: M .agent/plan/INDEX.md
-      179:        95:        11: A .agent/plan/b-10-audit-packet.md
-      180:        96:        12: A .agent/plan/b-10-goldfish.md
-      181:        97:        13: A .agent/plan/b-10-scout.md
-      182:        98:        14: A .agent/plan/b-10-spec.md
-      183:        99:        15: A .agent/skill/licensing-verify/SKILL.md
-      184:       100:        16: M apps/pos/src/App.tsx
-      185:       101:        17: M apps/pos/src/services/posApi.ts
-      186:       102:        18: M apps/pos/src-tauri/Cargo.lock
-      187:       103:        19: M apps/pos/src-tauri/Cargo.toml
-      188:       104:        20: A apps/pos/src-tauri/migrations/0010_b10_license_lease.sql
-      189:       105:        21: M apps/pos/src-tauri/src/lib.rs
-      190:       106:        22: M apps/pos/tests/b03.spec.ts
-      191:       107:        23: M apps/pos/tests/b031.spec.ts
-      192:       108:        24: M apps/pos/tests/b04.spec.ts
-      193:       109:        25: M apps/pos/tests/b05.spec.ts
-      194:       110:        26: M apps/pos/tests/b07.spec.ts
-      195:       111:        27: M apps/pos/tests/b08.spec.ts
-      196:       112:        28: M apps/pos/tests/b09.spec.ts
-      197:       113:        29: A apps/pos/tests/b10.spec.ts
-      198:       114:        30: M apps/pos/tests/pos.spec.ts
-      199:       115:        31: Working copy  (@) : lpskostm 2790c98f (no description set)
-      200:       116:        32: Parent commit (@-): lpnyxqkt 71b13039 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
-      201:       117:        33: ```
-      202:       118:        34: 
-      203:       119:        35: ### diff --stat
-      204:       120:        36: ```text
-      205:       121:        37: .agent/plan/INDEX.md                              |     1 +
-      206:       122:        38: .agent/plan/b-10-audit-packet.md                  | 15744 ++++++++++++++++++++++
-      207:       123:        39: .agent/plan/b-10-goldfish.md                      |    16 +
-      208:       124:        40: .agent/plan/b-10-scout.md                         |    72 +
-      209:       125:        41: .agent/plan/b-10-spec.md                          |   281 +
-      210:       126:        42: .agent/skill/licensing-verify/SKILL.md            |    30 +
-      211:       127:        43: apps/pos/src/App.tsx                              |   581 +-
-      212:       128:        44: apps/pos/src/services/posApi.ts                   |   257 +-
-      213:       129:        45: apps/pos/src-tauri/Cargo.lock                     |    89 +-
-      214:       130:        46: apps/pos/src-tauri/Cargo.toml                     |     2 +
-      215:       131:        47: ...rc-tauri/migrations/0010_b10_license_lease.sql |    17 +
-      216:       132:        48: apps/pos/src-tauri/src/lib.rs                     |  1054 +-
-      217:       133:        49: apps/pos/tests/b03.spec.ts                        |    30 +-
-      218:       134:        50: apps/pos/tests/b031.spec.ts                       |    26 +-
-      219:       135:        51: apps/pos/tests/b04.spec.ts                        |    36 +-
-      220:       136:        52: apps/pos/tests/b05.spec.ts                        |    52 +-
-      221:       137:        53: apps/pos/tests/b07.spec.ts                        |    73 +-
-      222:       138:        54: apps/pos/tests/b08.spec.ts                        |    81 +-
-      223:       139:        55: apps/pos/tests/b09.spec.ts                        |    33 +-
-      224:       140:        56: apps/pos/tests/b10.spec.ts                        |   362 +
-      225:       141:        57: apps/pos/tests/pos.spec.ts                        |    25 +-
-      226:       142:        58: 21 files changed, 18505 insertions(+), 357 deletions(-)
-      227:       143:        59: ```
-      228:       144:        60: 
-      229:       145:        61: ### recent log
-      230:       146:        62: ```text
-      231:       147:        63: lpskostm 135854002+or-gho@users.noreply.github.com 2026-12-24 19:23:22 2790c98f
-      232:       148:        64: (no description set)
-      233:       149:        65: lpnyxqkt 135854002+or-gho@users.noreply.github.com 2026-12-24 13:13:23 71b13039
-      234:       150:        66: feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
-      235:       151:        67: nmntukvl 135854002+or-gho@users.noreply.github.com 2026-12-24 11:59:10 e533b623
-      236:       152:        68: (no description set)
-      237:       153:        69: knvzszrw 135854002+or-gho@users.noreply.github.com 2026-12-23 09:56:33 b0a2648e
-      238:       154:        70: feat(b-07b): customer creation, invoice prefix & store settings persistence (Audit R2 PASS)
-      239:       155:        71: ponxkozy 135854002+or-gho@users.noreply.github.com 2026-12-23 08:22:55 ecb28ec6
-      240:       156:        72: plan(b-07b): Goldfish R3 PASS + pramana verify, mark spec READY
-      241:       157:        73: ```
-      242:       158:        74: 
-      243:       159:        75: ### diff
-      244:       160:        76: `````text
-      245:       161:        77: Modified regular file .agent/plan/INDEX.md:
-      246:       162:        78:    1    1: | b-09 | Billing Math, Khata Display & Invoice Numbering: #3 round-off paise input, #4 GST Option A Incl. CGST/SGST receipt labels, #6 khata readable invoice number (invoice_id+backfill+join), #7 FY-scoped `{PREFIX}/{YY}-{YY}/{SEQ}` AA01-ZZ99 numbering + prefix rule/preview | DONE | .agent/plan/b-09-spec.md | .agent/plan/b-09-goldfish.md | Goldfish R1 PASS (direct agy); human approve; @mimansa §5 factored; lint-spec PASS; audit R1 NEEDS FIXES (B1 packet timeout, B2 pos.spec paise, H2 stock-order, H3 share test) fixed; direct-agy audit R2 PASS (blocking 0, hygiene H1-H4); full just verify exit 0 (Playwright full 5-suite 125 passed/1 skipped + cargo 71 passed); DONE set by orchestrator |
-      247:       163:        79:         2: | b-10 | Companion Account & Play Store Licensing UI: Google Account = backup only (decoupled from licensing), Ed25519 key-only billing gate on /bill, 14-day offline lease + clock-rollback guard, 402/403 typed errors + neutral anti-steering UI, Free/Gated matrix, UI layout changes | IN_PROGRESS | .agent/plan/b-10-spec.md | .agent/plan/b-10-goldfish.md | Goldfish R6 PASS (direct agy); human approve; T2 Rust (81 cargo tests) + T3 TS + T4 App + T5 tests (163 + 65 passed) + TN all PASS; audit packet/audit pending |
-      248:       164:        80:    2    3: | b-08 | Pure UI & Layout Fixes: AccountDrawer accordions/header Drive badge, Checkout Customer Picker order, 58mm Receipt On-Khata badge/Credit-Khata/customer name, Theme (Stone/Y2K) ⊥ Color Mode (Light/Dark) decoupling, empty-Cart bottom padding, Inventory table width/nowrap (zero Rust/schema/PosApi) | DONE | .agent/plan/b-08-spec.md | .agent/plan/b-08-goldfish.md | Goldfish R2 PASS; @mimansa §5 factored; lint-spec PASS; TN PASS; audit R1 PASS (direct agy); full just verify exit 0 (180 Playwright incl b08/b07 + b03/b04/b05 collapse adaptations, 0 cargo fails); Done set by orchestrator |
-      249:       165:        81:    3    4: | b-07b | Backend Customer Creation (PosApi.addCustomer), Custom Invoice Prefix Persistence & Sequential Numbering, Full Store Settings Persistence | DONE | .agent/plan/b-07b-spec.md | .agent/plan/b-07b-goldfish.md | Goldfish R4 PASS; just verify exit 0 (180 Playwright, 62 cargo); Audit R2 PASS (agy, blocking: 0); hygiene H1-H4 logged in b-07b-audit.md |
-      250:       166:        82:    4    5: | b-07 | UI Polish, Custom SVG Icons, High-Contrast Theme Toggle (Y2K vs Stone) & Frontend UX Fixes | DONE | .agent/plan/b-07-spec.md | .agent/plan/b-07-goldfish.md | Worker verify PASS: `just check` exit 0; build+doctor 25/0/0; Playwright 170 passed/4 skipped (b07 29/1 skipped); D13 create-customer BLOCKED→b-07b (no PosApi.addCustomer) |
-      251:       167:        83:     ...
-      252:       168:        84: Added regular file .agent/plan/b-10-audit-packet.md:
-      253:       169:        85:         1: # Audit Packet: b-10
-      254:       170:        86:         2: Generated: deterministic build-audit-packet.py
-      255:       171:        87:         3: 
-      256:       172:        88:         4: ## VCS Status
-      257:       173:        89:         5: VCS: jj
-      258:       174:        90:         6: 
-      259:       175:        91:         7: ### status --short
-      260:       176:        92:         8: ```text
-      261:       177:        93:         9: Working copy changes:
-      262:       178:        94:        10: M .agent/plan/INDEX.md
-      263:       179:        95:        11: A .agent/plan/b-10-goldfish.md
-      264:       180:        96:        12: A .agent/plan/b-10-scout.md
-      265:       181:        97:        13: A .agent/plan/b-10-spec.md
-      266:       182:        98:        14: A .agent/skill/licensing-verify/SKILL.md
-      267:       183:        99:        15: M apps/pos/src/App.tsx
-      268:       184:       100:        16: M apps/pos/src/services/posApi.ts
-      269:       185:       101:        17: M apps/pos/src-tauri/Cargo.lock
-      270:       186:       102:        18: M apps/pos/src-tauri/Cargo.toml
-      271:       187:       103:        19: A apps/pos/src-tauri/migrations/0010_b10_license_lease.sql
-      272:       188:       104:        20: M apps/pos/src-tauri/src/lib.rs
-      273:       189:       105:        21: M apps/pos/tests/b03.spec.ts
-      274:       190:       106:        22: M apps/pos/tests/b031.spec.ts
-      275:       191:       107:        23: M apps/pos/tests/b04.spec.ts
-      276:       192:       108:        24: M apps/pos/tests/b05.spec.ts
-      277:       193:       109:        25: M apps/pos/tests/b07.spec.ts
-      278:       194:       110:        26: M apps/pos/tests/b08.spec.ts
-      279:       195:       111:        27: M apps/pos/tests/b09.spec.ts
-      280:       196:       112:        28: A apps/pos/tests/b10.spec.ts
-      281:       197:       113:        29: M apps/pos/tests/pos.spec.ts
-      282:       198:       114:        30: Working copy  (@) : lpskostm bc5a2f52 (no description set)
-      283:       199:       115:        31: Parent commit (@-): lpnyxqkt 71b13039 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
-      284:       200:       116:        32: ```
-      285:       201:       117:        33: 
-      286:       202:       118:        34: ### diff --stat
-      287:       203:       119:        35: ```text
-      288:       204:       120:        36: .agent/plan/INDEX.md                               |    1 +
-      289:       205:       121:        37: .agent/plan/b-10-goldfish.md                       |   16 +
-      290:       206:       122:        38: .agent/plan/b-10-scout.md                          |   72 +
-      291:       207:       123:        39: .agent/plan/b-10-spec.md                           |  281 +++++
-      292:       208:       124:        40: .agent/skill/licensing-verify/SKILL.md             |   30 +
-      293:       209:       125:        41: apps/pos/src/App.tsx                               |  581 +++++++-----
-      294:       210:       126:        42: apps/pos/src/services/posApi.ts                    |  257 ++++-
-      295:       211:       127:        43: apps/pos/src-tauri/Cargo.lock                      |   89 +-
-      296:       212:       128:        44: apps/pos/src-tauri/Cargo.toml                      |    2 +
-      297:       213:       129:        45: ...src-tauri/migrations/0010_b10_license_lease.sql |   17 +
-      298:       214:       130:        46: apps/pos/src-tauri/src/lib.rs                      | 1054 +++++++++++++++++++++-
-      299:       215:       131:        47: apps/pos/tests/b03.spec.ts                         |   30 +-
-      300:       216:       132:        48: apps/pos/tests/b031.spec.ts                        |   26 +-
-      301:       217:       133:        49: apps/pos/tests/b04.spec.ts                         |   36 +-
-      302:       218:       134:        50: apps/pos/tests/b05.spec.ts                         |   52 +-
-      303:       219:       135:        51: apps/pos/tests/b07.spec.ts                         |   73 +-
-      304:       220:       136:        52: apps/pos/tests/b08.spec.ts                         |   81 +-
-      305:       221:       137:        53: apps/pos/tests/b09.spec.ts                         |   33 +-
-      306:       222:       138:        54: apps/pos/tests/b10.spec.ts                         |  361 +++++++
-      307:       223:       139:        55: apps/pos/tests/pos.spec.ts                         |   25 +-
-      308:       224:       140:        56: 20 files changed, 2760 insertions(+), 357 deletions(-)
-      309:       225:       141:        57: ```
-      310:       226:       142:        58: 
-      311:       227:       143:        59: ### recent log
-      312:       228:       144:        60: ```text
-      313:       229:       145:        61: lpskostm 135854002+or-gho@users.noreply.github.com 2026-12-24 19:19:38 bc5a2f52
-      314:       230:       146:        62: (no description set)
-      315:       231:       147:        63: lpnyxqkt 135854002+or-gho@users.noreply.github.com 2026-12-24 13:13:23 71b13039
-      316:       232:       148:        64: feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
-      317:       233:       149:        65: nmntukvl 135854002+or-gho@users.noreply.github.com 2026-12-24 11:59:10 e533b623
-      318:       234:       150:        66: (no description set)
-      319:       235:       151:        67: knvzszrw 135854002+or-gho@users.noreply.github.com 2026-12-23 09:56:33 b0a2648e
-      320:       236:       152:        68: feat(b-07b): customer creation, invoice prefix & store settings persistence (Audit R2 PASS)
-      321:       237:       153:        69: ponxkozy 135854002+or-gho@users.noreply.github.com 2026-12-23 08:22:55 ecb28ec6
-      322:       238:       154:        70: plan(b-07b): Goldfish R3 PASS + pramana verify, mark spec READY
-      323:       239:       155:        71: ```
-      324:       240:       156:        72: 
-      325:       241:       157:        73: ### diff
-      326:       242:       158:        74: ````text
-      327:       243:       159:        75: Modified regular file .agent/plan/INDEX.md:
-      328:       244:       160:        76:    1    1: | b-09 | Billing Math, Khata Display & Invoice Numbering: #3 round-off paise input, #4 GST Option A Incl. CGST/SGST receipt labels, #6 khata readable invoice number (invoice_id+backfill+join), #7 FY-scoped `{PREFIX}/{YY}-{YY}/{SEQ}` AA01-ZZ99 numbering + prefix rule/preview | DONE | .agent/plan/b-09-spec.md | .agent/plan/b-09-goldfish.md | Goldfish R1 PASS (direct agy); human approve; @mimansa §5 factored; lint-spec PASS; audit R1 NEEDS FIXES (B1 packet timeout, B2 pos.spec paise, H2 stock-order, H3 share test) fixed; direct-agy audit R2 PASS (blocking 0, hygiene H1-H4); full just verify exit 0 (Playwright full 5-suite 125 passed/1 skipped + cargo 71 passed); DONE set by orchestrator |
-      329:       245:       161:        77:         2: | b-10 | Companion Account & Play Store Licensing UI: Google Account = backup only (decoupled from licensing), Ed25519 key-only billing gate on /bill, 14-day offline lease + clock-rollback guard, 402/403 typed errors + neutral anti-steering UI, Free/Gated matrix, UI layout changes | IN_PROGRESS | .agent/plan/b-10-spec.md | .agent/plan/b-10-goldfish.md | Goldfish R6 PASS (direct agy); human approve; T2 Rust (81 cargo tests) + T3 TS + T4 App + T5 tests (163 + 65 passed) + TN all PASS; audit packet/audit pending |
-      330:       246:       162:        78:    2    3: | b-08 | Pure UI & Layout Fixes: AccountDrawer accordions/header Drive badge, Checkout Customer Picker order, 58mm Receipt On-Khata badge/Credit-Khata/customer name, Theme (Stone/Y2K) ⊥ Color Mode (Light/Dark) decoupling, empty-Cart bottom padding, Inventory table width/nowrap (zero Rust/schema/PosApi) | DONE | .agent/plan/b-08-spec.md | .agent/plan/b-08-goldfish.md | Goldfish R2 PASS; @mimansa §5 factored; lint-spec PASS; TN PASS; audit R1 PASS (direct agy); full just verify exit 0 (180 Playwright incl b08/b07 + b03/b04/b05 collapse adaptations, 0 cargo fails); Done set by orchestrator |
-      331:       247:       163:        79:    3    4: | b-07b | Backend Customer Creation (PosApi.addCustomer), Custom Invoice Prefix Persistence & Sequential Numbering, Full Store Settings Persistence | DONE | .agent/plan/b-07b-spec.md | .agent/plan/b-07b-goldfish.md | Goldfish R4 PASS; just verify exit 0 (180 Playwright, 62 cargo); Audit R2 PASS (agy, blocking: 0); hygiene H1-H4 logged in b-07b-audit.md |
-      332:       248:       164:        80:    4    5: | b-07 | UI Polish, Custom SVG Icons, High-Contrast Theme Toggle (Y2K vs Stone) & Frontend UX Fixes | DONE | .agent/plan/b-07-spec.md | .agent/plan/b-07-goldfish.md | Worker verify PASS: `just check` exit 0; build+doctor 25/0/0; Playwright 170 passed/4 skipped (b07 29/1 skipped); D13 create-customer BLOCKED→b-07b (no PosApi.addCustomer) |
-      333:       249:       165:        81:     ...
-      334:       250:       166:        82: Added regular file .agent/plan/b-10-goldfish.md:
-      335:       251:       167:        83:         1: # Goldfish Audit: b-10
-      336:       252:       168:        84:         2: Verdict: PASS
-      337:       253:       169:        85:         3: Static Linter: NOT CONFIGURED
-      338:       254:       170:        86:         4: Round: 6
-      339:       255:       171:        87:         5: 
-      340:       256:       172:        88:         6: ## Blocking Defects (Must Fix Before Worker)
-      341:       257:       173:        89:         7: - None
-      342:       258:       174:        90:         8: 
-      343:       259:       175:        91:         9: ## Non-Blocking Notes
-      344:       260:       176:        92:        10: - N1 [licensing-verify/SKILL.md]: Run Command uses `cd ../..` after `cd apps/pos/src-tauri`; change to `cd ..` so `playwright test tests/b10.spec.ts` runs in `apps/pos/` before Step 6 dispatch.
-      345:       261:       177:        93:        11: - N2 [§3.2]: Ensure `TauriPosApi` maps Rust `LicenseCheckOutput.error_code` to TS `LicenseCheckResult.errorCode` (or add `#[serde(rename_all = "camelCase")]` on `LicenseCheckOutput`).
-      346:       262:       178:        94:        12: 
-      347:       263:       179:        95:        13: ## Seam & Proof Readiness
-      348:       264:       180:        96:        14: - Locked Interfaces Verified Against Scout: YES
-      349:       265:       181:        97:        15: - Counterexamples & Failure Absences Complete: YES
-      350:       266:       182:        98:        16: - Isolated Write Paths & Seam Reassembly Sound: YES
-      351:       267:       183:        99: Added regular file .agent/plan/b-10-scout.md:
-      352:       268:       184:       100:         1: # B-10 Scout Digest — Simplified Auth & Billing Gate (Stage-0, explore, read-only)
-      353:       269:       185:       101:         2: Repo: /home/m/hal-khata | Prior b-08+b-09 DONE @ commit `71b13039` (2026-12-24)
-      354:       270:       186:       102:         3: 
-      355:       271:       187:       103:         4: ## 1. CURRENT AUTH STUBS — none exist for licensing
-      356:       272:       188:       104:         5: - No license key storage, no Ed25519/crypto crates, no /bill gating, no 402/403 errors anywhere.
-      357:       273:       189:       105:         6: - Google Sign-In exists ONLY for Drive Sync (drive.appdata). No server-side OAuth, no google_sub↔license binding.
-      358:       274:       190:       106:         7: - posApi.ts: StoreSettings has googleEmail/googleRefreshToken/googleClientId (lines 72–74, 132–134). Google Drive IPC: google_drive_connect/complete_code/disconnect/backup_now/list_backups/restore_cmd (lib.rs 5920–5940). PosApi methods googleDriveConnect…Restore (posApi.ts 358–363). MockPosApi googleDriveConnect sets googleEmail='mock.user@gmail.com' (posApi.ts 1633–1638).
-      359:       275:       191:       107:         8: - Cargo.toml deps: sha2 "0.10" only (line 36). NO ed25519/ring/nacl/cryptoxide. Cargo.toml lines 20–41.
-      360:       276:       192:       108:         9: - PosApi interface lines 331–383. PosApiErrorCode union lines 10–16 (no license/entitlement codes). StoreSettings interface lines 60–77 (no license fields).
-      361:       277:       193:       109:        10: 
-      362:       278:       194:       110:        11: ## 2. ACCOUNT DRAWER / ACCOUNT PAGE
-      363:       279:       195:       111:        12: - AccountDrawer: App.tsx 1862–2028. 5 collapsibles via CollapsibleGroup type="single" (line 1911): Google Drive Sync (1913), Offline Backup (1960), Insights (1984), Store Settings (1992), CA Reports (2008). All default-collapsed (openSection null, line 1878).
-      364:       280:       196:       112:        13: - Header badge: "Drive connected" success / "Not connected" warning (lines 1900–1904). Client ID input only when not connected (1923–1925).
-      365:       281:       197:       113:        14: - Store Settings opened via "Open Store Settings" button (line 2003) → StoreSettingsSheet BottomSheet (lines 605–754). Invoice Prefix input line 666, preview line 667.
-      366:       282:       198:       114:        15: - Google Drive Sync + Offline Backup live in AccountDrawer collapsibles. Insights section at 1984 (overlap bug flagged in b-10 scope).
-      367:       283:       199:       115:        16: - Top bar currently has BOTH theme toggle (Stone/Y2K, lines 365–372) AND color-mode toggle (Light/Dark, lines 373–380). b-10 wants single Light↔Dark toggle, Stone/Y2K moved to Account→Settings.
-      368:       284:       200:       116:        17: 
-      369:       285:       201:       117:        18: ## 3. /BILL AND /INVENTORY LAYOUT
-      370:       286:       202:       118:        19: - ROUTES: /bill /history /inventory /customers (lines 106–111). Bottom bar 4 tabs Bill/Stock/Khata/Acc (lines 408–442). Default route /bill (line 130).
-      371:       287:       203:       119:        20: - BillScreen: lines 756–1050. CheckoutSheet: 1053–1244. Cart section: 936–975. Held Bills: 976–1004 with hardcoded "/3" at line 978 ("Held Bills (${heldBills.length}/3)").
-      372:       288:       204:       120:        21: - Product search + barcode composer: lines 904–933 (search input 925–926, scan button 931–932).
-      373:       289:       205:       121:        22: - InventoryScreen: lines 1252–1520+. Desktop table at 1375–1405 with `maxWidth: "calc(var(--spacing-12) * 24)"`, `whiteSpace: "nowrap"` (already has nowrap headers/price cells, size="lg" buttons). contentWidth="26.25rem" Astryx clamp at line 396 (Layout prop).
-      374:       290:       206:       122:        23: - Customer combobox in checkout: lines 1205–1212. "Add new customer" button at line 1204 is AFTER the Selector (b-10 wants it before, inline +Add).
-      375:       291:       207:       123:        24: - max_held_bills constant: MAX_HELD_BILLS=3 in posApi.ts line 234 AND lib.rs line 15. Hardcoded "/3" in App.tsx line 978. No Store Settings field for it yet.
-      376:       292:       208:       124:        25: 
-      377:       293:       209:       125:        26: ## 4. RECEIPT LABELS STATE — b-08/b-09 work confirmed landed
-      378:       294:       210:       126:        27: - Receipt: lines 513–585+. Badge "On Khata" warning / "Paid" success (568–569). Customer name line `customerName ? customerName : "Walk-in"` (572). Payment line `Payment ${paymentLabel(...)}` with credit_khata→"Credit-Khata" (511, 584). CGST/SGST "Incl. CGST"/"Incl. SGST" (579–580, b-09).
-      379:       295:       211:       127:        28: - WhatsApp receipt text buildReceiptText lines 219–233, CGST/SGST at 226–227 (b-09).
-      380:       296:       212:       128:        29: - b08.spec.ts witnesses: D3/D4 khata receipt (98–111), cash Walk-in counter-witness (113–123).
-      381:       297:       213:       129:        30: 
-      382:       298:       214:       130:        31: ## 5. STORE SETTINGS SCHEMA
-      383:       299:       215:       131:        32: - StoreSettings: posApi.ts 60–77. Fields: id, shopName, upiId, phone, address, gstin, updatedAt, invoicePrefix, hardware, roundOffMode, round_off_mode, googleEmail, googleRefreshToken, googleClientId, lastDriveBackupAt, lastDriveBackupSizeBytes. NO license/lease/max_held_bills fields.
-      384:       300:       216:       132:        33: - MAX_HELD_BILLS=3 at posApi.ts 234, lib.rs line 15.
-      385:       301:       217:       133:        34: - b-09 fields: roundOffMode, invoice_prefix + normalizeStoredInvoicePrefix (posApi.ts 295–300, 428).
-      386:       302:       218:       134:        35: - Merge path: updateStoreSettings (posApi.ts 710) → store_settings_update_cmd (lib.rs 5842) → store_settings_update_core (lib.rs 2913) → validate+normalize prefix → DB update. fetch: store_settings_get (5835) → store_settings_get_core (2889).
-      387:       303:       219:       135:        36: 
-      388:       304:       220:       136:        37: ## 6. RUST IPC SEAM
-      389:       305:       221:       137:        38: - generate_handler! at lib.rs 5981–6033 (~47 commands). Pattern: #[tauri::command] async fn name → _core fn (e.g., store_settings_get 5835 → store_settings_get_core 2889; checkout 5798 → checkout_core 2248).
-      390:       306:       222:       138:        39: - PosApi.invoke commands map 1:1 to Rust fn names (snake_case). TauriPosApi class at posApi.ts 683–773.
-      391:       307:       223:       139:        40: - Existing store_settings fetch/update IPC: getStoreSettings (706) → 'store_settings_get'; updateStoreSettings (710) → 'store_settings_update' with fromNewStoreSettings (446–467).
-      392:       308:       224:       140:        41: 
-      393:       309:       225:       141:        42: ## 7. EXISTING TESTS
-      394:       310:       226:       142:        43: - Test files: b03.spec.ts, b031.spec.ts, b04.spec.ts, b05.spec.ts, b07.spec.ts, b08.spec.ts, b09.spec.ts, bridge.spec.ts, pos.spec.ts, property.spec.ts, smoke.spec.ts.
-      395:       311:       227:       143:        44: - b08.spec.ts: UI e2e for drawer/checkout/receipt/theme/cart/inventory (Playwright). b09.spec.ts: mock checkout/invoice/khata/settings.
-      396:       312:       228:       144:        45: - fast-check ^4.11.0 in package.json (line 9). property.spec.ts uses fast-check extensively (lines 2, 38, 130, 169, 204, 363, 411, 442, 462). b03.spec.ts also uses fast-check (line 2).
-      397:       313:       229:       145:        46: - NO existing auth/license/Ed25519 tests. No license-related property tests.
-      398:       314:       230:       146:        47: 
-      399:       315:       231:       147:        48: ## 8. EDGE FILES
-      400:       316:       232:       148:        49: - NO existing Tauri commands for crypto/signature verification. NO license/lease/CLOCK_ROLLBACK/monotonic code anywhere in src-tauri.
-      401:       317:       233:       149:        50: - Cargo.toml lines 20–41: serde_json, serde, log, tauri, tauri-plugin-log/sharekit/opener/fs, sqlx, sqlx-sqlite (bundled), uuid, tokio, flate2, sha2, reqwest, rust_decimal, serialport, jni/ndk-context (android), tauri-plugin-barcode-scanner (mobile). No crypto crates.
-      402:       318:       234:       150:        51: - tauri.conf.json: standard plugins only (sharekit, opener, fs, barcode-scanner). No capabilities section, no custom URI schemes, no allowlist for external HTTP.
-      403:       319:       235:       151:        52: - No /bill route gating middleware. Route change is purely frontend state (routeFromPath line 128).
-      404:       320:       236:       152:        53: 
-      405:       321:       237:       153:        54: ## Shared-file risks for mimansa disjoint allowed_paths
-      406:       322:       238:       154:        55: - lib.rs: command registrations (5981), store_settings core (2889/2913), constants (MAX_HELD_BILLS line 15). Touched by b-10 Rust IPC (license verify command, lease storage).
-      407:       323:       239:       155:        56: - posApi.ts: PosApi interface (331–383), StoreSettings (60–77), error codes (10–16), constants (234–248), MockPosApi state (828–843). Touched by b-10 TS API (license key methods, 402/403 codes, StoreSettings license fields).
-      408:       324:       240:       156:        57: - App.tsx: single ~2028-line file — BillScreen, CheckoutSheet, Receipt, AccountDrawer, InventoryScreen, ThemeContext, routes. All b-10 UI slices touch it. Sequential-only.
-      409:       325:       241:       157:        58: - Cargo.toml: would need ed25519/ring added (shared, high-risk).
-      410:       326:       242:       158:        59: - tauri.conf.json: may need capabilities for Cloudflare refresh server HTTP.
-      411:       327:       243:       159:        60: 
-      412:       328:       244:       160:        61: ## Verify-skill candidates
-      413:       329:       245:       161:        62: - Existing: pos-ui-astryx (UI/layout), customer-settings-verify (Store Settings), khata-supplier-verify.
-      414:       330:       246:       162:        63: - New needed: license-verify (Ed25519 signature verification, clock-rollback guard, 402/403 typed errors, neutral anti-steering copy) — none exists yet.
-      415:       331:       247:       163:        64: 
-      416:       332:       248:       164:        65: ## Open questions that block the spec
-      417:       333:       249:       165:        66: 1. Where is license key stored: localStorage (TS) or Rust DB (SQLite)? Both?
-      418:       334:       250:       166:        67: 2. Compiled-in Ed25519 public key: embedded constant in Rust lib.rs or passed via Tauri config?
-      419:       335:       251:       167:        68: 3. 14-day offline lease: stored where? How does clock-rollback guard compare lease expiry vs system time?
-      420:       336:       252:       168:        69: 4. Cloudflare refresh server: direct HTTP from TS (reqwest already in Cargo.toml) or new Tauri command? Never sync per-bill — when is it called?
-      421:       337:       253:       169:        70: 5. /bill gate location: App.tsx route guard or BillScreen render-time check?
-      422:       338:       254:       170:        71: 6. "Monotonic" clock guard: store last-seen lease timestamp and reject if clock moves backward?
-      423:       339:       255:       171:        72: 7. max_held_bills: new Store Settings field + DB column, or frontend-only localStorage?
-      424:       340:       256:       172: Added regular file .agent/plan/b-10-spec.md:
-      425:       341:       257:       173:         1: ---
-      426:       342:       258:       174:         2: batch_id: "b-10"
-      427:       343:       259:       175:         3: status: "IN_PROGRESS"
-      428:       344:       260:       176:         4: rule_precedence: ["Locked Spec Invariants", "Compiler/Type Signatures", "Local Domain Skill", "Global AGENTS.md"]
-      429:       345:       261:       177:         5: scout_digest: ".agent/plan/b-10-scout.md"
-      430:       346:       262:       178:         6: architect_verify: none
-      431:       347:       263:       179:         7: referenced_skills: [".agent/skill/pos-ui-astryx/SKILL.md", ".agent/skill/customer-settings-verify/SKILL.md", ".agent/skill/licensing-verify/SKILL.md"]
-      432:       348:       264:       180:         8: verify_triage: "triggered:.agent/skill/licensing-verify/SKILL.md"
-      433:       349:       265:       181:         9: term_bindings:
-      434:       350:       266:       182:        10:   lock: "zero-write shared setup freezing the §3 signatures (T1_interface_lock writes no files); not mutual exclusion, leases, or file locks"
-      435:       351:       267:       183:        11:   sync: "parity between Rust/Tauri SQLite license state and MockPosApi localStorage mock on the same inputs; not distributed consensus"
-      436:       352:       268:       184:        12:   atomic: "one SQLite transaction for license key write/lease update; partial writes never visible"
-      437:       353:       269:       185:        13:   cache: "no caching layer is introduced; MockPosApi localStorage state is the mock system of record, read through normalizeState on load"
-      438:       354:       270:       186:        14:   timeout: "no timers or retries are introduced; every call resolves or returns a typed Result<_, PosApiError>"
-      439:       355:       271:       187:        15:   retry: "the UI never auto-retries a failed license check/refresh; the user may resubmit, producing a new attempt"
-      440:       356:       272:       188:        16:   valid: "an input passes the §4.2 parser guard (key base64-decodes, signature verifies against compiled-in public key); never 'correct' in a business sense"
-      441:       357:       273:       189:        17: assumptions:
-      442:       358:       274:       190:        18:   - "Ed25519 signature verification available via 'ed25519-dalek = 2' crate added to Cargo.toml | check/fallback: cargo check builds the new crate; if crate unavailable, b-10 BLOCKED back to sutra"
-      443:       359:       275:       191:        19:   - "SQLite migrations apply in order; migration 0010 adds license_keys + leases tables | check/fallback: cargo test migrations_apply_with_pragmas_and_version_cap (cap=10) + legacy guard tests"
-      444:       360:       276:       192:        20:   - "MockPosApi localStorage mirrors Rust license state for Playwright | check/fallback: persistence test fails closed if localStorage unavailable"
-      445:       361:       277:       193:        21:   - "Playwright 390x844 + 1280x800 projects configured | check/fallback: playwright.config.ts projects verified at targeted b-10 run startup"
-      446:       362:       278:       194:        22:   - "System clock is UTC-epoch based; monotonic guard compares now against last_seen | check/fallback: fixed-epoch boundary tests in Rust and TS"
-      447:       363:       279:       195:        23: tasks:
-      448:       364:       280:       196:        24:   - id: T1_interface_lock
-      449:       365:       281:       197:        25:     mode: shared
-      450:       366:       282:       198:        26:     priority: primary
-      451:       367:       283:       199:        27:     depends_on: []
-      452:       368:       284:       200:        28:     allowed_paths: []
-      453:       369:       285:       201:        29:     forbidden_paths: ["apps/pos/src/**", "apps/pos/src-tauri/**"]
-      454:       370:       286:       202:        30:     verify: "bash -c 'cd apps/pos && npm run build && npx astryx doctor --built dist'"
-      455:       371:       287:       203:        31:   - id: T2_impl_rust
-      456:       372:       288:       204:        32:     mode: isolated
-      457:       373:       289:       205:        33:     priority: primary
-      458:       374:       290:       206:        34:     depends_on: [T1_interface_lock]
-      459:       375:       291:       207:        35:     allowed_paths: ["apps/pos/src-tauri/src/lib.rs", "apps/pos/src-tauri/Cargo.toml", "apps/pos/src-tauri/Cargo.lock", "apps/pos/src-tauri/tauri.conf.json", "apps/pos/src-tauri/migrations/0010_b10_license_lease.sql"]
-      460:       376:       292:       208:        36:     forbidden_paths: ["apps/pos/src/services/posApi.ts", "apps/pos/src/App.tsx", "apps/pos/tests/**"]
-      461:       377:       293:       209:        37:     verify: "bash -c 'cd apps/pos/src-tauri && cargo test --lib'"
-      462:       378:       294:       210:        38:   - id: T3_impl_posapi_ts
-      463:       379:       295:       211:        39:     mode: isolated
-      464:       380:       296:       212:        40:     priority: primary
-      465:       381:       297:       213:        41:     depends_on: [T1_interface_lock]
-      466:       382:       298:       214:        42:     allowed_paths: ["apps/pos/src/services/posApi.ts"]
-      467:       383:       299:       215:        43:     forbidden_paths: ["apps/pos/src-tauri/**", "apps/pos/src/App.tsx", "apps/pos/tests/**"]
-      468:       384:       300:       216:        44:     verify: "bash -c 'cd apps/pos && npx tsc --noEmit'"
-      469:       385:       301:       217:        45:   - id: T4_impl_app
-      470:       386:       302:       218:        46:     mode: isolated
-      471:       387:       303:       219:        47:     priority: primary
-      472:       388:       304:       220:        48:     depends_on: [T1_interface_lock, T3_impl_posapi_ts]
-      473:       389:       305:       221:        49:     allowed_paths: ["apps/pos/src/App.tsx"]
-      474:       390:       306:       222:        50:     forbidden_paths: ["apps/pos/src/services/posApi.ts", "apps/pos/src-tauri/**", "apps/pos/tests/**"]
-      475:       391:       307:       223:        51:     verify: "bash -c 'cd apps/pos && npx tsc --noEmit'"
-      476:       392:       308:       224:        52:   - id: T5_b10_tests
-      477:       393:       309:       225:        53:     mode: isolated
-      478:       394:       310:       226:        54:     priority: primary
-      479:       395:       311:       227:        55:     depends_on: [T1_interface_lock, T2_impl_rust, T3_impl_posapi_ts, T4_impl_app]
-      480:       396:       312:       228:        56:     allowed_paths: ["apps/pos/tests/b10.spec.ts", "apps/pos/tests/b08.spec.ts", "apps/pos/tests/b09.spec.ts", "apps/pos/tests/b07.spec.ts", "apps/pos/tests/b05.spec.ts", "apps/pos/tests/pos.spec.ts", "apps/pos/tests/property.spec.ts", "apps/pos/tests/b03.spec.ts", "apps/pos/tests/b031.spec.ts", "apps/pos/tests/b04.spec.ts"]
-      481:       397:       313:       229:        57:     forbidden_paths: ["apps/pos/src/**", "apps/pos/src-tauri/**"]
-      482:       398:       314:       230:        58:     verify: "bash -c 'cd apps/pos && VITE_POS_MODE=mock npx playwright test tests/b10.spec.ts'"
-      483:       399:       315:       231:        59:   - id: TN_integration_seam
-      484:       400:       316:       232:        60:     mode: shared
-      485:       401:       317:       233:        61:     priority: primary
-      486:       402:       318:       234:        62:     depends_on: [T1_interface_lock, T2_impl_rust, T3_impl_posapi_ts, T4_impl_app, T5_b10_tests]
-      487:       403:       319:       235:        63:     allowed_paths: []
-      488:       404:       320:       236:        64:     forbidden_paths: ["apps/pos/src/**", "apps/pos/src-tauri/**", "apps/pos/tests/**"]
-      489:       405:       321:       237:        65:     verify: "just check && bash -c 'cd apps/pos && npm run build && npx astryx doctor --built dist' && grep -q \"license_keys\" apps/pos/src-tauri/migrations/0010_b10_license_lease.sql && grep -q \"leases\" apps/pos/src-tauri/migrations/0010_b10_license_lease.sql && grep -q \"LICENSE_PUBLIC_KEY\" apps/pos/src-tauri/src/lib.rs && grep -q \"license_check_core\" apps/pos/src-tauri/src/lib.rs && grep -q \"license_verify_core\" apps/pos/src-tauri/src/lib.rs && grep -q \"ed25519-dalek\" apps/pos/src-tauri/Cargo.toml && grep -q \"licenseCheck\" apps/pos/src/services/posApi.ts && grep -q \"licenseVerify\" apps/pos/src/services/posApi.ts && grep -q \"licenseLease\" apps/pos/src/services/posApi.ts && grep -q \"licenseRefresh\" apps/pos/src/services/posApi.ts && grep -q \"Round-off (paise)\" apps/pos/src/App.tsx && grep -q \"Incl. CGST\" apps/pos/src/App.tsx && grep -q \"MAX_HELD_BILLS\" apps/pos/src/App.tsx\""
-      490:       406:       322:       238:        66: ---
-      491:       407:       323:       239:        67: 
-      492:       408:       324:       240:        68: ## 1. Context, Scope Fence & Fragility
-... [truncated 19307 lines]
-````````
+   7    7: ### status --short
+   8    8: ```text
+   9    9: Working copy changes:
+  10     : M .agent/plan/INDEX.md
+  11     : A .agent/plan/b-10-audit-packet.md
+  12     : A .agent/plan/b-10-goldfish.md
+  13     : A .agent/plan/b-10-scout.md
+  14     : A .agent/plan/b-10-spec.md
+  15     : A .agent/skill/licensing-verify/SKILL.md
+  16     : M apps/pos/src/App.tsx
+       10: M .agent/plan/b-10-audit-packet.md
+       11: A .agent/plan/b-10-audit.md
+       12: M .agent/plan/b-10-spec.md
+  17   13: M apps/pos/src/services/posApi.ts
+  18     : M apps/pos/src-tauri/Cargo.lock
+  19     : M apps/pos/src-tauri/Cargo.toml
+  20     : A apps/pos/src-tauri/migrations/0010_b10_license_lease.sql
+  21     : M apps/pos/src-tauri/src/lib.rs
+  22   14: M apps/pos/tests/b03.spec.ts
+  23   15: M apps/pos/tests/b031.spec.ts
+  24     : M apps/pos/tests/b04.spec.ts
+  25   16: M apps/pos/tests/b05.spec.ts
+  26   17: M apps/pos/tests/b07.spec.ts
+  27     : M apps/pos/tests/b08.spec.ts
+  28   18: M apps/pos/tests/b09.spec.ts
+  29     : A apps/pos/tests/b10.spec.ts
+  30     : M apps/pos/tests/pos.spec.ts
+  31     : Working copy  (@) : lpskostm 46c21e9f (no description set)
+  32     : Parent commit (@-): lpnyxqkt 71b13039 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+       19: M apps/pos/tests/b10.spec.ts
+       20: M apps/pos/tests/bridge.spec.ts
+       21: M apps/pos/tests/property.spec.ts
+       22: Working copy  (@) : punpyulz 6d1c3d98 (no description set)
+       23: Parent commit (@-): rnxsoskx 866b1ccc feat(b-10): key-based licensing gate, neutral anti-steering UI & account/bill layout
+  33   24: ```
+  34   25: 
+  35   26: ### diff --stat
+  36   27: ```text
+  37     : .agent/plan/INDEX.md                              |     1 +
+  38     : .agent/plan/b-10-audit-packet.md                  | 15684 ++++++++++++++++++++++
+  39     : .agent/plan/b-10-goldfish.md                      |    16 +
+  40     : .agent/plan/b-10-scout.md                         |    72 +
+  41     : .agent/plan/b-10-spec.md                          |   281 +
+  42     : .agent/skill/licensing-verify/SKILL.md            |    30 +
+  43     : apps/pos/src/App.tsx                              |   581 +-
+  44     : apps/pos/src/services/posApi.ts                   |   257 +-
+  45     : apps/pos/src-tauri/Cargo.lock                     |    89 +-
+  46     : apps/pos/src-tauri/Cargo.toml                     |     2 +
+  47     : ...rc-tauri/migrations/0010_b10_license_lease.sql |    17 +
+  48     : apps/pos/src-tauri/src/lib.rs                     |  1054 +-
+  49     : apps/pos/tests/b03.spec.ts                        |    30 +-
+  50     : apps/pos/tests/b031.spec.ts                       |    26 +-
+  51     : apps/pos/tests/b04.spec.ts                        |    36 +-
+  52     : apps/pos/tests/b05.spec.ts                        |    52 +-
+  53     : apps/pos/tests/b07.spec.ts                        |    73 +-
+  54     : apps/pos/tests/b08.spec.ts                        |    81 +-
+  55     : apps/pos/tests/b09.spec.ts                        |    33 +-
+  56     : apps/pos/tests/b10.spec.ts                        |   362 +
+  57     : apps/pos/tests/pos.spec.ts                        |    25 +-
+  58     : 21 files changed, 18445 insertions(+), 357 deletions(-)
+       28: .agent/plan/b-10-audit-packet.md | 9724 +++++++++++++++++++++-------------------
+       29: .agent/plan/b-10-audit.md        |   21 +
+       30: .agent/plan/b-10-spec.md         |    4 +-
+       31: apps/pos/src/services/posApi.ts  |   41 +-
+       32: apps/pos/tests/b03.spec.ts       |   19 +
+       33: apps/pos/tests/b031.spec.ts      |    9 +
+       34: apps/pos/tests/b05.spec.ts       |    9 +
+       35: apps/pos/tests/b07.spec.ts       |    1 +
+       36: apps/pos/tests/b09.spec.ts       |    1 +
+       37: apps/pos/tests/b10.spec.ts       |  250 +-
+       38: apps/pos/tests/bridge.spec.ts    |    8 +
+       39: apps/pos/tests/property.spec.ts  |   23 +-
+       40: 12 files changed, 5690 insertions(+), 4420 deletions(-)
+  59   41: ```
+  60   42: 
+  61   43: ### recent log
+  62   44: ```text
+       45: punpyulz 135854002+or-gho@users.noreply.github.com 2026-12-25 04:41:35 6d1c3d98
+       46: (no description set)
+       47: rnxsoskx 135854002+or-gho@users.noreply.github.com 2026-12-24 19:34:57 866b1ccc
+       48: feat(b-10): key-based licensing gate, neutral anti-steering UI & account/bill layout
+  63   49: lpskostm 135854002+or-gho@users.noreply.github.com 2026-12-24 19:30:02 46c21e9f
+  64   50: (no description set)
+  65   51: lpnyxqkt 135854002+or-gho@users.noreply.github.com 2026-12-24 13:13:23 71b13039
+  66   52: feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+  67   53: nmntukvl 135854002+or-gho@users.noreply.github.com 2026-12-24 11:59:10 e533b623
+  68   54: (no description set)
+  69     : knvzszrw 135854002+or-gho@users.noreply.github.com 2026-12-23 09:56:33 b0a2648e
+  70     : feat(b-07b): customer creation, invoice prefix & store settings persistence (Audit R2 PASS)
+  71     : ponxkozy 135854002+or-gho@users.noreply.github.com 2026-12-23 08:22:55 ecb28ec6
+  72     : plan(b-07b): Goldfish R3 PASS + pramana verify, mark spec READY
+  73   55: ```
+  74   56: 
+  75   57: ### diff
+  76   58: ```````````text
+  77   59: Modified regular file .agent/plan/INDEX.md:
+  78     :    1    1: | b-09 | Billing Math, Khata Display & Invoice Numbering: #3 round-off paise input, #4 GST Option A Incl. CGST/SGST receipt labels, #6 khata readable invoice number (invoice_id+backfill+join), #7 FY-scoped `{PREFIX}/{YY}-{YY}/{SEQ}` AA01-ZZ99 numbering + prefix rule/preview | DONE | .agent/plan/b-09-spec.md | .agent/plan/b-09-goldfish.md | Goldfish R1 PASS (direct agy); human approve; @mimansa §5 factored; lint-spec PASS; audit R1 NEEDS FIXES (B1 packet timeout, B2 pos.spec paise, H2 stock-order, H3 share test) fixed; direct-agy audit R2 PASS (blocking 0, hygiene H1-H4); full just verify exit 0 (Playwright full 5-suite 125 passed/1 skipped + cargo 71 passed); DONE set by orchestrator |
+  79     :         2: | b-10 | Companion Account & Play Store Licensing UI: Google Account = backup only (decoupled from licensing), Ed25519 key-only billing gate on /bill, 14-day offline lease + clock-rollback guard, 402/403 typed errors + neutral anti-steering UI, Free/Gated matrix, UI layout changes | IN_PROGRESS | .agent/plan/b-10-spec.md | .agent/plan/b-10-goldfish.md | Goldfish R6 PASS (direct agy); human approve; T2 Rust (81 cargo tests) + T3 TS + T4 App + T5 tests (163 + 65 passed) + TN all PASS; audit packet/audit pending |
+  80     :    2    3: | b-08 | Pure UI & Layout Fixes: AccountDrawer accordions/header Drive badge, Checkout Customer Picker order, 58mm Receipt On-Khata badge/Credit-Khata/customer name, Theme (Stone/Y2K) ⊥ Color Mode (Light/Dark) decoupling, empty-Cart bottom padding, Inventory table width/nowrap (zero Rust/schema/PosApi) | DONE | .agent/plan/b-08-spec.md | .agent/plan/b-08-goldfish.md | Goldfish R2 PASS; @mimansa §5 factored; lint-spec PASS; TN PASS; audit R1 PASS (direct agy); full just verify exit 0 (180 Playwright incl b08/b07 + b03/b04/b05 collapse adaptations, 0 cargo fails); Done set by orchestrator |
+  81     :    3    4: | b-07b | Backend Customer Creation (PosApi.addCustomer), Custom Invoice Prefix Persistence & Sequential Numbering, Full Store Settings Persistence | DONE | .agent/plan/b-07b-spec.md | .agent/plan/b-07b-goldfish.md | Goldfish R4 PASS; just verify exit 0 (180 Playwright, 62 cargo); Audit R2 PASS (agy, blocking: 0); hygiene H1-H4 logged in b-07b-audit.md |
+  82   59:    4    5: | b-07 | UI Polish, Custom SVG Icons, High-Contrast Theme Toggle (Y2K vs Stone) & Frontend UX Fixes | DONE | .agent/plan/b-07-spec.md | .agent/plan/b-07-goldfish.md | Worker verify PASS: `just check` exit 0; build+doctor 25/0/0; Playwright 170 passed/4 skipped (b07 29/1 skipped); D13 create-customer BLOCKED→b-07b (no PosApi.addCustomer) |b-10-audit-packet.md:
+  83   60:     ...
+       61:    7    7: ### status --short
+       62:    8    8: ```text
+       63:    9    9: Working copy changes:
+       64:   10     : M .agent/plan/INDEX.md
+       65:   11     : A .agent/plan/b-10-audit-packet.md
+       66:   12     : A .agent/plan/b-10-goldfish.md
+       67:   13     : A .agent/plan/b-10-scout.md
+       68:   14     : A .agent/plan/b-10-spec.md
+       69:   15     : A .agent/skill/licensing-verify/SKILL.md
+       70:   16     : M apps/pos/src/App.tsx
+       71:        10: M .agent/plan/b-10-audit-packet.md
+       72:        11: A .agent/plan/b-10-audit.md
+       73:        12: M .agent/plan/b-10-spec.md
+       74:   17   13: M apps/pos/src/services/posApi.ts
+       75:   18     : M apps/pos/src-tauri/Cargo.lock
+       76:   19     : M apps/pos/src-tauri/Cargo.toml
+       77:   20     : A apps/pos/src-tauri/migrations/0010_b10_license_lease.sql
+       78:   21     : M apps/pos/src-tauri/src/lib.rs
+       79:        14: M apps/pos/test-results/.last-run.json
+       80:   22   15: M apps/pos/tests/b03.spec.ts
+       81:   23   16: M apps/pos/tests/b031.spec.ts
+       82:   24     : M apps/pos/tests/b04.spec.ts
+       83:   25   17: M apps/pos/tests/b05.spec.ts
+       84:   26   18: M apps/pos/tests/b07.spec.ts
+       85:   27     : M apps/pos/tests/b08.spec.ts
+       86:   28   19: M apps/pos/tests/b09.spec.ts
+       87:   29     : A apps/pos/tests/b10.spec.ts
+       88:   30     : M apps/pos/tests/pos.spec.ts
+       89:   31     : Working copy  (@) : lpskostm 46c21e9f (no description set)
+       90:   32     : Parent commit (@-): lpnyxqkt 71b13039 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+       91:        20: M apps/pos/tests/b10.spec.ts
+       92:        21: M apps/pos/tests/bridge.spec.ts
+       93:        22: M apps/pos/tests/property.spec.ts
+       94:        23: Working copy  (@) : punpyulz 3344005b (no description set)
+       95:        24: Parent commit (@-): rnxsoskx 866b1ccc feat(b-10): key-based licensing gate, neutral anti-steering UI & account/bill layout
+       96:   33   25: ```
+       97:   34   26: 
+       98:   35   27: ### diff --stat
+       99:   36   28: ```text
+      100:   37     : .agent/plan/INDEX.md                              |     1 +
+      101:   38     : .agent/plan/b-10-audit-packet.md                  | 15684 ++++++++++++++++++++++
+      102:   39     : .agent/plan/b-10-goldfish.md                      |    16 +
+      103:   40     : .agent/plan/b-10-scout.md                         |    72 +
+      104:   41     : .agent/plan/b-10-spec.md                          |   281 +
+      105:   42     : .agent/skill/licensing-verify/SKILL.md            |    30 +
+      106:   43     : apps/pos/src/App.tsx                              |   581 +-
+      107:   44     : apps/pos/src/services/posApi.ts                   |   257 +-
+      108:   45     : apps/pos/src-tauri/Cargo.lock                     |    89 +-
+      109:   46     : apps/pos/src-tauri/Cargo.toml                     |     2 +
+      110:   47     : ...rc-tauri/migrations/0010_b10_license_lease.sql |    17 +
+      111:   48     : apps/pos/src-tauri/src/lib.rs                     |  1054 +-
+      112:   49     : apps/pos/tests/b03.spec.ts                        |    30 +-
+      113:   50     : apps/pos/tests/b031.spec.ts                       |    26 +-
+      114:   51     : apps/pos/tests/b04.spec.ts                        |    36 +-
+      115:   52     : apps/pos/tests/b05.spec.ts                        |    52 +-
+      116:   53     : apps/pos/tests/b07.spec.ts                        |    73 +-
+      117:   54     : apps/pos/tests/b08.spec.ts                        |    81 +-
+      118:   55     : apps/pos/tests/b09.spec.ts                        |    33 +-
+      119:   56     : apps/pos/tests/b10.spec.ts                        |   362 +
+      120:   57     : apps/pos/tests/pos.spec.ts                        |    25 +-
+      121:   58     : 21 files changed, 18445 insertions(+), 357 deletions(-)
+      122:        29: .agent/plan/b-10-audit-packet.md     | 9729 +++++++++++++++++++-----------------
+      123:        30: .agent/plan/b-10-audit.md            |   21 +
+      124:        31: .agent/plan/b-10-spec.md             |    4 +-
+      125:        32: apps/pos/src/services/posApi.ts      |   41 +-
+      126:        33: apps/pos/test-results/.last-run.json |    6 +-
+      127:        34: apps/pos/tests/b03.spec.ts           |   19 +
+      128:        35: apps/pos/tests/b031.spec.ts          |    9 +
+      129:        36: apps/pos/tests/b05.spec.ts           |    9 +
+      130:        37: apps/pos/tests/b07.spec.ts           |    1 +
+      131:        38: apps/pos/tests/b09.spec.ts           |    1 +
+      132:        39: apps/pos/tests/b10.spec.ts           |  250 +-
+      133:        40: apps/pos/tests/bridge.spec.ts        |    8 +
+      134:        41: apps/pos/tests/property.spec.ts      |   23 +-
+      135:        42: 13 files changed, 5692 insertions(+), 4429 deletions(-)
+      136:   59   43: ```
+      137:   60   44: 
+      138:   61   45: ### recent log
+      139:   62   46: ```text
+      140:        47: punpyulz 135854002+or-gho@users.noreply.github.com 2026-12-25 04:38:01 3344005b
+      141:        48: (no description set)
+      142:        49: rnxsoskx 135854002+or-gho@users.noreply.github.com 2026-12-24 19:34:57 866b1ccc
+      143:        50: feat(b-10): key-based licensing gate, neutral anti-steering UI & account/bill layout
+      144:   63   51: lpskostm 135854002+or-gho@users.noreply.github.com 2026-12-24 19:30:02 46c21e9f
+      145:   64   52: (no description set)
+      146:   65   53: lpnyxqkt 135854002+or-gho@users.noreply.github.com 2026-12-24 13:13:23 71b13039
+      147:   66   54: feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+      148:   67   55: nmntukvl 135854002+or-gho@users.noreply.github.com 2026-12-24 11:59:10 e533b623
+      149:   68   56: (no description set)
+      150:   69     : knvzszrw 135854002+or-gho@users.noreply.github.com 2026-12-23 09:56:33 b0a2648e
+      151:   70     : feat(b-07b): customer creation, invoice prefix & store settings persistence (Audit R2 PASS)
+      152:   71     : ponxkozy 135854002+or-gho@users.noreply.github.com 2026-12-23 08:22:55 ecb28ec6
+      153:   72     : plan(b-07b): Goldfish R3 PASS + pramana verify, mark spec READY
+      154:   73   57: ```
+      155:   74   58: 
+      156:   75   59: ### diff
+      157:   76   60: ``````````text
+      158:   77   61: Modified regular file .agent/plan/INDEX.md:
+      159:   78     :    1    1: | b-09 | Billing Math, Khata Display & Invoice Numbering: #3 round-off paise input, #4 GST Option A Incl. CGST/SGST receipt labels, #6 khata readable invoice number (invoice_id+backfill+join), #7 FY-scoped `{PREFIX}/{YY}-{YY}/{SEQ}` AA01-ZZ99 numbering + prefix rule/preview | DONE | .agent/plan/b-09-spec.md | .agent/plan/b-09-goldfish.md | Goldfish R1 PASS (direct agy); human approve; @mimansa §5 factored; lint-spec PASS; audit R1 NEEDS FIXES (B1 packet timeout, B2 pos.spec paise, H2 stock-order, H3 share test) fixed; direct-agy audit R2 PASS (blocking 0, hygiene H1-H4); full just verify exit 0 (Playwright full 5-suite 125 passed/1 skipped + cargo 71 passed); DONE set by orchestrator |
+      160:   79     :         2: | b-10 | Companion Account & Play Store Licensing UI: Google Account = backup only (decoupled from licensing), Ed25519 key-only billing gate on /bill, 14-day offline lease + clock-rollback guard, 402/403 typed errors + neutral anti-steering UI, Free/Gated matrix, UI layout changes | IN_PROGRESS | .agent/plan/b-10-spec.md | .agent/plan/b-10-goldfish.md | Goldfish R6 PASS (direct agy); human approve; T2 Rust (81 cargo tests) + T3 TS + T4 App + T5 tests (163 + 65 passed) + TN all PASS; audit packet/audit pending |
+      161:   80     :    2    3: | b-08 | Pure UI & Layout Fixes: AccountDrawer accordions/header Drive badge, Checkout Customer Picker order, 58mm Receipt On-Khata badge/Credit-Khata/customer name, Theme (Stone/Y2K) ⊥ Color Mode (Light/Dark) decoupling, empty-Cart bottom padding, Inventory table width/nowrap (zero Rust/schema/PosApi) | DONE | .agent/plan/b-08-spec.md | .agent/plan/b-08-goldfish.md | Goldfish R2 PASS; @mimansa §5 factored; lint-spec PASS; TN PASS; audit R1 PASS (direct agy); full just verify exit 0 (180 Playwright incl b08/b07 + b03/b04/b05 collapse adaptations, 0 cargo fails); Done set by orchestrator |
+      162:   81     :    3    4: | b-07b | Backend Customer Creation (PosApi.addCustomer), Custom Invoice Prefix Persistence & Sequential Numbering, Full Store Settings Persistence | DONE | .agent/plan/b-07b-spec.md | .agent/plan/b-07b-goldfish.md | Goldfish R4 PASS; just verify exit 0 (180 Playwright, 62 cargo); Audit R2 PASS (agy, blocking: 0); hygiene H1-H4 logged in b-07b-audit.md |
+      163:   82   61:    4    5: | b-07 | UI Polish, Custom SVG Icons, High-Contrast Theme Toggle (Y2K vs Stone) & Frontend UX Fixes | DONE | .agent/plan/b-07-spec.md | .agent/plan/b-07-goldfish.md | Worker verify PASS: `just check` exit 0; build+doctor 25/0/0; Playwright 170 passed/4 skipped (b07 29/1 skipped); D13 create-customer BLOCKED→b-07b (no PosApi.addCustomer) |b-10-audit-packet.md:
+      164:   83   62:     ...
+  84  165:   84     : Added regular file .agent/plan/b-10-audit-packet.md:
+  85  166:   85     :         1: # Audit Packet: b-10
+  86  167:   86     :         2: Generated: deterministic build-audit-packet.py
+  87  168:   87     :         3: 
+  88  169:   88     :         4: ## VCS Status
+  89  170:   89     :         5: VCS: jj
+  90  171:   90     :         6: 
+  91  172:   91     :         7: ### status --short
+  92  173:   92     :         8: ```text
+  93  174:   93     :         9: Working copy changes:
+  94  175:   94     :        10: M .agent/plan/INDEX.md
+  95  176:   95     :        11: A .agent/plan/b-10-audit-packet.md
+  96  177:   96     :        12: A .agent/plan/b-10-goldfish.md
+  97  178:   97     :        13: A .agent/plan/b-10-scout.md
+  98  179:   98     :        14: A .agent/plan/b-10-spec.md
+  99  180:   99     :        15: A .agent/skill/licensing-verify/SKILL.md
+ 100  181:  100     :        16: M apps/pos/src/App.tsx
+ 101  182:  101     :        17: M apps/pos/src/services/posApi.ts
+ 102  183:  102     :        18: M apps/pos/src-tauri/Cargo.lock
+ 103  184:  103     :        19: M apps/pos/src-tauri/Cargo.toml
+ 104  185:  104     :        20: A apps/pos/src-tauri/migrations/0010_b10_license_lease.sql
+ 105  186:  105     :        21: M apps/pos/src-tauri/src/lib.rs
+ 106  187:  106     :        22: M apps/pos/tests/b03.spec.ts
+ 107  188:  107     :        23: M apps/pos/tests/b031.spec.ts
+ 108  189:  108     :        24: M apps/pos/tests/b04.spec.ts
+ 109  190:  109     :        25: M apps/pos/tests/b05.spec.ts
+ 110  191:  110     :        26: M apps/pos/tests/b07.spec.ts
+ 111  192:  111     :        27: M apps/pos/tests/b08.spec.ts
+ 112  193:  112     :        28: M apps/pos/tests/b09.spec.ts
+ 113  194:  113     :        29: A apps/pos/tests/b10.spec.ts
+ 114  195:  114     :        30: M apps/pos/tests/pos.spec.ts
+ 115  196:  115     :        31: Working copy  (@) : lpskostm 61ae513c (no description set)
+ 116  197:  116     :        32: Parent commit (@-): lpnyxqkt 71b13039 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+ 117  198:  117     :        33: ```
+ 118  199:  118     :        34: 
+ 119  200:  119     :        35: ### diff --stat
+ 120  201:  120     :        36: ```text
+ 121  202:  121     :        37: .agent/plan/INDEX.md                              |     1 +
+ 122  203:  122     :        38: .agent/plan/b-10-audit-packet.md                  | 15684 ++++++++++++++++++++++
+ 123  204:  123     :        39: .agent/plan/b-10-goldfish.md                      |    16 +
+ 124  205:  124     :        40: .agent/plan/b-10-scout.md                         |    72 +
+ 125  206:  125     :        41: .agent/plan/b-10-spec.md                          |   281 +
+ 126  207:  126     :        42: .agent/skill/licensing-verify/SKILL.md            |    30 +
+ 127  208:  127     :        43: apps/pos/src/App.tsx                              |   581 +-
+ 128  209:  128     :        44: apps/pos/src/services/posApi.ts                   |   257 +-
+ 129  210:  129     :        45: apps/pos/src-tauri/Cargo.lock                     |    89 +-
+ 130  211:  130     :        46: apps/pos/src-tauri/Cargo.toml                     |     2 +
+ 131  212:  131     :        47: ...rc-tauri/migrations/0010_b10_license_lease.sql |    17 +
+ 132  213:  132     :        48: apps/pos/src-tauri/src/lib.rs                     |  1054 +-
+ 133  214:  133     :        49: apps/pos/tests/b03.spec.ts                        |    30 +-
+ 134  215:  134     :        50: apps/pos/tests/b031.spec.ts                       |    26 +-
+ 135  216:  135     :        51: apps/pos/tests/b04.spec.ts                        |    36 +-
+ 136  217:  136     :        52: apps/pos/tests/b05.spec.ts                        |    52 +-
+ 137  218:  137     :        53: apps/pos/tests/b07.spec.ts                        |    73 +-
+ 138  219:  138     :        54: apps/pos/tests/b08.spec.ts                        |    81 +-
+ 139  220:  139     :        55: apps/pos/tests/b09.spec.ts                        |    33 +-
+ 140  221:  140     :        56: apps/pos/tests/b10.spec.ts                        |   362 +
+ 141  222:  141     :        57: apps/pos/tests/pos.spec.ts                        |    25 +-
+ 142  223:  142     :        58: 21 files changed, 18445 insertions(+), 357 deletions(-)
+ 143  224:  143     :        59: ```
+ 144  225:  144     :        60: 
+ 145  226:  145     :        61: ### recent log
+ 146  227:  146     :        62: ```text
+ 147  228:  147     :        63: lpskostm 135854002+or-gho@users.noreply.github.com 2026-12-24 19:27:37 61ae513c
+ 148  229:  148     :        64: (no description set)
+ 149  230:  149     :        65: lpnyxqkt 135854002+or-gho@users.noreply.github.com 2026-12-24 13:13:23 71b13039
+ 150  231:  150     :        66: feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+ 151  232:  151     :        67: nmntukvl 135854002+or-gho@users.noreply.github.com 2026-12-24 11:59:10 e533b623
+ 152  233:  152     :        68: (no description set)
+ 153  234:  153     :        69: knvzszrw 135854002+or-gho@users.noreply.github.com 2026-12-23 09:56:33 b0a2648e
+ 154  235:  154     :        70: feat(b-07b): customer creation, invoice prefix & store settings persistence (Audit R2 PASS)
+ 155  236:  155     :        71: ponxkozy 135854002+or-gho@users.noreply.github.com 2026-12-23 08:22:55 ecb28ec6
+ 156  237:  156     :        72: plan(b-07b): Goldfish R3 PASS + pramana verify, mark spec READY
+ 157  238:  157     :        73: ```
+ 158  239:  158     :        74: 
+ 159  240:  159     :        75: ### diff
+ 160  241:  160     :        76: ```````text
+ 161  242:  161     :        77: Modified regular file .agent/plan/INDEX.md:
+ 162  243:  162     :        78:    1    1: | b-09 | Billing Math, Khata Display & Invoice Numbering: #3 round-off paise input, #4 GST Option A Incl. CGST/SGST receipt labels, #6 khata readable invoice number (invoice_id+backfill+join), #7 FY-scoped `{PREFIX}/{YY}-{YY}/{SEQ}` AA01-ZZ99 numbering + prefix rule/preview | DONE | .agent/plan/b-09-spec.md | .agent/plan/b-09-goldfish.md | Goldfish R1 PASS (direct agy); human approve; @mimansa §5 factored; lint-spec PASS; audit R1 NEEDS FIXES (B1 packet timeout, B2 pos.spec paise, H2 stock-order, H3 share test) fixed; direct-agy audit R2 PASS (blocking 0, hygiene H1-H4); full just verify exit 0 (Playwright full 5-suite 125 passed/1 skipped + cargo 71 passed); DONE set by orchestrator |
+ 163  244:  163     :        79:         2: | b-10 | Companion Account & Play Store Licensing UI: Google Account = backup only (decoupled from licensing), Ed25519 key-only billing gate on /bill, 14-day offline lease + clock-rollback guard, 402/403 typed errors + neutral anti-steering UI, Free/Gated matrix, UI layout changes | IN_PROGRESS | .agent/plan/b-10-spec.md | .agent/plan/b-10-goldfish.md | Goldfish R6 PASS (direct agy); human approve; T2 Rust (81 cargo tests) + T3 TS + T4 App + T5 tests (163 + 65 passed) + TN all PASS; audit packet/audit pending |
+ 164  245:  164     :        80:    2    3: | b-08 | Pure UI & Layout Fixes: AccountDrawer accordions/header Drive badge, Checkout Customer Picker order, 58mm Receipt On-Khata badge/Credit-Khata/customer name, Theme (Stone/Y2K) ⊥ Color Mode (Light/Dark) decoupling, empty-Cart bottom padding, Inventory table width/nowrap (zero Rust/schema/PosApi) | DONE | .agent/plan/b-08-spec.md | .agent/plan/b-08-goldfish.md | Goldfish R2 PASS; @mimansa §5 factored; lint-spec PASS; TN PASS; audit R1 PASS (direct agy); full just verify exit 0 (180 Playwright incl b08/b07 + b03/b04/b05 collapse adaptations, 0 cargo fails); Done set by orchestrator |
+ 165  246:  165     :        81:    3    4: | b-07b | Backend Customer Creation (PosApi.addCustomer), Custom Invoice Prefix Persistence & Sequential Numbering, Full Store Settings Persistence | DONE | .agent/plan/b-07b-spec.md | .agent/plan/b-07b-goldfish.md | Goldfish R4 PASS; just verify exit 0 (180 Playwright, 62 cargo); Audit R2 PASS (agy, blocking: 0); hygiene H1-H4 logged in b-07b-audit.md |
+ 166  247:  166     :        82:    4    5: | b-07 | UI Polish, Custom SVG Icons, High-Contrast Theme Toggle (Y2K vs Stone) & Frontend UX Fixes | DONE | .agent/plan/b-07-spec.md | .agent/plan/b-07-goldfish.md | Worker verify PASS: `just check` exit 0; build+doctor 25/0/0; Playwright 170 passed/4 skipped (b07 29/1 skipped); D13 create-customer BLOCKED→b-07b (no PosApi.addCustomer) |
+ 167  248:  167     :        83:     ...
+ 168  249:  168     :        84: Added regular file .agent/plan/b-10-audit-packet.md:
+ 169  250:  169     :        85:         1: # Audit Packet: b-10
+ 170  251:  170     :        86:         2: Generated: deterministic build-audit-packet.py
+ 171  252:  171     :        87:         3: 
+ 172  253:  172     :        88:         4: ## VCS Status
+ 173  254:  173     :        89:         5: VCS: jj
+ 174  255:  174     :        90:         6: 
+ 175  256:  175     :        91:         7: ### status --short
+ 176  257:  176     :        92:         8: ```text
+ 177  258:  177     :        93:         9: Working copy changes:
+ 178  259:  178     :        94:        10: M .agent/plan/INDEX.md
+ 179  260:  179     :        95:        11: A .agent/plan/b-10-audit-packet.md
+ 180  261:  180     :        96:        12: A .agent/plan/b-10-goldfish.md
+ 181  262:  181     :        97:        13: A .agent/plan/b-10-scout.md
+ 182  263:  182     :        98:        14: A .agent/plan/b-10-spec.md
+ 183  264:  183     :        99:        15: A .agent/skill/licensing-verify/SKILL.md
+ 184  265:  184     :       100:        16: M apps/pos/src/App.tsx
+ 185  266:  185     :       101:        17: M apps/pos/src/services/posApi.ts
+ 186  267:  186     :       102:        18: M apps/pos/src-tauri/Cargo.lock
+ 187  268:  187     :       103:        19: M apps/pos/src-tauri/Cargo.toml
+ 188  269:  188     :       104:        20: A apps/pos/src-tauri/migrations/0010_b10_license_lease.sql
+ 189  270:  189     :       105:        21: M apps/pos/src-tauri/src/lib.rs
+ 190  271:  190     :       106:        22: M apps/pos/tests/b03.spec.ts
+ 191  272:  191     :       107:        23: M apps/pos/tests/b031.spec.ts
+ 192  273:  192     :       108:        24: M apps/pos/tests/b04.spec.ts
+ 193  274:  193     :       109:        25: M apps/pos/tests/b05.spec.ts
+ 194  275:  194     :       110:        26: M apps/pos/tests/b07.spec.ts
+ 195  276:  195     :       111:        27: M apps/pos/tests/b08.spec.ts
+ 196  277:  196     :       112:        28: M apps/pos/tests/b09.spec.ts
+ 197  278:  197     :       113:        29: A apps/pos/tests/b10.spec.ts
+ 198  279:  198     :       114:        30: M apps/pos/tests/pos.spec.ts
+ 199  280:  199     :       115:        31: Working copy  (@) : lpskostm cd62cb30 (no description set)
+ 200  281:  200     :       116:        32: Parent commit (@-): lpnyxqkt 71b13039 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+ 201  282:  201     :       117:        33: ```
+ 202  283:  202     :       118:        34: 
+ 203  284:  203     :       119:        35: ### diff --stat
+ 204  285:  204     :       120:        36: ```text
+ 205  286:  205     :       121:        37: .agent/plan/INDEX.md                              |     1 +
+ 206  287:  206     :       122:        38: .agent/plan/b-10-audit-packet.md                  | 15684 ++++++++++++++++++++++
+ 207  288:  207     :       123:        39: .agent/plan/b-10-goldfish.md                      |    16 +
+ 208  289:  208     :       124:        40: .agent/plan/b-10-scout.md                         |    72 +
+ 209  290:  209     :       125:        41: .agent/plan/b-10-spec.md                          |   281 +
+ 210  291:  210     :       126:        42: .agent/skill/licensing-verify/SKILL.md            |    30 +
+ 211  292:  211     :       127:        43: apps/pos/src/App.tsx                              |   581 +-
+ 212  293:  212     :       128:        44: apps/pos/src/services/posApi.ts                   |   257 +-
+ 213  294:  213     :       129:        45: apps/pos/src-tauri/Cargo.lock                     |    89 +-
+ 214  295:  214     :       130:        46: apps/pos/src-tauri/Cargo.toml                     |     2 +
+ 215  296:  215     :       131:        47: ...rc-tauri/migrations/0010_b10_license_lease.sql |    17 +
+ 216  297:  216     :       132:        48: apps/pos/src-tauri/src/lib.rs                     |  1054 +-
+ 217  298:  217     :       133:        49: apps/pos/tests/b03.spec.ts                        |    30 +-
+ 218  299:  218     :       134:        50: apps/pos/tests/b031.spec.ts                       |    26 +-
+ 219  300:  219     :       135:        51: apps/pos/tests/b04.spec.ts                        |    36 +-
+ 220  301:  220     :       136:        52: apps/pos/tests/b05.spec.ts                        |    52 +-
+ 221  302:  221     :       137:        53: apps/pos/tests/b07.spec.ts                        |    73 +-
+ 222  303:  222     :       138:        54: apps/pos/tests/b08.spec.ts                        |    81 +-
+ 223  304:  223     :       139:        55: apps/pos/tests/b09.spec.ts                        |    33 +-
+ 224  305:  224     :       140:        56: apps/pos/tests/b10.spec.ts                        |   362 +
+ 225  306:  225     :       141:        57: apps/pos/tests/pos.spec.ts                        |    25 +-
+ 226  307:  226     :       142:        58: 21 files changed, 18445 insertions(+), 357 deletions(-)
+ 227  308:  227     :       143:        59: ```
+ 228  309:  228     :       144:        60: 
+ 229  310:  229     :       145:        61: ### recent log
+ 230  311:  230     :       146:        62: ```text
+ 231  312:  231     :       147:        63: lpskostm 135854002+or-gho@users.noreply.github.com 2026-12-24 19:25:33 cd62cb30
+ 232  313:  232     :       148:        64: (no description set)
+ 233  314:  233     :       149:        65: lpnyxqkt 135854002+or-gho@users.noreply.github.com 2026-12-24 13:13:23 71b13039
+ 234  315:  234     :       150:        66: feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+ 235  316:  235     :       151:        67: nmntukvl 135854002+or-gho@users.noreply.github.com 2026-12-24 11:59:10 e533b623
+ 236  317:  236     :       152:        68: (no description set)
+ 237  318:  237     :       153:        69: knvzszrw 135854002+or-gho@users.noreply.github.com 2026-12-23 09:56:33 b0a2648e
+ 238  319:  238     :       154:        70: feat(b-07b): customer creation, invoice prefix & store settings persistence (Audit R2 PASS)
+ 239  320:  239     :       155:        71: ponxkozy 135854002+or-gho@users.noreply.github.com 2026-12-23 08:22:55 ecb28ec6
+ 240  321:  240     :       156:        72: plan(b-07b): Goldfish R3 PASS + pramana verify, mark spec READY
+ 241  322:  241     :       157:        73: ```
+ 242  323:  242     :       158:        74: 
+ 243  324:  243     :       159:        75: ### diff
+ 244  325:  244     :       160:        76: ``````text
+ 245  326:  245     :       161:        77: Modified regular file .agent/plan/INDEX.md:
+ 246  327:  246     :       162:        78:    1    1: | b-09 | Billing Math, Khata Display & Invoice Numbering: #3 round-off paise input, #4 GST Option A Incl. CGST/SGST receipt labels, #6 khata readable invoice number (invoice_id+backfill+join), #7 FY-scoped `{PREFIX}/{YY}-{YY}/{SEQ}` AA01-ZZ99 numbering + prefix rule/preview | DONE | .agent/plan/b-09-spec.md | .agent/plan/b-09-goldfish.md | Goldfish R1 PASS (direct agy); human approve; @mimansa §5 factored; lint-spec PASS; audit R1 NEEDS FIXES (B1 packet timeout, B2 pos.spec paise, H2 stock-order, H3 share test) fixed; direct-agy audit R2 PASS (blocking 0, hygiene H1-H4); full just verify exit 0 (Playwright full 5-suite 125 passed/1 skipped + cargo 71 passed); DONE set by orchestrator |
+ 247  328:  247     :       163:        79:         2: | b-10 | Companion Account & Play Store Licensing UI: Google Account = backup only (decoupled from licensing), Ed25519 key-only billing gate on /bill, 14-day offline lease + clock-rollback guard, 402/403 typed errors + neutral anti-steering UI, Free/Gated matrix, UI layout changes | IN_PROGRESS | .agent/plan/b-10-spec.md | .agent/plan/b-10-goldfish.md | Goldfish R6 PASS (direct agy); human approve; T2 Rust (81 cargo tests) + T3 TS + T4 App + T5 tests (163 + 65 passed) + TN all PASS; audit packet/audit pending |
+ 248  329:  248     :       164:        80:    2    3: | b-08 | Pure UI & Layout Fixes: AccountDrawer accordions/header Drive badge, Checkout Customer Picker order, 58mm Receipt On-Khata badge/Credit-Khata/customer name, Theme (Stone/Y2K) ⊥ Color Mode (Light/Dark) decoupling, empty-Cart bottom padding, Inventory table width/nowrap (zero Rust/schema/PosApi) | DONE | .agent/plan/b-08-spec.md | .agent/plan/b-08-goldfish.md | Goldfish R2 PASS; @mimansa §5 factored; lint-spec PASS; TN PASS; audit R1 PASS (direct agy); full just verify exit 0 (180 Playwright incl b08/b07 + b03/b04/b05 collapse adaptations, 0 cargo fails); Done set by orchestrator |
+ 249  330:  249     :       165:        81:    3    4: | b-07b | Backend Customer Creation (PosApi.addCustomer), Custom Invoice Prefix Persistence & Sequential Numbering, Full Store Settings Persistence | DONE | .agent/plan/b-07b-spec.md | .agent/plan/b-07b-goldfish.md | Goldfish R4 PASS; just verify exit 0 (180 Playwright, 62 cargo); Audit R2 PASS (agy, blocking: 0); hygiene H1-H4 logged in b-07b-audit.md |
+ 250  331:  250     :       166:        82:    4    5: | b-07 | UI Polish, Custom SVG Icons, High-Contrast Theme Toggle (Y2K vs Stone) & Frontend UX Fixes | DONE | .agent/plan/b-07-spec.md | .agent/plan/b-07-goldfish.md | Worker verify PASS: `just check` exit 0; build+doctor 25/0/0; Playwright 170 passed/4 skipped (b07 29/1 skipped); D13 create-customer BLOCKED→b-07b (no PosApi.addCustomer) |
+ 251  332:  251     :       167:        83:     ...
+ 252  333:  252     :       168:        84: Added regular file .agent/plan/b-10-audit-packet.md:
+ 253  334:  253     :       169:        85:         1: # Audit Packet: b-10
+ 254  335:  254     :       170:        86:         2: Generated: deterministic build-audit-packet.py
+ 255  336:  255     :       171:        87:         3: 
+ 256  337:  256     :       172:        88:         4: ## VCS Status
+ 257  338:  257     :       173:        89:         5: VCS: jj
+ 258  339:  258     :       174:        90:         6: 
+ 259  340:  259     :       175:        91:         7: ### status --short
+ 260  341:  260     :       176:        92:         8: ```text
+ 261  342:  261     :       177:        93:         9: Working copy changes:
+ 262  343:  262     :       178:        94:        10: M .agent/plan/INDEX.md
+ 263  344:  263     :       179:        95:        11: A .agent/plan/b-10-audit-packet.md
+ 264  345:  264     :       180:        96:        12: A .agent/plan/b-10-goldfish.md
+ 265  346:  265     :       181:        97:        13: A .agent/plan/b-10-scout.md
+ 266  347:  266     :       182:        98:        14: A .agent/plan/b-10-spec.md
+ 267  348:  267     :       183:        99:        15: A .agent/skill/licensing-verify/SKILL.md
+ 268  349:  268     :       184:       100:        16: M apps/pos/src/App.tsx
+ 269  350:  269     :       185:       101:        17: M apps/pos/src/services/posApi.ts
+ 270  351:  270     :       186:       102:        18: M apps/pos/src-tauri/Cargo.lock
+ 271  352:  271     :       187:       103:        19: M apps/pos/src-tauri/Cargo.toml
+ 272  353:  272     :       188:       104:        20: A apps/pos/src-tauri/migrations/0010_b10_license_lease.sql
+ 273  354:  273     :       189:       105:        21: M apps/pos/src-tauri/src/lib.rs
+ 274  355:  274     :       190:       106:        22: M apps/pos/tests/b03.spec.ts
+ 275  356:  275     :       191:       107:        23: M apps/pos/tests/b031.spec.ts
+ 276  357:  276     :       192:       108:        24: M apps/pos/tests/b04.spec.ts
+ 277  358:  277     :       193:       109:        25: M apps/pos/tests/b05.spec.ts
+ 278  359:  278     :       194:       110:        26: M apps/pos/tests/b07.spec.ts
+ 279  360:  279     :       195:       111:        27: M apps/pos/tests/b08.spec.ts
+ 280  361:  280     :       196:       112:        28: M apps/pos/tests/b09.spec.ts
+ 281  362:  281     :       197:       113:        29: A apps/pos/tests/b10.spec.ts
+ 282  363:  282     :       198:       114:        30: M apps/pos/tests/pos.spec.ts
+ 283  364:  283     :       199:       115:        31: Working copy  (@) : lpskostm 2790c98f (no description set)
+ 284  365:  284     :       200:       116:        32: Parent commit (@-): lpnyxqkt 71b13039 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+ 285  366:  285     :       201:       117:        33: ```
+ 286  367:  286     :       202:       118:        34: 
+ 287  368:  287     :       203:       119:        35: ### diff --stat
+ 288  369:  288     :       204:       120:        36: ```text
+ 289  370:  289     :       205:       121:        37: .agent/plan/INDEX.md                              |     1 +
+ 290  371:  290     :       206:       122:        38: .agent/plan/b-10-audit-packet.md                  | 15744 ++++++++++++++++++++++
+ 291  372:  291     :       207:       123:        39: .agent/plan/b-10-goldfish.md                      |    16 +
+ 292  373:  292     :       208:       124:        40: .agent/plan/b-10-scout.md                         |    72 +
+ 293  374:  293     :       209:       125:        41: .agent/plan/b-10-spec.md                          |   281 +
+ 294  375:  294     :       210:       126:        42: .agent/skill/licensing-verify/SKILL.md            |    30 +
+ 295  376:  295     :       211:       127:        43: apps/pos/src/App.tsx                              |   581 +-
+ 296  377:  296     :       212:       128:        44: apps/pos/src/services/posApi.ts                   |   257 +-
+ 297  378:  297     :       213:       129:        45: apps/pos/src-tauri/Cargo.lock                     |    89 +-
+ 298  379:  298     :       214:       130:        46: apps/pos/src-tauri/Cargo.toml                     |     2 +
+ 299  380:  299     :       215:       131:        47: ...rc-tauri/migrations/0010_b10_license_lease.sql |    17 +
+ 300  381:  300     :       216:       132:        48: apps/pos/src-tauri/src/lib.rs                     |  1054 +-
+ 301  382:  301     :       217:       133:        49: apps/pos/tests/b03.spec.ts                        |    30 +-
+ 302  383:  302     :       218:       134:        50: apps/pos/tests/b031.spec.ts                       |    26 +-
+ 303  384:  303     :       219:       135:        51: apps/pos/tests/b04.spec.ts                        |    36 +-
+ 304  385:  304     :       220:       136:        52: apps/pos/tests/b05.spec.ts                        |    52 +-
+ 305  386:  305     :       221:       137:        53: apps/pos/tests/b07.spec.ts                        |    73 +-
+ 306  387:  306     :       222:       138:        54: apps/pos/tests/b08.spec.ts                        |    81 +-
+ 307  388:  307     :       223:       139:        55: apps/pos/tests/b09.spec.ts                        |    33 +-
+ 308  389:  308     :       224:       140:        56: apps/pos/tests/b10.spec.ts                        |   362 +
+ 309  390:  309     :       225:       141:        57: apps/pos/tests/pos.spec.ts                        |    25 +-
+ 310  391:  310     :       226:       142:        58: 21 files changed, 18505 insertions(+), 357 deletions(-)
+ 311  392:  311     :       227:       143:        59: ```
+ 312  393:  312     :       228:       144:        60: 
+ 313  394:  313     :       229:       145:        61: ### recent log
+ 314  395:  314     :       230:       146:        62: ```text
+ 315  396:  315     :       231:       147:        63: lpskostm 135854002+or-gho@users.noreply.github.com 2026-12-24 19:23:22 2790c98f
+ 316  397:  316     :       232:       148:        64: (no description set)
+ 317  398:  317     :       233:       149:        65: lpnyxqkt 135854002+or-gho@users.noreply.github.com 2026-12-24 13:13:23 71b13039
+ 318  399:  318     :       234:       150:        66: feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+ 319  400:  319     :       235:       151:        67: nmntukvl 135854002+or-gho@users.noreply.github.com 2026-12-24 11:59:10 e533b623
+ 320  401:  320     :       236:       152:        68: (no description set)
+ 321  402:  321     :       237:       153:        69: knvzszrw 135854002+or-gho@users.noreply.github.com 2026-12-23 09:56:33 b0a2648e
+ 322  403:  322     :       238:       154:        70: feat(b-07b): customer creation, invoice prefix & store settings persistence (Audit R2 PASS)
+ 323  404:  323     :       239:       155:        71: ponxkozy 135854002+or-gho@users.noreply.github.com 2026-12-23 08:22:55 ecb28ec6
+ 324  405:  324     :       240:       156:        72: plan(b-07b): Goldfish R3 PASS + pramana verify, mark spec READY
+ 325  406:  325     :       241:       157:        73: ```
+ 326  407:  326     :       242:       158:        74: 
+ 327  408:  327     :       243:       159:        75: ### diff
+ 328  409:  328     :       244:       160:        76: `````text
+ 329  410:  329     :       245:       161:        77: Modified regular file .agent/plan/INDEX.md:
+ 330  411:  330     :       246:       162:        78:    1    1: | b-09 | Billing Math, Khata Display & Invoice Numbering: #3 round-off paise input, #4 GST Option A Incl. CGST/SGST receipt labels, #6 khata readable invoice number (invoice_id+backfill+join), #7 FY-scoped `{PREFIX}/{YY}-{YY}/{SEQ}` AA01-ZZ99 numbering + prefix rule/preview | DONE | .agent/plan/b-09-spec.md | .agent/plan/b-09-goldfish.md | Goldfish R1 PASS (direct agy); human approve; @mimansa §5 factored; lint-spec PASS; audit R1 NEEDS FIXES (B1 packet timeout, B2 pos.spec paise, H2 stock-order, H3 share test) fixed; direct-agy audit R2 PASS (blocking 0, hygiene H1-H4); full just verify exit 0 (Playwright full 5-suite 125 passed/1 skipped + cargo 71 passed); DONE set by orchestrator |
+ 331  412:  331     :       247:       163:        79:         2: | b-10 | Companion Account & Play Store Licensing UI: Google Account = backup only (decoupled from licensing), Ed25519 key-only billing gate on /bill, 14-day offline lease + clock-rollback guard, 402/403 typed errors + neutral anti-steering UI, Free/Gated matrix, UI layout changes | IN_PROGRESS | .agent/plan/b-10-spec.md | .agent/plan/b-10-goldfish.md | Goldfish R6 PASS (direct agy); human approve; T2 Rust (81 cargo tests) + T3 TS + T4 App + T5 tests (163 + 65 passed) + TN all PASS; audit packet/audit pending |
+ 332  413:  332     :       248:       164:        80:    2    3: | b-08 | Pure UI & Layout Fixes: AccountDrawer accordions/header Drive badge, Checkout Customer Picker order, 58mm Receipt On-Khata badge/Credit-Khata/customer name, Theme (Stone/Y2K) ⊥ Color Mode (Light/Dark) decoupling, empty-Cart bottom padding, Inventory table width/nowrap (zero Rust/schema/PosApi) | DONE | .agent/plan/b-08-spec.md | .agent/plan/b-08-goldfish.md | Goldfish R2 PASS; @mimansa §5 factored; lint-spec PASS; TN PASS; audit R1 PASS (direct agy); full just verify exit 0 (180 Playwright incl b08/b07 + b03/b04/b05 collapse adaptations, 0 cargo fails); Done set by orchestrator |
+ 333  414:  333     :       249:       165:        81:    3    4: | b-07b | Backend Customer Creation (PosApi.addCustomer), Custom Invoice Prefix Persistence & Sequential Numbering, Full Store Settings Persistence | DONE | .agent/plan/b-07b-spec.md | .agent/plan/b-07b-goldfish.md | Goldfish R4 PASS; just verify exit 0 (180 Playwright, 62 cargo); Audit R2 PASS (agy, blocking: 0); hygiene H1-H4 logged in b-07b-audit.md |
+ 334  415:  334     :       250:       166:        82:    4    5: | b-07 | UI Polish, Custom SVG Icons, High-Contrast Theme Toggle (Y2K vs Stone) & Frontend UX Fixes | DONE | .agent/plan/b-07-spec.md | .agent/plan/b-07-goldfish.md | Worker verify PASS: `just check` exit 0; build+doctor 25/0/0; Playwright 170 passed/4 skipped (b07 29/1 skipped); D13 create-customer BLOCKED→b-07b (no PosApi.addCustomer) |
+ 335  416:  335     :       251:       167:        83:     ...
+ 336  417:  336     :       252:       168:        84: Added regular file .agent/plan/b-10-audit-packet.md:
+ 337  418:  337     :       253:       169:        85:         1: # Audit Packet: b-10
+ 338  419:  338     :       254:       170:        86:         2: Generated: deterministic build-audit-packet.py
+ 339  420:  339     :       255:       171:        87:         3: 
+ 340  421:  340     :       256:       172:        88:         4: ## VCS Status
+ 341  422:  341     :       257:       173:        89:         5: VCS: jj
+ 342  423:  342     :       258:       174:        90:         6: 
+ 343  424:  343     :       259:       175:        91:         7: ### status --short
+ 344  425:  344     :       260:       176:        92:         8: ```text
+ 345  426:  345     :       261:       177:        93:         9: Working copy changes:
+ 346  427:  346     :       262:       178:        94:        10: M .agent/plan/INDEX.md
+ 347  428:  347     :       263:       179:        95:        11: A .agent/plan/b-10-goldfish.md
+ 348  429:  348     :       264:       180:        96:        12: A .agent/plan/b-10-scout.md
+ 349  430:  349     :       265:       181:        97:        13: A .agent/plan/b-10-spec.md
+ 350  431:  350     :       266:       182:        98:        14: A .agent/skill/licensing-verify/SKILL.md
+ 351  432:  351     :       267:       183:        99:        15: M apps/pos/src/App.tsx
+ 352  433:  352     :       268:       184:       100:        16: M apps/pos/src/services/posApi.ts
+ 353  434:  353     :       269:       185:       101:        17: M apps/pos/src-tauri/Cargo.lock
+ 354  435:  354     :       270:       186:       102:        18: M apps/pos/src-tauri/Cargo.toml
+ 355  436:  355     :       271:       187:       103:        19: A apps/pos/src-tauri/migrations/0010_b10_license_lease.sql
+ 356  437:  356     :       272:       188:       104:        20: M apps/pos/src-tauri/src/lib.rs
+ 357  438:  357     :       273:       189:       105:        21: M apps/pos/tests/b03.spec.ts
+ 358  439:  358     :       274:       190:       106:        22: M apps/pos/tests/b031.spec.ts
+ 359  440:  359     :       275:       191:       107:        23: M apps/pos/tests/b04.spec.ts
+ 360  441:  360     :       276:       192:       108:        24: M apps/pos/tests/b05.spec.ts
+ 361  442:  361     :       277:       193:       109:        25: M apps/pos/tests/b07.spec.ts
+ 362  443:  362     :       278:       194:       110:        26: M apps/pos/tests/b08.spec.ts
+ 363  444:  363     :       279:       195:       111:        27: M apps/pos/tests/b09.spec.ts
+ 364  445:  364     :       280:       196:       112:        28: A apps/pos/tests/b10.spec.ts
+ 365  446:  365     :       281:       197:       113:        29: M apps/pos/tests/pos.spec.ts
+ 366  447:  366     :       282:       198:       114:        30: Working copy  (@) : lpskostm bc5a2f52 (no description set)
+ 367  448:  367     :       283:       199:       115:        31: Parent commit (@-): lpnyxqkt 71b13039 feat(b-08+b-09): UI/layout fixes + billing math, khata invoice numbers & FY-scoped numbering
+ 368  449:  368     :       284:       200:       116:        32: ```
+ 369  450:  369     :       285:       201:       117:        33: 
+ 370  451:  370     :       286:       202:       118:        34: ### diff --stat
+ 371  452:  371     :       287:       203:       119:        35: ```text
+ 372  453:  372     :       288:       204:       120:        36: .agent/plan/INDEX.md                               |    1 +
+ 373  454:  373     :       289:       205:       121:        37: .agent/plan/b-10-goldfish.md                       |   16 +
+ 374  455:  374     :       290:       206:       122:        38: .agent/plan/b-10-scout.md                          |   72 +
+ 375  456:  375     :       291:       207:       123:        39: .agent/plan/b-10-spec.md                           |  281 +++++
+... [truncated 9686 lines]
+````````````
 
 ## .agent/plan/INDEX.md
 ```
@@ -729,7 +713,7 @@ Added regular file .agent/plan/b-10-audit-packet.md:
   55 |     depends_on: [T1_interface_lock, T2_impl_rust, T3_impl_posapi_ts, T4_impl_app]
   56 |     allowed_paths: ["apps/pos/tests/b10.spec.ts", "apps/pos/tests/b08.spec.ts", "apps/pos/tests/b09.spec.ts", "apps/pos/tests/b07.spec.ts", "apps/pos/tests/b05.spec.ts", "apps/pos/tests/pos.spec.ts", "apps/pos/tests/property.spec.ts", "apps/pos/tests/b03.spec.ts", "apps/pos/tests/b031.spec.ts", "apps/pos/tests/b04.spec.ts"]
   57 |     forbidden_paths: ["apps/pos/src/**", "apps/pos/src-tauri/**"]
-  58 |     verify: "bash -c 'cd apps/pos && VITE_POS_MODE=mock npx playwright test tests/b10.spec.ts'"
+  58 |     verify: "bash -c 'cd apps/pos && VITE_POS_MODE=mock npx playwright test tests/b09.spec.ts tests/b10.spec.ts'"
   59 |   - id: TN_integration_seam
   60 |     mode: shared
   61 |     priority: primary
@@ -947,7 +931,7 @@ Added regular file .agent/plan/b-10-audit-packet.md:
  273 | | T2_impl_rust | Rust backend: migration 0010 (license_keys, leases tables + FK license_keys(key_text)); Cargo.toml/Cargo.lock add `ed25519-dalek = "2"` + `base64 = "0.22"`; tauri.conf.json capabilities for Cloudflare refresh HTTP; lib.rs: LICENSE_PUBLIC_KEY [u8;32], license_check_core/license_verify_core/license_lease_core/license_refresh_core with `now: i64` seam, Ed25519 verify + signed-JSON decode `<b64url_json>.<b64url_sig>`, clock-rollback guard (`now < last_seen` → CLOCK_ROLLBACK), checkout gate integration, license_verify upserts license_keys+initial leases, cargo tests (signature round-trip, fixed-epoch boundary, exhaustion rollback, migration cap 10, legacy guard) | isolated | T1_interface_lock | ["apps/pos/src-tauri/src/lib.rs", "apps/pos/src-tauri/Cargo.toml", "apps/pos/src-tauri/tauri.conf.json", "apps/pos/src-tauri/migrations/0010_b10_license_lease.sql"] | `bash -c 'cd apps/pos/src-tauri && cargo test --lib'` |
  274 | | T3_impl_posapi_ts | TS API/mock layer: `licenseCheck()`/`licenseVerify()`/`licenseLease()`/`licenseRefresh()` PosApi methods, error codes license_expired/entitlement_required/clock_rollback, MockPosApi licenseKey/lease/licenseState + normalizeState, settings max_held_bills UI field (range 1–10, frontend-only, hardcoded 3 used by strip) | isolated | T1_interface_lock | ["apps/pos/src/services/posApi.ts"] | `bash -c 'cd apps/pos && npx tsc --noEmit'` |
  275 | | T4_impl_app | App UI: single top-bar Light↔Dark toggle (Stone/Y2K moved to Account→Settings), 4-tab bottom bar Bill/Stock/Khata/Acc, bill history collapsible drawer from Bill header, Account page flat rows + default-closed Account accordion (Drive Sync + Offline Backup), Insights overlap fix, Held Bills strip hardcoded MAX_HELD_BILLS=3 with Settings UI display-only 1–10 selector, pinned Search products + barcode composer, checkout `+ Add new customer` before Selector, inventory `26.25rem` clamp override >768px, `/bill` render-time gate + key-entry UI, neutral anti-steering copy | isolated | T1_interface_lock, T3_impl_posapi_ts | ["apps/pos/src/App.tsx"] | `bash -c 'cd apps/pos && npx tsc --noEmit'` |
- 276 | | T5_b10_tests | Playwright mock witnesses: new `tests/b10.spec.ts` for D1 (Google Drive without license), D2 (gate on /bill render), D3 (valid/tampered/expired key), D4 (clock-rollback boundary), D5 (typed errors 402/403 inline), D6 (neutral copy, zero prices/URLs/CTA), D7 (Free/Gated matrix), D8 (settings UI 1–10 selector), D9 (receipt Due/On Khata + Credit-Khata + Incl. CGST/SGST); minimal updates to existing tests b08/b09/b07/b05/pos/property | isolated | T1_interface_lock, T2_impl_rust, T3_impl_posapi_ts, T4_impl_app | ["apps/pos/tests/b10.spec.ts", "apps/pos/tests/b08.spec.ts", "apps/pos/tests/b09.spec.ts", "apps/pos/tests/b07.spec.ts", "apps/pos/tests/b05.spec.ts", "apps/pos/tests/pos.spec.ts", "apps/pos/tests/property.spec.ts", "apps/pos/tests/b03.spec.ts", "apps/pos/tests/b031.spec.ts", "apps/pos/tests/b04.spec.ts"] | `bash -c 'cd apps/pos && VITE_POS_MODE=mock npx playwright test tests/b10.spec.ts'` |
+ 276 | | T5_b10_tests | Playwright mock witnesses: new `tests/b10.spec.ts` for D1 (Google Drive without license), D2 (gate on /bill render), D3 (valid/tampered/expired key), D4 (clock-rollback boundary), D5 (typed errors 402/403 inline), D6 (neutral copy, zero prices/URLs/CTA), D7 (Free/Gated matrix), D8 (settings UI 1–10 selector), D9 (receipt Due/On Khata + Credit-Khata + Incl. CGST/SGST); minimal updates to existing tests b08/b09/b07/b05/pos/property | isolated | T1_interface_lock, T2_impl_rust, T3_impl_posapi_ts, T4_impl_app | ["apps/pos/tests/b10.spec.ts", "apps/pos/tests/b08.spec.ts", "apps/pos/tests/b09.spec.ts", "apps/pos/tests/b07.spec.ts", "apps/pos/tests/b05.spec.ts", "apps/pos/tests/pos.spec.ts", "apps/pos/tests/property.spec.ts", "apps/pos/tests/b03.spec.ts", "apps/pos/tests/b031.spec.ts", "apps/pos/tests/b04.spec.ts"] | `bash -c 'cd apps/pos && VITE_POS_MODE=mock npx playwright test tests/b09.spec.ts tests/b10.spec.ts'` |
  277 | | TN_integration_seam | Cross-slice seam (zero-write): `just check` + build/doctor + deterministic greps for schema 0010, error codes, helper names in Rust/TS, Round-off (paise), license key verify; full `just verify` run by orchestrator outside packet | shared | T1_interface_lock, T2_impl_rust, T3_impl_posapi_ts, T4_impl_app, T5_b10_tests | [] | `just check && cd apps/pos && npm run build && npx astryx doctor --built dist && cd ../.. && grep -q "license_keys" apps/pos/src-tauri/migrations/0010_b10_license_lease.sql && grep -q "leases" apps/pos/src-tauri/migrations/0010_b10_license_lease.sql && grep -q "LICENSE_PUBLIC_KEY" apps/pos/src-tauri/src/lib.rs && grep -q "license_check_core" apps/pos/src-tauri/src/lib.rs && grep -q "license_verify_core" apps/pos/src-tauri/src/lib.rs && grep -q "ed25519-dalek" apps/pos/src-tauri/Cargo.toml && grep -q "licenseCheck" apps/pos/src/services/posApi.ts && grep -q "licenseVerify" apps/pos/src/services/posApi.ts && grep -q "licenseLease" apps/pos/src/services/posApi.ts && grep -q "licenseRefresh" apps/pos/src/services/posApi.ts && grep -q "Round-off (paise)" apps/pos/src/App.tsx && grep -q "Incl. CGST" apps/pos/src/App.tsx && grep -q "MAX_HELD_BILLS" apps/pos/src/App.tsx` |
  278 | 
  279 | ---
@@ -1182,38 +1166,29 @@ Added regular file .agent/plan/b-10-audit-packet.md:
   69 | }
 ```
 
-## .agent/skill/licensing-verify/SKILL.md
+## .agent/plan/b-10-audit.md
 ```
-   1 | ---
-   2 | name: licensing-verify
-   3 | description: Concrete verification playbook for b-10 license key/lease: Ed25519 signature verification, monotonic/clock-rollback guard, 402/403 typed errors, neutral anti-steering UI.
-   4 | ---
-   5 | 
-   6 | # License-Verify — b-10 Licensing Gate
-   7 | 
-   8 | ## Scope, Freshness & Budget
-   9 | - **Applies To:** `apps/pos/src-tauri/src/lib.rs`, `apps/pos/src-tauri/migrations/0010_b10_license_lease.sql`, `apps/pos/src/services/posApi.ts`, `apps/pos/src/App.tsx`, `apps/pos/tests/b10.spec.ts`
-  10 | - **Invalidate When:** migration 0010, Ed25519 public key, license/lease table schema, license error codes, or /bill gate logic change
-  11 | - **Run Command:** `bash -c 'cd apps/pos/src-tauri && cargo test --lib && cd .. && VITE_POS_MODE=mock npx playwright test tests/b10.spec.ts'`
-  12 | - **Budget Cap:** deterministic cases only; timeout 300s — halt with VERIFIER_TIMEOUT if exceeded
-  13 | - **Determinism & Isolation:** in-memory/temp SQLite per test; fixed Ed25519 key pair; fixed epochs (clock-backward → CLOCK_ROLLBACK, forward → valid); no shared state
+   1 | # Audit Receipt: b-10
+   2 | Verdict: NEEDS FIXES
+   3 | Round: 2
+   4 | 
+   5 | ## Blocking Findings (Must Fix)
+   6 | - B5 [Check #2]: `b-10-spec.md:115` D9 still cites Enforced By "Playwright receipt test; b-09 receipt test still passes", but the rebuilt packet's Verification Commands contain no raw `exit=0` run of `apps/pos/tests/b09.spec.ts:87-94` (T5 runs only `tests/b10.spec.ts`; b10's D9 receipt test at `b10.spec.ts:346-362` does pass exit=0). The b-09 regression claim remains unproven in the packet. -> Fix: package a raw legacy b09 receipt run (or add b09 to the packet verify commands) OR update the D9 Enforced By citation to the raw b10 D9 receipt evidence.
+   7 | - B6 [Check #1/#2/#4]: `apps/pos/src/services/posApi.ts:2036-2038` (and `:2070`) store `lease.last_seen` via `new Date(nowMs).toISOString()` (`.sssZ`), while `parseIsoUtcMs` at `:1152-1153` requires exact seconds `Z`; the guard at `:2026-2027` / `:2087-2088` therefore parses stored ms timestamps as `null` and skips the rollback check after any valid check/verify/lease. Violates spec D4 verbatim: "Monotonic/clock-rollback guard (`CLOCK_ROLLBACK`): lease stores `last_seen`; rejects if system clock moves backward from last_seen" and §4.2 "`last_seen` | >= stored `last_seen` (monotonic) | now | `CLOCK_ROLLBACK`". -> Fix: normalize `last_seen` to seconds ISO (or accept fractional seconds in `parseIsoUtcMs`) and pin a fixed-epoch test that advances a real valid check then verifies rollback is rejected.
+   8 | 
+   9 | ## Hygiene Findings (Logged Follow-Up)
+  10 | - H1 [Check #3/design]: `apps/pos/tests/b10.spec.ts:37-40` "tampered" key is malformed base64url and `parseMockLicenseKey` (`posApi.ts:1164-1184`) is structural only; cryptographic tamper proof rests on cargo `b10_ed25519_roundtrip_and_compiled_key_verifies_fixture` / `b10_verify_tampered_and_bound_errors_write_zero_rows`. Label the mock witness structural or add a verifier seam.
+  11 | - H2 [design]: `apps/pos/src/App.tsx:986-1016` expired/rollback gate offers only "Retry license check", with no key-entry path for a renewed key. Add re-activation input on the expired notice.
+  12 | - H3 [Check #4]: Spec §3.4 lists deleted key under LICENSE_EXPIRED while §4.3 maps no row to ENTITLEMENT_REQUIRED; no explicit deleted-key typed-error test (credit_khata-without-license is now covered by B2 at `b10.spec.ts:475-482`). Clarify mapping and pin deleted-key case.
+  13 | - H4 [design]: Optional `licenseRefresh` has no raw Rust/TN evidence; `MockPosApi.licenseRefresh` (`posApi.ts:2105-2106`) delegates to `licenseVerify`, so network-error/cached-lease fallback is unexercised. Add fallback test or mark deferred.
   14 | 
-  15 | ## Required Verification Pattern (Rung 3 — Real-Boundary Integration Harness)
-  16 | 1. **Failing-Check First:** write each boundary test first; confirm it fails pre-b-10 before implementing.
-  17 | 2. **Fixture & Harness Setup:** ephemeral sqlx `:memory:` pool + migration 0010; fixed Ed25519 keypair fixture; Playwright mock clears localStorage per test.
-  18 | 3. **Mandatory Invariants, Weak Properties & Absences:**
-  19 |    - **Strong Invariant (verify):** valid signed license → `valid` status, bill creation allowed; tampered key → `invalid_amount` "Invalid license key signature", 0 rows written.
-  20 |    - **Strong Invariant (lease):** monotonic `last_seen` enforced; clock backward → `CLOCK_ROLLBACK`, bill blocked; `now >= expires_at` → `LICENSE_EXPIRED`; missing key → `ENTITLEMENT_REQUIRED`.
-  21 |    - **Weak Properties:** never panics on malformed key; `license_check` on empty DB returns `ENTITLEMENT_REQUIRED`; compiled-in public key verifies known-good fixture.
-  22 |    - **Absences & Bounds:** key >1024 chars rejected; `expires_at` ≤ `issued_at` rejected; lease >14 days rejected; `LICENSE_EXPIRED`/`ENTITLEMENT_REQUIRED`/`CLOCK_ROLLBACK` exact codes; neutral copy contains ZERO prices/URLs/CTA; History/Stock/Khata/Drive/Offline Backup open without license.
-  23 |    - **Anti-mock lock:** never mock SQLite constraints, signature verification, or clock comparison — a mock of the invariant proves nothing.
-  24 | 
-  25 | ## Hard Anti-Cheating Locks (Five Trust Laws)
-  26 | 1. **Atomicity of Check:** one invariant per harness function; never bundle unrelated assertions.
-  27 | 2. **No Unestablished Premises:** do not mock Ed25519 verification, SQLite UNIQUE/CHECK, or monotonic clock.
-  28 | 3. **Detached Oracles:** `tests/b10.spec.ts` is forbidden to T2–T4 (only T5 edits tests); Workers may not loosen assertions, shrink ranges, or add skip/xfail without approved Decision + pinned counterexample seed.
-  29 | 4. **Live Counterexample Halting:** failing seed/trace pinned as permanent regression test; on timeout halt `VERIFIER_TIMEOUT` — never shrink bounds.
-  30 | 5. **Freshness & Scope Expiry:** this skill is b-10 domain-specific; stale if license schema/codes change. ≤15 rules.
+  15 | ## Verification Evidence Summary
+  16 | - Spec vs. Impl Drift: 2 contract/evidence gaps (B5, B6); Round 1 B1–B4 verified resolved in rebuilt packet.
+  17 | - Round 1 B1–B4: B1 TauriPosApi localStorage persist/read default 3, 1..=10, no DB field in `fromNewStoreSettings` (`posApi.ts:746-773,471-492`); B2 Mock checkout fail-closed gate before mutation (`posApi.ts:1389-1396`); B3 bounds 0/1/10/11 Mock+Tauri; B4 fixed-epoch TS tests (`b10.spec.ts:364-551`), all exit=0.
+  18 | - Locked Decisions Enforced: 8/9 raw exit=0 (D9 b10 D9 receipt test exit=0, but cited b-09 regression raw run absent — B5).
+  19 | - Test-Hygiene Linter: PASS (manual; no linter configured — no shadowed dups, empty passes, or test sleeps). Fixture edits b03/b031/b05/b07/b09/bridge/property only add valid-license seeding/localStorage stub (+ expected maxHeldBills); zero assertions weakened/deleted.
+  20 | - Property Tests: N/A (no new property tests; existing fast-check numRuns, no fixed seeds; no property runner configured per AGENTS.md).
+  21 | - Integration Harnesses: T2 `cargo test --lib` exit=0 (81 passed, incl. b10 Ed25519/epoch/migration/checkout-gate tests); T5 `tests/b10.spec.ts` exit=0 (30 passed); T1/T3/T4/TN exit=0 (build/doctor 25/0/0; `just check` exit=0). `lib.rs` skipped by 200KB cap — verified via T2 cargo output + TN greps exit=0.
 ```
 
 ## apps/pos/src-tauri/Cargo.lock
@@ -9835,2060 +9810,2097 @@ Added regular file .agent/plan/b-10-audit-packet.md:
   30 | export const ENTITLEMENT_REQUIRED = 'ENTITLEMENT_REQUIRED';
   31 | export const CLOCK_ROLLBACK = 'CLOCK_ROLLBACK';
   32 | export const LICENSE_GRACE_DAYS = 14;
-  33 | 
-  34 | export interface PosApiError { readonly code: PosApiErrorCode; readonly message: string; }
-  35 | 
-  36 | export interface Product {
-  37 |   id: string; name: string; sku: string; unit: Unit;
-  38 |   unitPricePaise: number; mrpPaise: number; gstRateBps: 0|500|1200|1800|2800;
-  39 |   stockQty: number; lowThreshold: number; costPaise: number;
-  40 |   imagePath: string | null;
-  41 |   barcode: string | null;
-  42 | }
-  43 | export interface CartItem {
-  44 |   productId: string; qty: number; unitPricePaise: number;
-  45 |   batchId: string | null;
-  46 |   costPricePaise: number | null;
-  47 | }
-  48 | 
-  49 | export type PrinterDeviceType = 'bluetooth' | 'usb';
-  50 | export type PrinterType = 'none' | 'bluetooth' | 'usb';
-  51 | export type PaperWidth = 58 | 80;
-  52 | 
-  53 | export interface PrinterInfo {
-  54 |   readonly id: string;
-  55 |   readonly name: string;
-  56 |   readonly type: PrinterDeviceType;
-  57 |   readonly address: string;
-  58 |   readonly paperWidth: PaperWidth;
-  59 | }
-  60 | 
-  61 | export interface StoreSettingsHardware {
-  62 |   readonly printerType: PrinterType;
-  63 |   readonly printerName: string;
-  64 |   readonly printerAddress: string;
-  65 |   readonly paperWidth: PaperWidth;
-  66 |   readonly autoPrint: boolean;
-  67 | }
-  68 | 
-  69 | export interface PrintResult {
-  70 |   readonly success: boolean;
-  71 |   readonly message?: string;
-  72 | }
-  73 | 
-  74 | export type RoundOffMode = 'customer' | 'shop' | 'off';
-  75 | 
-  76 | export interface StoreSettings {
-  77 |   readonly id: string;
-  78 |   readonly shopName: string;
-  79 |   readonly upiId: string | null;
-  80 |   readonly phone: string | null;
-  81 |   readonly address: string | null;
-  82 |   readonly gstin: string | null;
-  83 |   readonly updatedAt: string;
-  84 |   readonly invoicePrefix: string;
-  85 |   readonly hardware: StoreSettingsHardware;
-  86 |   readonly roundOffMode: RoundOffMode;
-  87 |   readonly round_off_mode?: RoundOffMode;
-  88 |   readonly googleEmail: string | null;
-  89 |   readonly googleRefreshToken: string | null;
-  90 |   readonly googleClientId: string | null;
-  91 |   readonly lastDriveBackupAt: string | null;
-  92 |   readonly lastDriveBackupSizeBytes: number | null;
-  93 |   readonly maxHeldBills?: number;
-  94 |   readonly max_held_bills?: number;
-  95 | }
-  96 | 
-  97 | export interface BackupArtifact {
-  98 |   readonly path: string; readonly file_name: string; readonly fileName: string;
-  99 |   readonly size_bytes: number; readonly sizeBytes: number;
- 100 |   readonly sha256: string; readonly created_at: string; readonly createdAt: string;
- 101 | }
- 102 | export interface BackupPreview {
- 103 |   readonly valid: boolean; readonly magic_ok: boolean; readonly magicOk: boolean;
- 104 |   readonly sha256_ok: boolean; readonly sha256Ok: boolean;
- 105 |   readonly invoice_count: number; readonly invoiceCount: number;
- 106 |   readonly product_count: number; readonly productCount: number;
- 107 |   readonly shop_name: string | null; readonly shopName: string | null;
- 108 | }
- 109 | export interface RestoreResult {
- 110 |   readonly restored: boolean; readonly invoice_count: number; readonly invoiceCount: number;
- 111 |   readonly product_count: number; readonly productCount: number;
- 112 |   readonly settings_restored: boolean; readonly settingsRestored: boolean;
- 113 | }
- 114 | export interface ReportArtifact {
- 115 |   readonly path: string; readonly file_name: string; readonly fileName: string;
- 116 |   readonly mime_type: string; readonly mimeType: string;
- 117 |   readonly record_count: number; readonly recordCount: number;
- 118 | }
- 119 | export interface GoogleDriveStatus {
- 120 |   readonly connected: boolean; readonly email: string | null;
- 121 |   readonly last_backup_at: string | null; readonly lastBackupAt: string | null;
- 122 |   readonly last_backup_size_bytes: number | null; readonly lastBackupSizeBytes: number | null;
- 123 | }
- 124 | export interface GoogleDriveBackupInfo {
- 125 |   readonly file_id: string; readonly fileId: string;
- 126 |   readonly file_name: string; readonly fileName: string;
- 127 |   readonly size_bytes: number; readonly sizeBytes: number;
- 128 |   readonly created_at: string; readonly createdAt: string;
- 129 | }
- 130 | export interface InsightsReport {
- 131 |   items: StockInsight[];
- 132 |   expected_revenue_paise: number; expectedRevenuePaise?: number;
- 133 |   collected_revenue_paise: number; collectedRevenuePaise?: number;
- 134 |   total_discount_paise: number; totalDiscountPaise?: number;
- 135 |   discount_rate_bps: number; discountRateBps?: number;
- 136 |   net_margin_after_discount_paise: number; netMarginAfterDiscountPaise?: number;
- 137 | }
- 138 | export interface CheckoutInput {
- 139 |   paymentMode: Invoice['paymentMode'];
- 140 |   discountPaise?: number;
- 141 |   roundOffPaise?: number;
- 142 |   roundOffMode?: RoundOffMode;
- 143 |   customerId?: string;
- 144 | }
- 145 | export type UpdateStoreSettingsInput = {
- 146 |   shopName?: string; upiId?: string | null; phone?: string | null;
- 147 |   address?: string | null; gstin?: string | null; invoicePrefix?: string;
- 148 |   hardware?: Partial<StoreSettingsHardware>;
- 149 |   roundOffMode?: RoundOffMode;
- 150 |   maxHeldBills?: number;
- 151 |   max_held_bills?: number;
- 152 |   googleEmail?: string | null;
- 153 |   googleRefreshToken?: string | null;
- 154 |   googleClientId?: string | null;
- 155 |   clearPrinter?: boolean;
- 156 |   clearGoogleAccount?: boolean;
- 157 | };
- 158 | 
- 159 | export interface ProductBatch {
- 160 |   readonly id: string;
- 161 |   readonly productId: string;
- 162 |   readonly batchCode: string;
- 163 |   readonly costPricePaise: number;
- 164 |   readonly qtyReceived: number;
- 165 |   readonly qtyRemaining: number;
- 166 |   readonly expiryDate: string | null;
- 167 |   readonly createdAt: string;
- 168 | }
- 169 | 
- 170 | export type ScanResolution =
- 171 |   | { type: 'batch'; productId: string; productName: string; sku: string; batchId: string; batchCode: string }
- 172 |   | { type: 'product'; productId: string; productName: string; sku: string; batchId: null; batchCode: null }
- 173 |   | { type: 'variant'; products: readonly ScanVariantItem[] }
- 174 |   | { type: 'not_found'; code: string };
- 175 | 
- 176 | export interface ScanVariantItem {
- 177 |   readonly productId: string;
- 178 |   readonly productName: string;
- 179 |   readonly sku: string;
- 180 |   readonly stockQty: number;
- 181 |   readonly unitPricePaise: number;
- 182 |   readonly unit: string;
- 183 | }
- 184 | 
- 185 | export interface ImportProduct {
- 186 |   readonly name: string;
- 187 |   readonly sellingPriceRupees: number;
- 188 |   readonly costPriceRupees: number;
- 189 |   readonly stockQty: number;
- 190 |   readonly unit: Unit;
- 191 |   readonly gstRatePercent: 0 | 5 | 12 | 18 | 28;
- 192 |   readonly barcode: string | null;
- 193 | }
- 194 | 
- 195 | export interface ImportRowResult {
- 196 |   readonly index: number;
- 197 |   readonly valid: boolean;
- 198 |   readonly product: ImportProduct | null;
- 199 |   readonly error: string | null;
- 200 | }
- 201 | 
- 202 | export interface ImportResult {
- 203 |   readonly imported: number;
- 204 |   readonly errors: ImportRowResult[];
- 205 | }
- 206 | export interface HeldBill { id: string; label: string; items: CartItem[]; createdAt: string; customerId?: string; }
- 207 | export interface Customer { id: string; name: string; phone: string; creditBalancePaise: number; }
- 208 | export interface NewCustomer { name: string; phone?: string; }
- 209 | export interface KhataEntry { id: string; customerId: string; amountPaise: number; kind: 'charge'|'payment'; note: string; createdAt: string; }
- 210 | export interface Invoice {
- 211 |   id: string; invoiceNo: string; items: CartItem[]; subtotalPaise: number; gstPaise: number; cgstPaise: number; sgstPaise: number;
- 212 |   totalPaise: number; roundOffPaise: number; discountPaise: number;
- 213 |   paymentMode: 'cash'|'upi'|'credit_khata'; customerId?: string; createdAt: string;
- 214 | }
- 215 | export interface StockInsight { productId: string; revenuePaise: number; grossMarginPaise: number; daysLeft: number | null; lastSoldAt?: string; }
- 216 | 
- 217 | export interface Supplier {
- 218 |   id: string; name: string; phone: string | null; gstin: string | null;
- 219 |   creditBalancePaise: number; updatedAt: string; deviceId: string;
- 220 | }
- 221 | export interface NewSupplier {
- 222 |   name: string; phone?: string | null; gstin?: string | null;
- 223 | }
- 224 | export interface SupplierDuesEntry {
- 225 |   id: string; supplierId: string; amountPaise: number;
- 226 |   kind: 'charge' | 'payment'; note: string; createdAt: string;
- 227 | }
- 228 | export interface NewPurchaseOrderItem {
- 229 |   productId: string; batchId?: string | null; qty: number;
- 230 |   costPricePaise: number; gstRateBps: 0 | 500 | 1200 | 1800 | 2800;
- 231 | }
- 232 | export interface NewPurchaseOrder {
- 233 |   supplierId: string; idempotencyKey?: string | null;
- 234 |   items: NewPurchaseOrderItem[];
- 235 | }
- 236 | export interface PurchaseOrder {
- 237 |   id: string; supplierId: string; subtotalPaise: number; gstPaise: number;
- 238 |   totalPaise: number; idempotencyKey: string | null; createdAt: string;
- 239 | }
- 240 | export interface NewDebitNoteItem {
- 241 |   productId: string; batchId: string; qty: number;
- 242 |   costPricePaise: number; gstRateBps: 0 | 500 | 1200 | 1800 | 2800;
- 243 | }
- 244 | export interface NewDebitNote {
- 245 |   supplierId: string; purchaseOrderId?: string | null;
- 246 |   idempotencyKey?: string | null; items: NewDebitNoteItem[];
- 247 | }
- 248 | export interface DebitNote {
- 249 |   id: string; supplierId: string; purchaseOrderId: string | null;
- 250 |   subtotalPaise: number; gstPaise: number; totalPaise: number;
- 251 |   idempotencyKey: string | null; createdAt: string;
- 252 | }
- 253 | 
- 254 | export const MAX_HELD_BILLS = 3;
- 255 | export const MAX_CART_ITEMS = 200;
- 256 | export const MAX_PRODUCTS = 10000;
- 257 | export const MAX_CUSTOMERS = 10000;
- 258 | export const MAX_INVOICES = 1000;
- 259 | export const MAX_BATCHES_PER_PRODUCT = 100;
- 260 | export const MAX_SUPPLIER_QTY = 1000000;
- 261 | export const MAX_SUPPLIER_ITEMS = 500;
- 262 | export const MAX_IDEMPOTENCY_KEY_LEN = 128;
- 263 | export const MAX_IMPORT_ROWS = 1000;
- 264 | export const MAX_IMAGE_SIZE_BYTES = 5242880;
- 265 | export const MAX_BACKUP_ARCHIVE_BYTES = 52428800;
- 266 | export const MAX_BACKUP_DECOMPRESSED_BYTES = 134217728;
- 267 | export const MAX_INVOICE_SEQ_PER_FY = 66924;
- 268 | export const IST_OFFSET_MS = 19_800_000;
- 269 | export const GST_RATES_BPS: readonly number[] = [0, 500, 1200, 1800, 2800];
- 270 | 
- 271 | export function lineGrossPaise(item: CartItem): number {
- 272 |   return Math.round(item.unitPricePaise * item.qty);
- 273 | }
- 274 | export function lineGstPaiseFor(grossPaise: number, gstRateBps: number): number {
- 275 |   return Math.round((grossPaise * gstRateBps) / (10000 + gstRateBps));
- 276 | }
- 277 | 
- 278 | // Canonical SKU rule (spec §3.4), shared TS + Rust:
- 279 | // `<INITIALS><PACK>-<SEQ:04>`; pack regex `(\d+(?:\.\d+)?)\s*(kg|k|gm|g|ml|ltr|l|pcs|pc|pack)\b`.
- 280 | export function generateSku(name: string, seq: number): string {
- 281 |   const units: Array<[string, string]> = [
- 282 |     ['pack', 'P'], ['pcs', 'P'], ['ltr', 'L'], ['kg', 'K'], ['gm', 'G'], ['ml', 'L'], ['pc', 'P'], ['k', 'K'], ['g', 'G'], ['l', 'L'],
- 283 |   ];
- 284 |   let pack = '';
- 285 |   let remainder = name;
- 286 |   const m = name.match(/(\d+(?:\.\d+)?)\s*(kg|k|gm|g|ml|ltr|l|pcs|pc|pack)\b/i);
- 287 |   if (m && m.index !== undefined) {
- 288 |     const unitLower = m[2].toLowerCase();
- 289 |     const norm = units.find(([u]) => u === unitLower)?.[1] ?? '';
- 290 |     let num = m[1];
- 291 |     if (num.includes('.')) {
- 292 |       num = num.replace(/0+$/, '').replace(/\.$/, '');
- 293 |       if (num === '') num = '0';
- 294 |     }
- 295 |     pack = `${num}${norm}`;
- 296 |     remainder = name.slice(0, m.index) + name.slice(m.index + m[0].length);
- 297 |   }
- 298 |   const words = remainder
- 299 |     .split(/[\s-]+/)
- 300 |     .map((tok) => tok.replace(/[^A-Za-z]/g, ''))
- 301 |     .filter((w) => w.length > 0);
- 302 |   let initials: string;
- 303 |   if (words.length === 0) initials = 'HK';
- 304 |   else if (words.length === 1) initials = words[0].slice(0, 3).toUpperCase();
- 305 |   else initials = words.slice(0, 3).map((w) => w[0].toUpperCase()).join('');
- 306 |   return `${initials}${pack}-${String(seq).padStart(4, '0')}`;
- 307 | }
- 308 | 
- 309 | export function generateBatchCode(sku: string, batchNum: number): string {
- 310 |   return `${sku}-B${String(batchNum).padStart(2, '0')}`;
- 311 | }
- 312 | 
- 313 | // --- b-09: FY-scoped invoice numbering helpers (locked §3.2) ---
- 314 | 
- 315 | export function normalizeStoredInvoicePrefix(raw: string | undefined): string {
- 316 |   const t = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
- 317 |   const alnum = t.replace(/[^A-Z0-9]/g, '');
- 318 |   const sliced = alnum.slice(0, 5);
- 319 |   return sliced === '' ? 'INV' : sliced;
- 320 | }
- 321 | 
- 322 | export function parseInvoicePrefix(raw: string | undefined): string | null {
- 323 |   const t = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
- 324 |   if (t === '') return 'INV';
- 325 |   if (!/^[A-Z0-9]{1,5}$/.test(t)) return null;
- 326 |   return t;
- 327 | }
- 328 | 
- 329 | export function fyScopeKeyFromUtcMs(utcMs: number): string {
- 330 |   const istMs = utcMs + IST_OFFSET_MS;
- 331 |   const d = new Date(istMs);
- 332 |   const year = d.getUTCFullYear();
- 333 |   const month = d.getUTCMonth(); // 0 = Jan ... 3 = Apr
- 334 |   const fyStart = month >= 3 ? year : year - 1; // FY starts April
- 335 |   return `${String(fyStart % 100).padStart(2, '0')}-${String((fyStart + 1) % 100).padStart(2, '0')}`;
- 336 | }
- 337 | 
- 338 | export function sequenceCode(seq: number): string {
- 339 |   const n = seq - 1;
- 340 |   const num = (n % 99) + 1;
- 341 |   const pair = Math.floor(n / 99);
- 342 |   const c1 = String.fromCharCode('A'.charCodeAt(0) + Math.floor(pair / 26));
- 343 |   const c2 = String.fromCharCode('A'.charCodeAt(0) + (pair % 26));
- 344 |   return `${c1}${c2}${String(num).padStart(2, '0')}`;
- 345 | }
- 346 | 
- 347 | export function formatInvoiceNo(prefix: string, fyKey: string, seq: number): string {
- 348 |   return `${prefix}/${fyKey}/${sequenceCode(seq)}`;
- 349 | }
- 350 | 
- 351 | export interface PosApi {
- 352 |   listProducts(): Promise<Result<Product[]>>;
- 353 |   addProduct(p: Omit<Product,'id'>): Promise<Result<Product>>;
- 354 |   updateProduct(id: string, patch: Partial<Product>): Promise<Result<Product>>;
- 355 |   getProduct(id: string): Promise<Result<Product | null>>;
- 356 |   stockIn(productId: string, qty: number): Promise<Result<Product>>;
- 357 |   listCustomers(): Promise<Result<Customer[]>>;
- 358 |   addCustomer(input: NewCustomer): Promise<Result<Customer>>;
- 359 |   recordPayment(customerId: string, amountPaise: number, note?: string): Promise<Result<KhataEntry>>;
- 360 |   listKhata(customerId: string): Promise<Result<KhataEntry[]>>;
- 361 |   listCart(): Promise<Result<CartItem[]>>;
- 362 |   addToCart(productId: string, qty: number, batchId?: string | null): Promise<Result<CartItem[]>>;
- 363 |   updateCartItem(productId: string, qty: number): Promise<Result<CartItem[]>>;
- 364 |   removeCartItem(productId: string): Promise<Result<CartItem[]>>;
- 365 |   clearCart(): Promise<Result<void>>;
- 366 |   listHeldBills(): Promise<Result<HeldBill[]>>;
- 367 |   holdBill(label: string, customerId?: string): Promise<Result<HeldBill>>;
- 368 |   recallHeldBill(id: string): Promise<Result<HeldBill>>;
- 369 |   deleteHeldBill(id: string): Promise<Result<void>>;
- 370 |   checkout(input: CheckoutInput): Promise<Result<Invoice>>;
- 371 |   listInvoices(): Promise<Result<Invoice[]>>;
- 372 |   getInvoice(id: string): Promise<Result<Invoice>>;
- 373 |   exportBackupFile(destDir?: string): Promise<Result<BackupArtifact>>;
- 374 |   previewBackupFile(archivePath: string): Promise<Result<BackupPreview>>;
- 375 |   restoreBackupFile(archivePath: string): Promise<Result<RestoreResult>>;
- 376 |   exportGstReportCsv(yearMonth: string, destDir?: string): Promise<Result<ReportArtifact>>;
- 377 |   exportKhataStatementCsv(customerId?: string, destDir?: string): Promise<Result<ReportArtifact>>;
- 378 |   googleDriveConnect(clientId: string): Promise<Result<GoogleDriveStatus>>;
- 379 |   googleDriveCompleteCode(code: string, clientId?: string, codeVerifier?: string, redirectUri?: string): Promise<Result<GoogleDriveStatus>>;
- 380 |   googleDriveDisconnect(): Promise<Result<void>>;
- 381 |   googleDriveBackupNow(cacheDir?: string): Promise<Result<GoogleDriveBackupInfo>>;
- 382 |   googleDriveListBackups(): Promise<Result<readonly GoogleDriveBackupInfo[]>>;
- 383 |   googleDriveRestore(fileId: string, cacheDir?: string): Promise<Result<RestoreResult>>;
- 384 |   getInsightsSummary(): Promise<Result<InsightsReport>>;
- 385 |   listInsights(): Promise<Result<StockInsight[]>>;
- 386 |   getStoreSettings(): Promise<Result<StoreSettings>>;
- 387 |   updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>>;
- 388 |   bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>>;
- 389 |   saveProductImage(productId: string, base64Webp: string): Promise<Result<string>>;
- 390 |   listProductBatches(productId: string): Promise<Result<ProductBatch[]>>;
- 391 |   resolveScanCode(code: string): Promise<Result<ScanResolution>>;
- 392 |   listPrinters(): Promise<Result<readonly PrinterInfo[]>>;
- 393 |   printReceipt(invoiceId: string): Promise<Result<PrintResult>>;
- 394 |   printTestReceipt(): Promise<Result<PrintResult>>;
- 395 |   listSuppliers(): Promise<Result<Supplier[]>>;
- 396 |   addSupplier(input: NewSupplier): Promise<Result<Supplier>>;
- 397 |   listSupplierDues(supplierId: string): Promise<Result<SupplierDuesEntry[]>>;
- 398 |   recordSupplierPayment(supplierId: string, amountPaise: number, note?: string): Promise<Result<SupplierDuesEntry>>;
- 399 |   createPurchaseOrder(input: NewPurchaseOrder): Promise<Result<PurchaseOrder>>;
- 400 |   listPurchaseOrders(): Promise<Result<PurchaseOrder[]>>;
- 401 |   createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>>;
- 402 |   listDebitNotes(): Promise<Result<DebitNote[]>>;
- 403 |   licenseCheck(): Promise<Result<LicenseCheckResult>>;
- 404 |   licenseVerify(key: string): Promise<Result<LicenseCheckResult>>;
- 405 |   licenseLease(input: LeaseInput): Promise<Result<Lease>>;
- 406 |   licenseRefresh(key: string): Promise<Result<LicenseCheckResult>>;
- 407 | }
- 408 | 
- 409 | type PosResult<T> = Result<T>;
- 410 | 
- 411 | // --- Rust snake_case wire types + explicit snake<->camel mapping (spec D21) ---
- 412 | export interface RustStoreSettings {
- 413 |   id: string; shop_name: string; upi_id: string | null; phone: string | null;
- 414 |   address: string | null; gstin: string | null; updated_at: string;
- 415 |   invoice_prefix?: string;
- 416 |   printer_type: string; printer_name: string; printer_address: string;
- 417 |   paper_width_mm: number; auto_print: boolean;
- 418 |   round_off_mode?: string; google_email?: string | null; google_refresh_token?: string | null; google_client_id?: string | null;
- 419 |   last_drive_backup_at?: string | null; last_drive_backup_size_bytes?: number | null;
- 420 | }
- 421 | export interface RustNewStoreSettings {
- 422 |   shop_name?: string; upi_id?: string | null; phone?: string | null;
- 423 |   address?: string | null; gstin?: string | null;
- 424 |   printer_type?: string; printer_name?: string; printer_address?: string;
- 425 |   paper_width_mm?: number; auto_print?: boolean;
- 426 |   round_off_mode?: string; google_email?: string | null; google_refresh_token?: string | null; google_client_id?: string | null;
- 427 |   clear_printer?: boolean; clear_google_account?: boolean;
- 428 |   invoice_prefix?: string;
- 429 | }
- 430 | export interface RustProductBatch {
- 431 |   id: string; product_id: string; batch_code: string; cost_price_paise: number;
- 432 |   qty_received: number; qty_remaining: number; expiry_date: string | null; created_at: string;
- 433 | }
- 434 | export interface RustImportProduct {
- 435 |   name: string; selling_price_rupees: number; cost_price_rupees: number; stock_qty: number;
- 436 |   unit: string; gst_rate_percent: number; barcode: string | null;
- 437 | }
- 438 | export interface RustImportRowResult {
- 439 |   index: number; valid: boolean; product: RustImportProduct | null; error: string | null;
- 440 | }
- 441 | export interface RustImportResult { imported: number; errors: RustImportRowResult[]; }
- 442 | 
- 443 | export function toStoreSettings(r: RustStoreSettings): StoreSettings {
- 444 |   return {
- 445 |     id: r.id,
- 446 |     shopName: r.shop_name,
- 447 |     upiId: r.upi_id,
- 448 |     phone: r.phone,
- 449 |     address: r.address,
- 450 |     gstin: r.gstin,
- 451 |     updatedAt: r.updated_at,
- 452 |     invoicePrefix: r.invoice_prefix ?? 'INV',
- 453 |     hardware: {
- 454 |       printerType: (r.printer_type === 'bluetooth' || r.printer_type === 'usb') ? r.printer_type : 'none',
- 455 |       printerName: r.printer_name ?? '',
- 456 |       printerAddress: r.printer_address ?? '',
- 457 |       paperWidth: r.paper_width_mm === 80 ? 80 : 58,
- 458 |       autoPrint: r.auto_print === true,
- 459 |     },
- 460 |     roundOffMode: (r.round_off_mode === 'shop' || r.round_off_mode === 'off') ? r.round_off_mode : 'customer',
- 461 |     round_off_mode: (r.round_off_mode === 'shop' || r.round_off_mode === 'off') ? r.round_off_mode : 'customer',
- 462 |     googleEmail: r.google_email ?? null,
- 463 |     googleRefreshToken: r.google_refresh_token ?? null,
- 464 |     googleClientId: r.google_client_id ?? null,
- 465 |     lastDriveBackupAt: r.last_drive_backup_at ?? null,
- 466 |     lastDriveBackupSizeBytes: r.last_drive_backup_size_bytes ?? null,
- 467 |   };
- 468 | }
- 469 | 
- 470 | export function fromNewStoreSettings(ts: UpdateStoreSettingsInput): RustNewStoreSettings {
- 471 |   const out: RustNewStoreSettings = {};
- 472 |   if ('shopName' in ts && ts.shopName !== undefined) out.shop_name = ts.shopName;
- 473 |   if ('invoicePrefix' in ts && ts.invoicePrefix !== undefined) out.invoice_prefix = ts.invoicePrefix;
- 474 |   if ('upiId' in ts) out.upi_id = ts.upiId ?? null;
- 475 |   if ('phone' in ts) out.phone = ts.phone ?? null;
- 476 |   if ('address' in ts) out.address = ts.address ?? null;
- 477 |   if ('gstin' in ts) out.gstin = ts.gstin ?? null;
- 478 |   const h = ts.hardware;
- 479 |   if (h && 'printerType' in h && h.printerType !== undefined) out.printer_type = h.printerType;
- 480 |   if (h && 'printerName' in h && h.printerName !== undefined) out.printer_name = h.printerName;
- 481 |   if (h && 'printerAddress' in h && h.printerAddress !== undefined) out.printer_address = h.printerAddress;
- 482 |   if (h && 'paperWidth' in h && h.paperWidth !== undefined) out.paper_width_mm = h.paperWidth;
- 483 |   if (h && 'autoPrint' in h && h.autoPrint !== undefined) out.auto_print = h.autoPrint;
- 484 |   if (ts.roundOffMode !== undefined) out.round_off_mode = ts.roundOffMode;
- 485 |   if ('googleEmail' in ts && ts.googleEmail !== undefined) out.google_email = ts.googleEmail ?? null;
- 486 |   if ('googleRefreshToken' in ts && ts.googleRefreshToken !== undefined) out.google_refresh_token = ts.googleRefreshToken ?? null;
- 487 |   if ('googleClientId' in ts && ts.googleClientId !== undefined) out.google_client_id = ts.googleClientId ?? null;
- 488 |   if (ts.clearPrinter !== undefined) out.clear_printer = ts.clearPrinter;
- 489 |   if (ts.clearGoogleAccount !== undefined) out.clear_google_account = ts.clearGoogleAccount;
- 490 |   return out;
- 491 | }
- 492 | export function toProductBatch(r: RustProductBatch): ProductBatch {
- 493 |   return {
- 494 |     id: r.id, productId: r.product_id, batchCode: r.batch_code, costPricePaise: r.cost_price_paise,
- 495 |     qtyReceived: r.qty_received, qtyRemaining: r.qty_remaining, expiryDate: r.expiry_date, createdAt: r.created_at,
- 496 |   };
- 497 | }
- 498 | export function fromImportProduct(ts: ImportProduct): RustImportProduct {
- 499 |   return {
- 500 |     name: ts.name, selling_price_rupees: ts.sellingPriceRupees, cost_price_rupees: ts.costPriceRupees,
- 501 |     stock_qty: ts.stockQty, unit: ts.unit, gst_rate_percent: ts.gstRatePercent, barcode: ts.barcode,
- 502 |   };
- 503 | }
- 504 | export function toImportProduct(r: RustImportProduct): ImportProduct {
- 505 |   return {
- 506 |     name: r.name, sellingPriceRupees: r.selling_price_rupees, costPriceRupees: r.cost_price_rupees,
- 507 |     stockQty: r.stock_qty, unit: r.unit as Unit,
- 508 |     gstRatePercent: r.gst_rate_percent as ImportProduct['gstRatePercent'], barcode: r.barcode,
- 509 |   };
- 510 | }
- 511 | export function toImportResult(r: RustImportResult): ImportResult {
- 512 |   return {
- 513 |     imported: r.imported,
- 514 |     errors: r.errors.map((e) => ({
- 515 |       index: e.index, valid: e.valid,
- 516 |       product: e.product ? toImportProduct(e.product) : null, error: e.error,
- 517 |     })),
- 518 |   };
- 519 | }
- 520 | 
- 521 | function mapResult<T, U>(r: PosResult<T>, f: (v: T) => U): PosResult<U> {
- 522 |   return r.ok ? { ok: true, value: f(r.value as T) } : r;
- 523 | }
- 524 | 
- 525 | // --- Extended structs (spec §4.2): Rust snake_case <-> TS camelCase ---
- 526 | export interface RustProduct {
- 527 |   id: string; name: string; sku: string; unit: Unit;
- 528 |   unit_price_paise: number; mrp_paise: number; gst_rate_bps: number;
- 529 |   stock_qty: number; low_threshold: number; cost_paise: number;
- 530 |   image_path: string | null; barcode: string | null;
- 531 |   updated_at: string; device_id: string;
- 532 | }
- 533 | export interface RustCartItem {
- 534 |   product_id: string; qty: number; unit_price_paise: number;
- 535 |   batch_id: string | null; cost_price_paise: number | null;
- 536 | }
- 537 | export interface RustHeldBill {
- 538 |   id: string; label: string; items: RustCartItem[]; createdAt: string; customerId?: string;
- 539 | }
- 540 | export interface RustInvoice {
- 541 |   id: string; invoice_no: string; items: RustCartItem[];
- 542 |   subtotal_paise: number; gst_paise: number; cgst_paise: number; sgst_paise: number;
- 543 |   total_paise: number; round_off_paise: number; discount_paise: number;
- 544 |   payment_mode: Invoice['paymentMode']; customer_id?: string; created_at: string;
- 545 | }
- 546 | 
- 547 | export interface RustSupplier {
- 548 |   id: string; name: string; phone: string | null; gstin: string | null;
- 549 |   credit_balance_paise: number; updated_at: string; device_id: string;
- 550 | }
- 551 | export interface RustNewSupplier {
- 552 |   name: string; phone?: string | null; gstin?: string | null;
- 553 | }
- 554 | export interface RustSupplierDuesEntry {
- 555 |   id: string; supplier_id: string; amount_paise: number;
- 556 |   kind: 'charge' | 'payment'; note: string; created_at: string;
- 557 | }
- 558 | export interface RustNewPurchaseOrderItem {
- 559 |   product_id: string; batch_id: string | null; qty: number;
- 560 |   cost_price_paise: number; gst_rate_bps: number;
- 561 | }
- 562 | export interface RustNewPurchaseOrder {
- 563 |   supplier_id: string; idempotency_key: string | null;
- 564 |   items: RustNewPurchaseOrderItem[];
- 565 | }
- 566 | export interface RustPurchaseOrder {
- 567 |   id: string; supplier_id: string; subtotal_paise: number; gst_paise: number;
- 568 |   total_paise: number; idempotency_key: string | null; created_at: string;
- 569 | }
- 570 | export interface RustNewDebitNoteItem {
- 571 |   product_id: string; batch_id: string; qty: number;
- 572 |   cost_price_paise: number; gst_rate_bps: number;
- 573 | }
- 574 | export interface RustNewDebitNote {
- 575 |   supplier_id: string; purchase_order_id: string | null;
- 576 |   idempotency_key: string | null; items: RustNewDebitNoteItem[];
- 577 | }
- 578 | export interface RustDebitNote {
- 579 |   id: string; supplier_id: string; purchase_order_id: string | null;
- 580 |   subtotal_paise: number; gst_paise: number; total_paise: number;
- 581 |   idempotency_key: string | null; created_at: string;
- 582 | }
- 583 | 
- 584 | export function toSupplier(r: RustSupplier): Supplier {
- 585 |   return {
- 586 |     id: r.id, name: r.name, phone: r.phone, gstin: r.gstin,
- 587 |     creditBalancePaise: r.credit_balance_paise, updatedAt: r.updated_at, deviceId: r.device_id,
- 588 |   };
- 589 | }
- 590 | export function fromNewSupplier(input: NewSupplier): RustNewSupplier {
- 591 |   return { name: input.name, phone: input.phone ?? null, gstin: input.gstin ?? null };
- 592 | }
- 593 | export function toSupplierDuesEntry(r: RustSupplierDuesEntry): SupplierDuesEntry {
- 594 |   return {
- 595 |     id: r.id, supplierId: r.supplier_id, amountPaise: r.amount_paise,
- 596 |     kind: r.kind, note: r.note, createdAt: r.created_at,
- 597 |   };
- 598 | }
- 599 | export function fromNewPurchaseOrder(input: NewPurchaseOrder): RustNewPurchaseOrder {
- 600 |   return {
- 601 |     supplier_id: input.supplierId,
- 602 |     idempotency_key: input.idempotencyKey ?? null,
- 603 |     items: input.items.map((it) => ({
- 604 |       product_id: it.productId, batch_id: it.batchId ?? null,
- 605 |       qty: it.qty, cost_price_paise: it.costPricePaise, gst_rate_bps: it.gstRateBps,
- 606 |     })),
- 607 |   };
- 608 | }
- 609 | export function toPurchaseOrder(r: RustPurchaseOrder): PurchaseOrder {
- 610 |   return {
- 611 |     id: r.id, supplierId: r.supplier_id, subtotalPaise: r.subtotal_paise,
- 612 |     gstPaise: r.gst_paise, totalPaise: r.total_paise,
- 613 |     idempotencyKey: r.idempotency_key, createdAt: r.created_at,
- 614 |   };
- 615 | }
- 616 | export function fromNewDebitNote(input: NewDebitNote): RustNewDebitNote {
- 617 |   return {
- 618 |     supplier_id: input.supplierId,
- 619 |     purchase_order_id: input.purchaseOrderId ?? null,
- 620 |     idempotency_key: input.idempotencyKey ?? null,
- 621 |     items: input.items.map((it) => ({
- 622 |       product_id: it.productId, batch_id: it.batchId,
- 623 |       qty: it.qty, cost_price_paise: it.costPricePaise, gst_rate_bps: it.gstRateBps,
- 624 |     })),
- 625 |   };
- 626 | }
- 627 | export function toDebitNote(r: RustDebitNote): DebitNote {
- 628 |   return {
- 629 |     id: r.id, supplierId: r.supplier_id, purchaseOrderId: r.purchase_order_id,
- 630 |     subtotalPaise: r.subtotal_paise, gstPaise: r.gst_paise, totalPaise: r.total_paise,
- 631 |     idempotencyKey: r.idempotency_key, createdAt: r.created_at,
- 632 |   };
- 633 | }
- 634 | 
- 635 | export function toProduct(r: RustProduct): Product {
- 636 |   return {
- 637 |     id: r.id, name: r.name, sku: r.sku, unit: r.unit,
- 638 |     unitPricePaise: r.unit_price_paise, mrpPaise: r.mrp_paise,
- 639 |     gstRateBps: r.gst_rate_bps as Product['gstRateBps'],
- 640 |     stockQty: r.stock_qty, lowThreshold: r.low_threshold, costPaise: r.cost_paise,
- 641 |     imagePath: r.image_path, barcode: r.barcode,
- 642 |   };
- 643 | }
- 644 | export function fromNewProduct(p: Omit<Product, 'id'>) {
- 645 |   return {
- 646 |     name: p.name, sku: p.sku, unit: p.unit,
- 647 |     unit_price_paise: p.unitPricePaise, mrp_paise: p.mrpPaise, gst_rate_bps: p.gstRateBps,
- 648 |     stock_qty: p.stockQty, low_threshold: p.lowThreshold, cost_paise: p.costPaise,
- 649 |     barcode: p.barcode && p.barcode.trim() !== '' ? p.barcode.trim() : null,
- 650 |   };
- 651 | }
- 652 | export function fromProductPatch(patch: Partial<Product>) {
- 653 |   const out: Record<string, unknown> = {};
- 654 |   if (patch.name !== undefined) out.name = patch.name;
- 655 |   if (patch.sku !== undefined) out.sku = patch.sku;
- 656 |   if (patch.unit !== undefined) out.unit = patch.unit;
- 657 |   if (patch.unitPricePaise !== undefined) out.unit_price_paise = patch.unitPricePaise;
- 658 |   if (patch.mrpPaise !== undefined) out.mrp_paise = patch.mrpPaise;
- 659 |   if (patch.gstRateBps !== undefined) out.gst_rate_bps = patch.gstRateBps;
- 660 |   if (patch.stockQty !== undefined) out.stock_qty = patch.stockQty;
- 661 |   if (patch.lowThreshold !== undefined) out.low_threshold = patch.lowThreshold;
- 662 |   if (patch.costPaise !== undefined) out.cost_paise = patch.costPaise;
- 663 |   if (patch.barcode !== undefined) out.barcode = patch.barcode;
- 664 |   if (patch.imagePath !== undefined) out.image_path = patch.imagePath;
- 665 |   return out;
- 666 | }
- 667 | export function toCartItem(r: RustCartItem): CartItem {
- 668 |   return {
- 669 |     productId: r.product_id, qty: r.qty, unitPricePaise: r.unit_price_paise,
- 670 |     batchId: r.batch_id, costPricePaise: r.cost_price_paise,
- 671 |   };
- 672 | }
- 673 | export function toHeldBill(r: RustHeldBill): HeldBill {
- 674 |   return {
- 675 |     id: r.id, label: r.label, items: r.items.map(toCartItem), createdAt: r.createdAt,
- 676 |     ...(r.customerId ? { customerId: r.customerId } : {}),
- 677 |   };
- 678 | }
- 679 | export function toInvoice(r: RustInvoice): Invoice {
- 680 |   return {
- 681 |     id: r.id, invoiceNo: r.invoice_no, items: r.items.map(toCartItem),
- 682 |     subtotalPaise: r.subtotal_paise, gstPaise: r.gst_paise,
- 683 |     cgstPaise: r.cgst_paise, sgstPaise: r.sgst_paise, totalPaise: r.total_paise,
- 684 |     roundOffPaise: r.round_off_paise, discountPaise: r.discount_paise,
- 685 |     paymentMode: r.payment_mode,
- 686 |     ...(r.customer_id ? { customerId: r.customer_id } : {}),
- 687 |     createdAt: r.created_at,
- 688 |   };
- 689 | }
- 690 | 
- 691 | type RustBackupArtifact = { path: string; file_name: string; size_bytes: number; sha256: string; created_at: string };
- 692 | type RustBackupPreview = { valid: boolean; magic_ok: boolean; sha256_ok: boolean; invoice_count: number; product_count: number; shop_name: string | null };
- 693 | type RustRestoreResult = { restored: boolean; invoice_count: number; product_count: number; settings_restored: boolean };
- 694 | type RustReportArtifact = { path: string; file_name: string; mime_type: string; record_count: number };
- 695 | type RustGoogleDriveStatus = { connected: boolean; email: string | null; last_backup_at: string | null; last_backup_size_bytes: number | null };
- 696 | type RustGoogleDriveBackupInfo = { file_id: string; file_name: string; size_bytes: number; created_at: string };
- 697 | type RustInsightsReport = { items: StockInsight[]; expected_revenue_paise: number; collected_revenue_paise: number; total_discount_paise: number; discount_rate_bps: number; net_margin_after_discount_paise: number };
- 698 | 
- 699 | function toBackupArtifact(r: RustBackupArtifact): BackupArtifact { return { ...r, fileName: r.file_name, sizeBytes: r.size_bytes, createdAt: r.created_at }; }
- 700 | function toBackupPreview(r: RustBackupPreview): BackupPreview { return { ...r, magicOk: r.magic_ok, sha256Ok: r.sha256_ok, invoiceCount: r.invoice_count, productCount: r.product_count, shopName: r.shop_name }; }
- 701 | function toRestoreResult(r: RustRestoreResult): RestoreResult { return { ...r, invoiceCount: r.invoice_count, productCount: r.product_count, settingsRestored: r.settings_restored }; }
- 702 | function toReportArtifact(r: RustReportArtifact): ReportArtifact { return { ...r, fileName: r.file_name, mimeType: r.mime_type, recordCount: r.record_count }; }
- 703 | function toGoogleDriveStatus(r: RustGoogleDriveStatus): GoogleDriveStatus { return { ...r, lastBackupAt: r.last_backup_at, lastBackupSizeBytes: r.last_backup_size_bytes }; }
- 704 | function toGoogleDriveBackupInfo(r: RustGoogleDriveBackupInfo): GoogleDriveBackupInfo { return { ...r, fileId: r.file_id, fileName: r.file_name, sizeBytes: r.size_bytes, createdAt: r.created_at }; }
- 705 | function toInsightsReport(r: RustInsightsReport): InsightsReport { return { ...r, expectedRevenuePaise: r.expected_revenue_paise, collectedRevenuePaise: r.collected_revenue_paise, totalDiscountPaise: r.total_discount_paise, discountRateBps: r.discount_rate_bps, netMarginAfterDiscountPaise: r.net_margin_after_discount_paise }; }
- 706 | 
- 707 | // --- b-10 Rust license wire mapping ---
- 708 | type RustLease = { id?: string; license_key: string; last_seen: string; expires_at: string };
- 709 | type RustLicenseCheckOutput = { status: string; error_code?: string | null; message: string };
- 710 | 
- 711 | function toLicenseCheckResult(r: RustLicenseCheckOutput): LicenseCheckResult {
- 712 |   const statuses: readonly LicenseStatus[] = ['valid', 'expired', 'missing', 'clock_rollback'];
- 713 |   const status = (statuses.includes(r.status as LicenseStatus) ? r.status : 'missing') as LicenseStatus;
- 714 |   const codes = [LICENSE_EXPIRED, ENTITLEMENT_REQUIRED, CLOCK_ROLLBACK] as const;
- 715 |   const errorCode = (codes as readonly string[]).includes(r.error_code ?? '') ? (r.error_code as LicenseCheckResult['errorCode']) : undefined;
- 716 |   return { status, ...(errorCode ? { errorCode } : {}), message: r.message };
- 717 | }
- 718 | function toLease(r: RustLease): Lease {
- 719 |   return { license_key: r.license_key, last_seen: r.last_seen, expires_at: r.expires_at };
- 720 | }
- 721 | 
- 722 | export class TauriPosApi implements PosApi {
- 723 |   constructor(private readonly invokeCommand: typeof invoke = invoke) {}
- 724 | 
- 725 |   async listProducts(): Promise<Result<Product[]>> { const r = await this.invokeCommand<PosResult<RustProduct[]>>('product_list', {}); return mapResult(r, (rows) => rows.map(toProduct)); }
- 726 |   async addProduct(p: Omit<Product,'id'>): Promise<Result<Product>> { const r = await this.invokeCommand<PosResult<RustProduct>>('product_add', { p: fromNewProduct(p) }); return mapResult(r, toProduct); }
- 727 |   async updateProduct(id: string, patch: Partial<Product>): Promise<Result<Product>> { const r = await this.invokeCommand<PosResult<RustProduct>>('product_update', { id, patch: fromProductPatch(patch) }); return mapResult(r, toProduct); }
- 728 |   async getProduct(id: string): Promise<Result<Product | null>> { const r = await this.invokeCommand<PosResult<RustProduct | null>>('product_get', { id }); return mapResult(r, (v) => (v ? toProduct(v) : null)); }
- 729 |   async stockIn(productId: string, qty: number): Promise<Result<Product>> { const r = await this.invokeCommand<PosResult<RustProduct>>('stock_in', { productId, qty }); return mapResult(r, toProduct); }
- 730 |   listCustomers(): Promise<Result<Customer[]>> { return this.invokeCommand<PosResult<Customer[]>>('customer_list', {}); }
- 731 |   async addCustomer(input: NewCustomer): Promise<Result<Customer>> { return this.invokeCommand<PosResult<Customer>>('customer_add', { input }); }
- 732 |   recordPayment(customerId: string, amountPaise: number, note?: string): Promise<Result<KhataEntry>> { return this.invokeCommand<PosResult<KhataEntry>>('payment_record', { customerId, amountPaise, note: note ?? null }); }
- 733 |   listKhata(customerId: string): Promise<Result<KhataEntry[]>> { return this.invokeCommand<PosResult<KhataEntry[]>>('khata_list', { customerId }); }
- 734 |   async listCart(): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_list', {}); return mapResult(r, (rows) => rows.map(toCartItem)); }
- 735 |   async addToCart(productId: string, qty: number, batchId?: string | null): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_add', { productId, qty, batchId: batchId ?? null }); return mapResult(r, (rows) => rows.map(toCartItem)); }
- 736 |   async updateCartItem(productId: string, qty: number): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_update', { productId, qty }); return mapResult(r, (rows) => rows.map(toCartItem)); }
- 737 |   async removeCartItem(productId: string): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_remove', { productId }); return mapResult(r, (rows) => rows.map(toCartItem)); }
- 738 |   clearCart(): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('cart_clear', {}); }
- 739 |   async listHeldBills(): Promise<Result<HeldBill[]>> { const r = await this.invokeCommand<PosResult<RustHeldBill[]>>('held_bill_list', {}); return mapResult(r, (rows) => rows.map(toHeldBill)); }
- 740 |   async holdBill(label: string, customerId?: string): Promise<Result<HeldBill>> { const r = await this.invokeCommand<PosResult<RustHeldBill>>('held_bill_hold', { label, customerId: customerId ?? null }); return mapResult(r, toHeldBill); }
- 741 |   async recallHeldBill(id: string): Promise<Result<HeldBill>> { const r = await this.invokeCommand<PosResult<RustHeldBill>>('held_bill_recall', { id }); return mapResult(r, toHeldBill); }
- 742 |   deleteHeldBill(id: string): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('held_bill_delete', { id }); }
- 743 |   async checkout(input: CheckoutInput): Promise<Result<Invoice>> { const r = await this.invokeCommand<PosResult<RustInvoice>>('checkout', { input }); return mapResult(r, toInvoice); }
- 744 |   listInsights(): Promise<Result<StockInsight[]>> { return this.invokeCommand<PosResult<StockInsight[]>>('insights_list', {}); }
- 745 |   async getStoreSettings(): Promise<Result<StoreSettings>> {
- 746 |     const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_get', {});
- 747 |     return mapResult(r, toStoreSettings);
- 748 |   }
- 749 |   async updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>> {
- 750 |     const rawMaxHeld = input.maxHeldBills !== undefined ? input.maxHeldBills : input.max_held_bills;
- 751 |     if (rawMaxHeld !== undefined && (!Number.isInteger(rawMaxHeld) || rawMaxHeld < 1 || rawMaxHeld > 10)) {
- 752 |       return { ok: false, error: { code: 'invalid_amount', message: 'maxHeldBills must be an integer between 1 and 10' } };
- 753 |     }
- 754 |     const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_update', { input: fromNewStoreSettings(input) });
- 755 |     return mapResult(r, (s) => {
- 756 |       const out = toStoreSettings(s);
- 757 |       return rawMaxHeld !== undefined ? { ...out, maxHeldBills: rawMaxHeld, max_held_bills: rawMaxHeld } : out;
- 758 |     });
- 759 |   }
- 760 |   async bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>> {
- 761 |     const r = await this.invokeCommand<PosResult<RustImportResult>>('bulk_import_products', { items: items.map(fromImportProduct) });
- 762 |     return mapResult(r, toImportResult);
- 763 |   }
- 764 |   saveProductImage(productId: string, base64Webp: string): Promise<Result<string>> {
- 765 |     return this.invokeCommand<PosResult<string>>('save_product_image', { productId, base64Webp });
- 766 |   }
- 767 |   async listProductBatches(productId: string): Promise<Result<ProductBatch[]>> {
- 768 |     const r = await this.invokeCommand<PosResult<RustProductBatch[]>>('list_product_batches', { productId });
- 769 |     return mapResult(r, (rows) => rows.map(toProductBatch));
- 770 |   }
- 771 |   // Rust wire is already camelCase fields + "type" tag, matching TS ScanResolution 1:1.
- 772 |   async resolveScanCode(code: string): Promise<Result<ScanResolution>> {
- 773 |     const r = await this.invokeCommand<PosResult<ScanResolution>>('resolve_scan_code', { code });
- 774 |     return r;
- 775 |   }
- 776 |   async listPrinters(): Promise<Result<readonly PrinterInfo[]>> {
- 777 |     const r = await this.invokeCommand<PosResult<PrinterInfo[]>>('list_printers', {});
- 778 |     return r;
- 779 |   }
- 780 |   async printReceipt(invoiceId: string): Promise<Result<PrintResult>> {
- 781 |     const r = await this.invokeCommand<PosResult<PrintResult>>('print_receipt', { invoiceId });
- 782 |     return r;
- 783 |   }
- 784 |   async printTestReceipt(): Promise<Result<PrintResult>> {
- 785 |     const r = await this.invokeCommand<PosResult<PrintResult>>('print_test_receipt', {});
- 786 |     return r;
- 787 |   }
- 788 |   async listInvoices(): Promise<Result<Invoice[]>> { const r = await this.invokeCommand<PosResult<RustInvoice[]>>('invoice_list', {}); return mapResult(r, (rows) => rows.map(toInvoice)); }
- 789 |   async getInvoice(id: string): Promise<Result<Invoice>> { const r = await this.invokeCommand<PosResult<RustInvoice>>('invoice_get', { id }); return mapResult(r, toInvoice); }
- 790 |   private async resolveDir(explicit?: string): Promise<string> {
- 791 |     if (explicit && explicit.trim() !== '') return explicit;
- 792 |     try { return await appCacheDir(); } catch { return ''; }
- 793 |   }
- 794 |   async exportBackupFile(destDir?: string): Promise<Result<BackupArtifact>> { const r = await this.invokeCommand<PosResult<RustBackupArtifact>>('export_backup_file_cmd', { destDir: await this.resolveDir(destDir) }); return mapResult(r, toBackupArtifact); }
- 795 |   async previewBackupFile(archivePath: string): Promise<Result<BackupPreview>> { const r = await this.invokeCommand<PosResult<RustBackupPreview>>('preview_backup_file_cmd', { archivePath }); return mapResult(r, toBackupPreview); }
- 796 |   async restoreBackupFile(archivePath: string): Promise<Result<RestoreResult>> { const r = await this.invokeCommand<PosResult<RustRestoreResult>>('restore_backup_file_cmd', { archivePath }); return mapResult(r, toRestoreResult); }
- 797 |   async exportGstReportCsv(yearMonth: string, destDir?: string): Promise<Result<ReportArtifact>> { const r = await this.invokeCommand<PosResult<RustReportArtifact>>('export_gst_report_csv_cmd', { yearMonth, destDir: await this.resolveDir(destDir) }); return mapResult(r, toReportArtifact); }
- 798 |   async exportKhataStatementCsv(customerId?: string, destDir?: string): Promise<Result<ReportArtifact>> { const r = await this.invokeCommand<PosResult<RustReportArtifact>>('export_khata_statement_csv_cmd', { customerId: customerId ?? null, destDir: await this.resolveDir(destDir) }); return mapResult(r, toReportArtifact); }
- 799 |   async googleDriveConnect(clientId: string): Promise<Result<GoogleDriveStatus>> {
- 800 |     if (!clientId || clientId.trim() === '') return { ok: false, error: { code: 'invalid_amount', message: 'Google Drive Client ID not configured' } };
- 801 |     const r = await this.invokeCommand<PosResult<RustGoogleDriveStatus>>('google_drive_connect_cmd', { clientId }); return mapResult(r, toGoogleDriveStatus);
+  33 | const TAURI_MAX_HELD_BILLS_KEY = 'hal-khata-max-held-bills';
+  34 | 
+  35 | export interface PosApiError { readonly code: PosApiErrorCode; readonly message: string; }
+  36 | 
+  37 | export interface Product {
+  38 |   id: string; name: string; sku: string; unit: Unit;
+  39 |   unitPricePaise: number; mrpPaise: number; gstRateBps: 0|500|1200|1800|2800;
+  40 |   stockQty: number; lowThreshold: number; costPaise: number;
+  41 |   imagePath: string | null;
+  42 |   barcode: string | null;
+  43 | }
+  44 | export interface CartItem {
+  45 |   productId: string; qty: number; unitPricePaise: number;
+  46 |   batchId: string | null;
+  47 |   costPricePaise: number | null;
+  48 | }
+  49 | 
+  50 | export type PrinterDeviceType = 'bluetooth' | 'usb';
+  51 | export type PrinterType = 'none' | 'bluetooth' | 'usb';
+  52 | export type PaperWidth = 58 | 80;
+  53 | 
+  54 | export interface PrinterInfo {
+  55 |   readonly id: string;
+  56 |   readonly name: string;
+  57 |   readonly type: PrinterDeviceType;
+  58 |   readonly address: string;
+  59 |   readonly paperWidth: PaperWidth;
+  60 | }
+  61 | 
+  62 | export interface StoreSettingsHardware {
+  63 |   readonly printerType: PrinterType;
+  64 |   readonly printerName: string;
+  65 |   readonly printerAddress: string;
+  66 |   readonly paperWidth: PaperWidth;
+  67 |   readonly autoPrint: boolean;
+  68 | }
+  69 | 
+  70 | export interface PrintResult {
+  71 |   readonly success: boolean;
+  72 |   readonly message?: string;
+  73 | }
+  74 | 
+  75 | export type RoundOffMode = 'customer' | 'shop' | 'off';
+  76 | 
+  77 | export interface StoreSettings {
+  78 |   readonly id: string;
+  79 |   readonly shopName: string;
+  80 |   readonly upiId: string | null;
+  81 |   readonly phone: string | null;
+  82 |   readonly address: string | null;
+  83 |   readonly gstin: string | null;
+  84 |   readonly updatedAt: string;
+  85 |   readonly invoicePrefix: string;
+  86 |   readonly hardware: StoreSettingsHardware;
+  87 |   readonly roundOffMode: RoundOffMode;
+  88 |   readonly round_off_mode?: RoundOffMode;
+  89 |   readonly googleEmail: string | null;
+  90 |   readonly googleRefreshToken: string | null;
+  91 |   readonly googleClientId: string | null;
+  92 |   readonly lastDriveBackupAt: string | null;
+  93 |   readonly lastDriveBackupSizeBytes: number | null;
+  94 |   readonly maxHeldBills?: number;
+  95 |   readonly max_held_bills?: number;
+  96 | }
+  97 | 
+  98 | export interface BackupArtifact {
+  99 |   readonly path: string; readonly file_name: string; readonly fileName: string;
+ 100 |   readonly size_bytes: number; readonly sizeBytes: number;
+ 101 |   readonly sha256: string; readonly created_at: string; readonly createdAt: string;
+ 102 | }
+ 103 | export interface BackupPreview {
+ 104 |   readonly valid: boolean; readonly magic_ok: boolean; readonly magicOk: boolean;
+ 105 |   readonly sha256_ok: boolean; readonly sha256Ok: boolean;
+ 106 |   readonly invoice_count: number; readonly invoiceCount: number;
+ 107 |   readonly product_count: number; readonly productCount: number;
+ 108 |   readonly shop_name: string | null; readonly shopName: string | null;
+ 109 | }
+ 110 | export interface RestoreResult {
+ 111 |   readonly restored: boolean; readonly invoice_count: number; readonly invoiceCount: number;
+ 112 |   readonly product_count: number; readonly productCount: number;
+ 113 |   readonly settings_restored: boolean; readonly settingsRestored: boolean;
+ 114 | }
+ 115 | export interface ReportArtifact {
+ 116 |   readonly path: string; readonly file_name: string; readonly fileName: string;
+ 117 |   readonly mime_type: string; readonly mimeType: string;
+ 118 |   readonly record_count: number; readonly recordCount: number;
+ 119 | }
+ 120 | export interface GoogleDriveStatus {
+ 121 |   readonly connected: boolean; readonly email: string | null;
+ 122 |   readonly last_backup_at: string | null; readonly lastBackupAt: string | null;
+ 123 |   readonly last_backup_size_bytes: number | null; readonly lastBackupSizeBytes: number | null;
+ 124 | }
+ 125 | export interface GoogleDriveBackupInfo {
+ 126 |   readonly file_id: string; readonly fileId: string;
+ 127 |   readonly file_name: string; readonly fileName: string;
+ 128 |   readonly size_bytes: number; readonly sizeBytes: number;
+ 129 |   readonly created_at: string; readonly createdAt: string;
+ 130 | }
+ 131 | export interface InsightsReport {
+ 132 |   items: StockInsight[];
+ 133 |   expected_revenue_paise: number; expectedRevenuePaise?: number;
+ 134 |   collected_revenue_paise: number; collectedRevenuePaise?: number;
+ 135 |   total_discount_paise: number; totalDiscountPaise?: number;
+ 136 |   discount_rate_bps: number; discountRateBps?: number;
+ 137 |   net_margin_after_discount_paise: number; netMarginAfterDiscountPaise?: number;
+ 138 | }
+ 139 | export interface CheckoutInput {
+ 140 |   paymentMode: Invoice['paymentMode'];
+ 141 |   discountPaise?: number;
+ 142 |   roundOffPaise?: number;
+ 143 |   roundOffMode?: RoundOffMode;
+ 144 |   customerId?: string;
+ 145 | }
+ 146 | export type UpdateStoreSettingsInput = {
+ 147 |   shopName?: string; upiId?: string | null; phone?: string | null;
+ 148 |   address?: string | null; gstin?: string | null; invoicePrefix?: string;
+ 149 |   hardware?: Partial<StoreSettingsHardware>;
+ 150 |   roundOffMode?: RoundOffMode;
+ 151 |   maxHeldBills?: number;
+ 152 |   max_held_bills?: number;
+ 153 |   googleEmail?: string | null;
+ 154 |   googleRefreshToken?: string | null;
+ 155 |   googleClientId?: string | null;
+ 156 |   clearPrinter?: boolean;
+ 157 |   clearGoogleAccount?: boolean;
+ 158 | };
+ 159 | 
+ 160 | export interface ProductBatch {
+ 161 |   readonly id: string;
+ 162 |   readonly productId: string;
+ 163 |   readonly batchCode: string;
+ 164 |   readonly costPricePaise: number;
+ 165 |   readonly qtyReceived: number;
+ 166 |   readonly qtyRemaining: number;
+ 167 |   readonly expiryDate: string | null;
+ 168 |   readonly createdAt: string;
+ 169 | }
+ 170 | 
+ 171 | export type ScanResolution =
+ 172 |   | { type: 'batch'; productId: string; productName: string; sku: string; batchId: string; batchCode: string }
+ 173 |   | { type: 'product'; productId: string; productName: string; sku: string; batchId: null; batchCode: null }
+ 174 |   | { type: 'variant'; products: readonly ScanVariantItem[] }
+ 175 |   | { type: 'not_found'; code: string };
+ 176 | 
+ 177 | export interface ScanVariantItem {
+ 178 |   readonly productId: string;
+ 179 |   readonly productName: string;
+ 180 |   readonly sku: string;
+ 181 |   readonly stockQty: number;
+ 182 |   readonly unitPricePaise: number;
+ 183 |   readonly unit: string;
+ 184 | }
+ 185 | 
+ 186 | export interface ImportProduct {
+ 187 |   readonly name: string;
+ 188 |   readonly sellingPriceRupees: number;
+ 189 |   readonly costPriceRupees: number;
+ 190 |   readonly stockQty: number;
+ 191 |   readonly unit: Unit;
+ 192 |   readonly gstRatePercent: 0 | 5 | 12 | 18 | 28;
+ 193 |   readonly barcode: string | null;
+ 194 | }
+ 195 | 
+ 196 | export interface ImportRowResult {
+ 197 |   readonly index: number;
+ 198 |   readonly valid: boolean;
+ 199 |   readonly product: ImportProduct | null;
+ 200 |   readonly error: string | null;
+ 201 | }
+ 202 | 
+ 203 | export interface ImportResult {
+ 204 |   readonly imported: number;
+ 205 |   readonly errors: ImportRowResult[];
+ 206 | }
+ 207 | export interface HeldBill { id: string; label: string; items: CartItem[]; createdAt: string; customerId?: string; }
+ 208 | export interface Customer { id: string; name: string; phone: string; creditBalancePaise: number; }
+ 209 | export interface NewCustomer { name: string; phone?: string; }
+ 210 | export interface KhataEntry { id: string; customerId: string; amountPaise: number; kind: 'charge'|'payment'; note: string; createdAt: string; }
+ 211 | export interface Invoice {
+ 212 |   id: string; invoiceNo: string; items: CartItem[]; subtotalPaise: number; gstPaise: number; cgstPaise: number; sgstPaise: number;
+ 213 |   totalPaise: number; roundOffPaise: number; discountPaise: number;
+ 214 |   paymentMode: 'cash'|'upi'|'credit_khata'; customerId?: string; createdAt: string;
+ 215 | }
+ 216 | export interface StockInsight { productId: string; revenuePaise: number; grossMarginPaise: number; daysLeft: number | null; lastSoldAt?: string; }
+ 217 | 
+ 218 | export interface Supplier {
+ 219 |   id: string; name: string; phone: string | null; gstin: string | null;
+ 220 |   creditBalancePaise: number; updatedAt: string; deviceId: string;
+ 221 | }
+ 222 | export interface NewSupplier {
+ 223 |   name: string; phone?: string | null; gstin?: string | null;
+ 224 | }
+ 225 | export interface SupplierDuesEntry {
+ 226 |   id: string; supplierId: string; amountPaise: number;
+ 227 |   kind: 'charge' | 'payment'; note: string; createdAt: string;
+ 228 | }
+ 229 | export interface NewPurchaseOrderItem {
+ 230 |   productId: string; batchId?: string | null; qty: number;
+ 231 |   costPricePaise: number; gstRateBps: 0 | 500 | 1200 | 1800 | 2800;
+ 232 | }
+ 233 | export interface NewPurchaseOrder {
+ 234 |   supplierId: string; idempotencyKey?: string | null;
+ 235 |   items: NewPurchaseOrderItem[];
+ 236 | }
+ 237 | export interface PurchaseOrder {
+ 238 |   id: string; supplierId: string; subtotalPaise: number; gstPaise: number;
+ 239 |   totalPaise: number; idempotencyKey: string | null; createdAt: string;
+ 240 | }
+ 241 | export interface NewDebitNoteItem {
+ 242 |   productId: string; batchId: string; qty: number;
+ 243 |   costPricePaise: number; gstRateBps: 0 | 500 | 1200 | 1800 | 2800;
+ 244 | }
+ 245 | export interface NewDebitNote {
+ 246 |   supplierId: string; purchaseOrderId?: string | null;
+ 247 |   idempotencyKey?: string | null; items: NewDebitNoteItem[];
+ 248 | }
+ 249 | export interface DebitNote {
+ 250 |   id: string; supplierId: string; purchaseOrderId: string | null;
+ 251 |   subtotalPaise: number; gstPaise: number; totalPaise: number;
+ 252 |   idempotencyKey: string | null; createdAt: string;
+ 253 | }
+ 254 | 
+ 255 | export const MAX_HELD_BILLS = 3;
+ 256 | export const MAX_CART_ITEMS = 200;
+ 257 | export const MAX_PRODUCTS = 10000;
+ 258 | export const MAX_CUSTOMERS = 10000;
+ 259 | export const MAX_INVOICES = 1000;
+ 260 | export const MAX_BATCHES_PER_PRODUCT = 100;
+ 261 | export const MAX_SUPPLIER_QTY = 1000000;
+ 262 | export const MAX_SUPPLIER_ITEMS = 500;
+ 263 | export const MAX_IDEMPOTENCY_KEY_LEN = 128;
+ 264 | export const MAX_IMPORT_ROWS = 1000;
+ 265 | export const MAX_IMAGE_SIZE_BYTES = 5242880;
+ 266 | export const MAX_BACKUP_ARCHIVE_BYTES = 52428800;
+ 267 | export const MAX_BACKUP_DECOMPRESSED_BYTES = 134217728;
+ 268 | export const MAX_INVOICE_SEQ_PER_FY = 66924;
+ 269 | export const IST_OFFSET_MS = 19_800_000;
+ 270 | export const GST_RATES_BPS: readonly number[] = [0, 500, 1200, 1800, 2800];
+ 271 | 
+ 272 | export function lineGrossPaise(item: CartItem): number {
+ 273 |   return Math.round(item.unitPricePaise * item.qty);
+ 274 | }
+ 275 | export function lineGstPaiseFor(grossPaise: number, gstRateBps: number): number {
+ 276 |   return Math.round((grossPaise * gstRateBps) / (10000 + gstRateBps));
+ 277 | }
+ 278 | 
+ 279 | // Canonical SKU rule (spec §3.4), shared TS + Rust:
+ 280 | // `<INITIALS><PACK>-<SEQ:04>`; pack regex `(\d+(?:\.\d+)?)\s*(kg|k|gm|g|ml|ltr|l|pcs|pc|pack)\b`.
+ 281 | export function generateSku(name: string, seq: number): string {
+ 282 |   const units: Array<[string, string]> = [
+ 283 |     ['pack', 'P'], ['pcs', 'P'], ['ltr', 'L'], ['kg', 'K'], ['gm', 'G'], ['ml', 'L'], ['pc', 'P'], ['k', 'K'], ['g', 'G'], ['l', 'L'],
+ 284 |   ];
+ 285 |   let pack = '';
+ 286 |   let remainder = name;
+ 287 |   const m = name.match(/(\d+(?:\.\d+)?)\s*(kg|k|gm|g|ml|ltr|l|pcs|pc|pack)\b/i);
+ 288 |   if (m && m.index !== undefined) {
+ 289 |     const unitLower = m[2].toLowerCase();
+ 290 |     const norm = units.find(([u]) => u === unitLower)?.[1] ?? '';
+ 291 |     let num = m[1];
+ 292 |     if (num.includes('.')) {
+ 293 |       num = num.replace(/0+$/, '').replace(/\.$/, '');
+ 294 |       if (num === '') num = '0';
+ 295 |     }
+ 296 |     pack = `${num}${norm}`;
+ 297 |     remainder = name.slice(0, m.index) + name.slice(m.index + m[0].length);
+ 298 |   }
+ 299 |   const words = remainder
+ 300 |     .split(/[\s-]+/)
+ 301 |     .map((tok) => tok.replace(/[^A-Za-z]/g, ''))
+ 302 |     .filter((w) => w.length > 0);
+ 303 |   let initials: string;
+ 304 |   if (words.length === 0) initials = 'HK';
+ 305 |   else if (words.length === 1) initials = words[0].slice(0, 3).toUpperCase();
+ 306 |   else initials = words.slice(0, 3).map((w) => w[0].toUpperCase()).join('');
+ 307 |   return `${initials}${pack}-${String(seq).padStart(4, '0')}`;
+ 308 | }
+ 309 | 
+ 310 | export function generateBatchCode(sku: string, batchNum: number): string {
+ 311 |   return `${sku}-B${String(batchNum).padStart(2, '0')}`;
+ 312 | }
+ 313 | 
+ 314 | // --- b-09: FY-scoped invoice numbering helpers (locked §3.2) ---
+ 315 | 
+ 316 | export function normalizeStoredInvoicePrefix(raw: string | undefined): string {
+ 317 |   const t = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+ 318 |   const alnum = t.replace(/[^A-Z0-9]/g, '');
+ 319 |   const sliced = alnum.slice(0, 5);
+ 320 |   return sliced === '' ? 'INV' : sliced;
+ 321 | }
+ 322 | 
+ 323 | export function parseInvoicePrefix(raw: string | undefined): string | null {
+ 324 |   const t = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+ 325 |   if (t === '') return 'INV';
+ 326 |   if (!/^[A-Z0-9]{1,5}$/.test(t)) return null;
+ 327 |   return t;
+ 328 | }
+ 329 | 
+ 330 | export function fyScopeKeyFromUtcMs(utcMs: number): string {
+ 331 |   const istMs = utcMs + IST_OFFSET_MS;
+ 332 |   const d = new Date(istMs);
+ 333 |   const year = d.getUTCFullYear();
+ 334 |   const month = d.getUTCMonth(); // 0 = Jan ... 3 = Apr
+ 335 |   const fyStart = month >= 3 ? year : year - 1; // FY starts April
+ 336 |   return `${String(fyStart % 100).padStart(2, '0')}-${String((fyStart + 1) % 100).padStart(2, '0')}`;
+ 337 | }
+ 338 | 
+ 339 | export function sequenceCode(seq: number): string {
+ 340 |   const n = seq - 1;
+ 341 |   const num = (n % 99) + 1;
+ 342 |   const pair = Math.floor(n / 99);
+ 343 |   const c1 = String.fromCharCode('A'.charCodeAt(0) + Math.floor(pair / 26));
+ 344 |   const c2 = String.fromCharCode('A'.charCodeAt(0) + (pair % 26));
+ 345 |   return `${c1}${c2}${String(num).padStart(2, '0')}`;
+ 346 | }
+ 347 | 
+ 348 | export function formatInvoiceNo(prefix: string, fyKey: string, seq: number): string {
+ 349 |   return `${prefix}/${fyKey}/${sequenceCode(seq)}`;
+ 350 | }
+ 351 | 
+ 352 | export interface PosApi {
+ 353 |   listProducts(): Promise<Result<Product[]>>;
+ 354 |   addProduct(p: Omit<Product,'id'>): Promise<Result<Product>>;
+ 355 |   updateProduct(id: string, patch: Partial<Product>): Promise<Result<Product>>;
+ 356 |   getProduct(id: string): Promise<Result<Product | null>>;
+ 357 |   stockIn(productId: string, qty: number): Promise<Result<Product>>;
+ 358 |   listCustomers(): Promise<Result<Customer[]>>;
+ 359 |   addCustomer(input: NewCustomer): Promise<Result<Customer>>;
+ 360 |   recordPayment(customerId: string, amountPaise: number, note?: string): Promise<Result<KhataEntry>>;
+ 361 |   listKhata(customerId: string): Promise<Result<KhataEntry[]>>;
+ 362 |   listCart(): Promise<Result<CartItem[]>>;
+ 363 |   addToCart(productId: string, qty: number, batchId?: string | null): Promise<Result<CartItem[]>>;
+ 364 |   updateCartItem(productId: string, qty: number): Promise<Result<CartItem[]>>;
+ 365 |   removeCartItem(productId: string): Promise<Result<CartItem[]>>;
+ 366 |   clearCart(): Promise<Result<void>>;
+ 367 |   listHeldBills(): Promise<Result<HeldBill[]>>;
+ 368 |   holdBill(label: string, customerId?: string): Promise<Result<HeldBill>>;
+ 369 |   recallHeldBill(id: string): Promise<Result<HeldBill>>;
+ 370 |   deleteHeldBill(id: string): Promise<Result<void>>;
+ 371 |   checkout(input: CheckoutInput): Promise<Result<Invoice>>;
+ 372 |   listInvoices(): Promise<Result<Invoice[]>>;
+ 373 |   getInvoice(id: string): Promise<Result<Invoice>>;
+ 374 |   exportBackupFile(destDir?: string): Promise<Result<BackupArtifact>>;
+ 375 |   previewBackupFile(archivePath: string): Promise<Result<BackupPreview>>;
+ 376 |   restoreBackupFile(archivePath: string): Promise<Result<RestoreResult>>;
+ 377 |   exportGstReportCsv(yearMonth: string, destDir?: string): Promise<Result<ReportArtifact>>;
+ 378 |   exportKhataStatementCsv(customerId?: string, destDir?: string): Promise<Result<ReportArtifact>>;
+ 379 |   googleDriveConnect(clientId: string): Promise<Result<GoogleDriveStatus>>;
+ 380 |   googleDriveCompleteCode(code: string, clientId?: string, codeVerifier?: string, redirectUri?: string): Promise<Result<GoogleDriveStatus>>;
+ 381 |   googleDriveDisconnect(): Promise<Result<void>>;
+ 382 |   googleDriveBackupNow(cacheDir?: string): Promise<Result<GoogleDriveBackupInfo>>;
+ 383 |   googleDriveListBackups(): Promise<Result<readonly GoogleDriveBackupInfo[]>>;
+ 384 |   googleDriveRestore(fileId: string, cacheDir?: string): Promise<Result<RestoreResult>>;
+ 385 |   getInsightsSummary(): Promise<Result<InsightsReport>>;
+ 386 |   listInsights(): Promise<Result<StockInsight[]>>;
+ 387 |   getStoreSettings(): Promise<Result<StoreSettings>>;
+ 388 |   updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>>;
+ 389 |   bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>>;
+ 390 |   saveProductImage(productId: string, base64Webp: string): Promise<Result<string>>;
+ 391 |   listProductBatches(productId: string): Promise<Result<ProductBatch[]>>;
+ 392 |   resolveScanCode(code: string): Promise<Result<ScanResolution>>;
+ 393 |   listPrinters(): Promise<Result<readonly PrinterInfo[]>>;
+ 394 |   printReceipt(invoiceId: string): Promise<Result<PrintResult>>;
+ 395 |   printTestReceipt(): Promise<Result<PrintResult>>;
+ 396 |   listSuppliers(): Promise<Result<Supplier[]>>;
+ 397 |   addSupplier(input: NewSupplier): Promise<Result<Supplier>>;
+ 398 |   listSupplierDues(supplierId: string): Promise<Result<SupplierDuesEntry[]>>;
+ 399 |   recordSupplierPayment(supplierId: string, amountPaise: number, note?: string): Promise<Result<SupplierDuesEntry>>;
+ 400 |   createPurchaseOrder(input: NewPurchaseOrder): Promise<Result<PurchaseOrder>>;
+ 401 |   listPurchaseOrders(): Promise<Result<PurchaseOrder[]>>;
+ 402 |   createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>>;
+ 403 |   listDebitNotes(): Promise<Result<DebitNote[]>>;
+ 404 |   licenseCheck(): Promise<Result<LicenseCheckResult>>;
+ 405 |   licenseVerify(key: string): Promise<Result<LicenseCheckResult>>;
+ 406 |   licenseLease(input: LeaseInput): Promise<Result<Lease>>;
+ 407 |   licenseRefresh(key: string): Promise<Result<LicenseCheckResult>>;
+ 408 | }
+ 409 | 
+ 410 | type PosResult<T> = Result<T>;
+ 411 | 
+ 412 | // --- Rust snake_case wire types + explicit snake<->camel mapping (spec D21) ---
+ 413 | export interface RustStoreSettings {
+ 414 |   id: string; shop_name: string; upi_id: string | null; phone: string | null;
+ 415 |   address: string | null; gstin: string | null; updated_at: string;
+ 416 |   invoice_prefix?: string;
+ 417 |   printer_type: string; printer_name: string; printer_address: string;
+ 418 |   paper_width_mm: number; auto_print: boolean;
+ 419 |   round_off_mode?: string; google_email?: string | null; google_refresh_token?: string | null; google_client_id?: string | null;
+ 420 |   last_drive_backup_at?: string | null; last_drive_backup_size_bytes?: number | null;
+ 421 | }
+ 422 | export interface RustNewStoreSettings {
+ 423 |   shop_name?: string; upi_id?: string | null; phone?: string | null;
+ 424 |   address?: string | null; gstin?: string | null;
+ 425 |   printer_type?: string; printer_name?: string; printer_address?: string;
+ 426 |   paper_width_mm?: number; auto_print?: boolean;
+ 427 |   round_off_mode?: string; google_email?: string | null; google_refresh_token?: string | null; google_client_id?: string | null;
+ 428 |   clear_printer?: boolean; clear_google_account?: boolean;
+ 429 |   invoice_prefix?: string;
+ 430 | }
+ 431 | export interface RustProductBatch {
+ 432 |   id: string; product_id: string; batch_code: string; cost_price_paise: number;
+ 433 |   qty_received: number; qty_remaining: number; expiry_date: string | null; created_at: string;
+ 434 | }
+ 435 | export interface RustImportProduct {
+ 436 |   name: string; selling_price_rupees: number; cost_price_rupees: number; stock_qty: number;
+ 437 |   unit: string; gst_rate_percent: number; barcode: string | null;
+ 438 | }
+ 439 | export interface RustImportRowResult {
+ 440 |   index: number; valid: boolean; product: RustImportProduct | null; error: string | null;
+ 441 | }
+ 442 | export interface RustImportResult { imported: number; errors: RustImportRowResult[]; }
+ 443 | 
+ 444 | export function toStoreSettings(r: RustStoreSettings): StoreSettings {
+ 445 |   return {
+ 446 |     id: r.id,
+ 447 |     shopName: r.shop_name,
+ 448 |     upiId: r.upi_id,
+ 449 |     phone: r.phone,
+ 450 |     address: r.address,
+ 451 |     gstin: r.gstin,
+ 452 |     updatedAt: r.updated_at,
+ 453 |     invoicePrefix: r.invoice_prefix ?? 'INV',
+ 454 |     hardware: {
+ 455 |       printerType: (r.printer_type === 'bluetooth' || r.printer_type === 'usb') ? r.printer_type : 'none',
+ 456 |       printerName: r.printer_name ?? '',
+ 457 |       printerAddress: r.printer_address ?? '',
+ 458 |       paperWidth: r.paper_width_mm === 80 ? 80 : 58,
+ 459 |       autoPrint: r.auto_print === true,
+ 460 |     },
+ 461 |     roundOffMode: (r.round_off_mode === 'shop' || r.round_off_mode === 'off') ? r.round_off_mode : 'customer',
+ 462 |     round_off_mode: (r.round_off_mode === 'shop' || r.round_off_mode === 'off') ? r.round_off_mode : 'customer',
+ 463 |     googleEmail: r.google_email ?? null,
+ 464 |     googleRefreshToken: r.google_refresh_token ?? null,
+ 465 |     googleClientId: r.google_client_id ?? null,
+ 466 |     lastDriveBackupAt: r.last_drive_backup_at ?? null,
+ 467 |     lastDriveBackupSizeBytes: r.last_drive_backup_size_bytes ?? null,
+ 468 |   };
+ 469 | }
+ 470 | 
+ 471 | export function fromNewStoreSettings(ts: UpdateStoreSettingsInput): RustNewStoreSettings {
+ 472 |   const out: RustNewStoreSettings = {};
+ 473 |   if ('shopName' in ts && ts.shopName !== undefined) out.shop_name = ts.shopName;
+ 474 |   if ('invoicePrefix' in ts && ts.invoicePrefix !== undefined) out.invoice_prefix = ts.invoicePrefix;
+ 475 |   if ('upiId' in ts) out.upi_id = ts.upiId ?? null;
+ 476 |   if ('phone' in ts) out.phone = ts.phone ?? null;
+ 477 |   if ('address' in ts) out.address = ts.address ?? null;
+ 478 |   if ('gstin' in ts) out.gstin = ts.gstin ?? null;
+ 479 |   const h = ts.hardware;
+ 480 |   if (h && 'printerType' in h && h.printerType !== undefined) out.printer_type = h.printerType;
+ 481 |   if (h && 'printerName' in h && h.printerName !== undefined) out.printer_name = h.printerName;
+ 482 |   if (h && 'printerAddress' in h && h.printerAddress !== undefined) out.printer_address = h.printerAddress;
+ 483 |   if (h && 'paperWidth' in h && h.paperWidth !== undefined) out.paper_width_mm = h.paperWidth;
+ 484 |   if (h && 'autoPrint' in h && h.autoPrint !== undefined) out.auto_print = h.autoPrint;
+ 485 |   if (ts.roundOffMode !== undefined) out.round_off_mode = ts.roundOffMode;
+ 486 |   if ('googleEmail' in ts && ts.googleEmail !== undefined) out.google_email = ts.googleEmail ?? null;
+ 487 |   if ('googleRefreshToken' in ts && ts.googleRefreshToken !== undefined) out.google_refresh_token = ts.googleRefreshToken ?? null;
+ 488 |   if ('googleClientId' in ts && ts.googleClientId !== undefined) out.google_client_id = ts.googleClientId ?? null;
+ 489 |   if (ts.clearPrinter !== undefined) out.clear_printer = ts.clearPrinter;
+ 490 |   if (ts.clearGoogleAccount !== undefined) out.clear_google_account = ts.clearGoogleAccount;
+ 491 |   return out;
+ 492 | }
+ 493 | export function toProductBatch(r: RustProductBatch): ProductBatch {
+ 494 |   return {
+ 495 |     id: r.id, productId: r.product_id, batchCode: r.batch_code, costPricePaise: r.cost_price_paise,
+ 496 |     qtyReceived: r.qty_received, qtyRemaining: r.qty_remaining, expiryDate: r.expiry_date, createdAt: r.created_at,
+ 497 |   };
+ 498 | }
+ 499 | export function fromImportProduct(ts: ImportProduct): RustImportProduct {
+ 500 |   return {
+ 501 |     name: ts.name, selling_price_rupees: ts.sellingPriceRupees, cost_price_rupees: ts.costPriceRupees,
+ 502 |     stock_qty: ts.stockQty, unit: ts.unit, gst_rate_percent: ts.gstRatePercent, barcode: ts.barcode,
+ 503 |   };
+ 504 | }
+ 505 | export function toImportProduct(r: RustImportProduct): ImportProduct {
+ 506 |   return {
+ 507 |     name: r.name, sellingPriceRupees: r.selling_price_rupees, costPriceRupees: r.cost_price_rupees,
+ 508 |     stockQty: r.stock_qty, unit: r.unit as Unit,
+ 509 |     gstRatePercent: r.gst_rate_percent as ImportProduct['gstRatePercent'], barcode: r.barcode,
+ 510 |   };
+ 511 | }
+ 512 | export function toImportResult(r: RustImportResult): ImportResult {
+ 513 |   return {
+ 514 |     imported: r.imported,
+ 515 |     errors: r.errors.map((e) => ({
+ 516 |       index: e.index, valid: e.valid,
+ 517 |       product: e.product ? toImportProduct(e.product) : null, error: e.error,
+ 518 |     })),
+ 519 |   };
+ 520 | }
+ 521 | 
+ 522 | function mapResult<T, U>(r: PosResult<T>, f: (v: T) => U): PosResult<U> {
+ 523 |   return r.ok ? { ok: true, value: f(r.value as T) } : r;
+ 524 | }
+ 525 | 
+ 526 | // --- Extended structs (spec §4.2): Rust snake_case <-> TS camelCase ---
+ 527 | export interface RustProduct {
+ 528 |   id: string; name: string; sku: string; unit: Unit;
+ 529 |   unit_price_paise: number; mrp_paise: number; gst_rate_bps: number;
+ 530 |   stock_qty: number; low_threshold: number; cost_paise: number;
+ 531 |   image_path: string | null; barcode: string | null;
+ 532 |   updated_at: string; device_id: string;
+ 533 | }
+ 534 | export interface RustCartItem {
+ 535 |   product_id: string; qty: number; unit_price_paise: number;
+ 536 |   batch_id: string | null; cost_price_paise: number | null;
+ 537 | }
+ 538 | export interface RustHeldBill {
+ 539 |   id: string; label: string; items: RustCartItem[]; createdAt: string; customerId?: string;
+ 540 | }
+ 541 | export interface RustInvoice {
+ 542 |   id: string; invoice_no: string; items: RustCartItem[];
+ 543 |   subtotal_paise: number; gst_paise: number; cgst_paise: number; sgst_paise: number;
+ 544 |   total_paise: number; round_off_paise: number; discount_paise: number;
+ 545 |   payment_mode: Invoice['paymentMode']; customer_id?: string; created_at: string;
+ 546 | }
+ 547 | 
+ 548 | export interface RustSupplier {
+ 549 |   id: string; name: string; phone: string | null; gstin: string | null;
+ 550 |   credit_balance_paise: number; updated_at: string; device_id: string;
+ 551 | }
+ 552 | export interface RustNewSupplier {
+ 553 |   name: string; phone?: string | null; gstin?: string | null;
+ 554 | }
+ 555 | export interface RustSupplierDuesEntry {
+ 556 |   id: string; supplier_id: string; amount_paise: number;
+ 557 |   kind: 'charge' | 'payment'; note: string; created_at: string;
+ 558 | }
+ 559 | export interface RustNewPurchaseOrderItem {
+ 560 |   product_id: string; batch_id: string | null; qty: number;
+ 561 |   cost_price_paise: number; gst_rate_bps: number;
+ 562 | }
+ 563 | export interface RustNewPurchaseOrder {
+ 564 |   supplier_id: string; idempotency_key: string | null;
+ 565 |   items: RustNewPurchaseOrderItem[];
+ 566 | }
+ 567 | export interface RustPurchaseOrder {
+ 568 |   id: string; supplier_id: string; subtotal_paise: number; gst_paise: number;
+ 569 |   total_paise: number; idempotency_key: string | null; created_at: string;
+ 570 | }
+ 571 | export interface RustNewDebitNoteItem {
+ 572 |   product_id: string; batch_id: string; qty: number;
+ 573 |   cost_price_paise: number; gst_rate_bps: number;
+ 574 | }
+ 575 | export interface RustNewDebitNote {
+ 576 |   supplier_id: string; purchase_order_id: string | null;
+ 577 |   idempotency_key: string | null; items: RustNewDebitNoteItem[];
+ 578 | }
+ 579 | export interface RustDebitNote {
+ 580 |   id: string; supplier_id: string; purchase_order_id: string | null;
+ 581 |   subtotal_paise: number; gst_paise: number; total_paise: number;
+ 582 |   idempotency_key: string | null; created_at: string;
+ 583 | }
+ 584 | 
+ 585 | export function toSupplier(r: RustSupplier): Supplier {
+ 586 |   return {
+ 587 |     id: r.id, name: r.name, phone: r.phone, gstin: r.gstin,
+ 588 |     creditBalancePaise: r.credit_balance_paise, updatedAt: r.updated_at, deviceId: r.device_id,
+ 589 |   };
+ 590 | }
+ 591 | export function fromNewSupplier(input: NewSupplier): RustNewSupplier {
+ 592 |   return { name: input.name, phone: input.phone ?? null, gstin: input.gstin ?? null };
+ 593 | }
+ 594 | export function toSupplierDuesEntry(r: RustSupplierDuesEntry): SupplierDuesEntry {
+ 595 |   return {
+ 596 |     id: r.id, supplierId: r.supplier_id, amountPaise: r.amount_paise,
+ 597 |     kind: r.kind, note: r.note, createdAt: r.created_at,
+ 598 |   };
+ 599 | }
+ 600 | export function fromNewPurchaseOrder(input: NewPurchaseOrder): RustNewPurchaseOrder {
+ 601 |   return {
+ 602 |     supplier_id: input.supplierId,
+ 603 |     idempotency_key: input.idempotencyKey ?? null,
+ 604 |     items: input.items.map((it) => ({
+ 605 |       product_id: it.productId, batch_id: it.batchId ?? null,
+ 606 |       qty: it.qty, cost_price_paise: it.costPricePaise, gst_rate_bps: it.gstRateBps,
+ 607 |     })),
+ 608 |   };
+ 609 | }
+ 610 | export function toPurchaseOrder(r: RustPurchaseOrder): PurchaseOrder {
+ 611 |   return {
+ 612 |     id: r.id, supplierId: r.supplier_id, subtotalPaise: r.subtotal_paise,
+ 613 |     gstPaise: r.gst_paise, totalPaise: r.total_paise,
+ 614 |     idempotencyKey: r.idempotency_key, createdAt: r.created_at,
+ 615 |   };
+ 616 | }
+ 617 | export function fromNewDebitNote(input: NewDebitNote): RustNewDebitNote {
+ 618 |   return {
+ 619 |     supplier_id: input.supplierId,
+ 620 |     purchase_order_id: input.purchaseOrderId ?? null,
+ 621 |     idempotency_key: input.idempotencyKey ?? null,
+ 622 |     items: input.items.map((it) => ({
+ 623 |       product_id: it.productId, batch_id: it.batchId,
+ 624 |       qty: it.qty, cost_price_paise: it.costPricePaise, gst_rate_bps: it.gstRateBps,
+ 625 |     })),
+ 626 |   };
+ 627 | }
+ 628 | export function toDebitNote(r: RustDebitNote): DebitNote {
+ 629 |   return {
+ 630 |     id: r.id, supplierId: r.supplier_id, purchaseOrderId: r.purchase_order_id,
+ 631 |     subtotalPaise: r.subtotal_paise, gstPaise: r.gst_paise, totalPaise: r.total_paise,
+ 632 |     idempotencyKey: r.idempotency_key, createdAt: r.created_at,
+ 633 |   };
+ 634 | }
+ 635 | 
+ 636 | export function toProduct(r: RustProduct): Product {
+ 637 |   return {
+ 638 |     id: r.id, name: r.name, sku: r.sku, unit: r.unit,
+ 639 |     unitPricePaise: r.unit_price_paise, mrpPaise: r.mrp_paise,
+ 640 |     gstRateBps: r.gst_rate_bps as Product['gstRateBps'],
+ 641 |     stockQty: r.stock_qty, lowThreshold: r.low_threshold, costPaise: r.cost_paise,
+ 642 |     imagePath: r.image_path, barcode: r.barcode,
+ 643 |   };
+ 644 | }
+ 645 | export function fromNewProduct(p: Omit<Product, 'id'>) {
+ 646 |   return {
+ 647 |     name: p.name, sku: p.sku, unit: p.unit,
+ 648 |     unit_price_paise: p.unitPricePaise, mrp_paise: p.mrpPaise, gst_rate_bps: p.gstRateBps,
+ 649 |     stock_qty: p.stockQty, low_threshold: p.lowThreshold, cost_paise: p.costPaise,
+ 650 |     barcode: p.barcode && p.barcode.trim() !== '' ? p.barcode.trim() : null,
+ 651 |   };
+ 652 | }
+ 653 | export function fromProductPatch(patch: Partial<Product>) {
+ 654 |   const out: Record<string, unknown> = {};
+ 655 |   if (patch.name !== undefined) out.name = patch.name;
+ 656 |   if (patch.sku !== undefined) out.sku = patch.sku;
+ 657 |   if (patch.unit !== undefined) out.unit = patch.unit;
+ 658 |   if (patch.unitPricePaise !== undefined) out.unit_price_paise = patch.unitPricePaise;
+ 659 |   if (patch.mrpPaise !== undefined) out.mrp_paise = patch.mrpPaise;
+ 660 |   if (patch.gstRateBps !== undefined) out.gst_rate_bps = patch.gstRateBps;
+ 661 |   if (patch.stockQty !== undefined) out.stock_qty = patch.stockQty;
+ 662 |   if (patch.lowThreshold !== undefined) out.low_threshold = patch.lowThreshold;
+ 663 |   if (patch.costPaise !== undefined) out.cost_paise = patch.costPaise;
+ 664 |   if (patch.barcode !== undefined) out.barcode = patch.barcode;
+ 665 |   if (patch.imagePath !== undefined) out.image_path = patch.imagePath;
+ 666 |   return out;
+ 667 | }
+ 668 | export function toCartItem(r: RustCartItem): CartItem {
+ 669 |   return {
+ 670 |     productId: r.product_id, qty: r.qty, unitPricePaise: r.unit_price_paise,
+ 671 |     batchId: r.batch_id, costPricePaise: r.cost_price_paise,
+ 672 |   };
+ 673 | }
+ 674 | export function toHeldBill(r: RustHeldBill): HeldBill {
+ 675 |   return {
+ 676 |     id: r.id, label: r.label, items: r.items.map(toCartItem), createdAt: r.createdAt,
+ 677 |     ...(r.customerId ? { customerId: r.customerId } : {}),
+ 678 |   };
+ 679 | }
+ 680 | export function toInvoice(r: RustInvoice): Invoice {
+ 681 |   return {
+ 682 |     id: r.id, invoiceNo: r.invoice_no, items: r.items.map(toCartItem),
+ 683 |     subtotalPaise: r.subtotal_paise, gstPaise: r.gst_paise,
+ 684 |     cgstPaise: r.cgst_paise, sgstPaise: r.sgst_paise, totalPaise: r.total_paise,
+ 685 |     roundOffPaise: r.round_off_paise, discountPaise: r.discount_paise,
+ 686 |     paymentMode: r.payment_mode,
+ 687 |     ...(r.customer_id ? { customerId: r.customer_id } : {}),
+ 688 |     createdAt: r.created_at,
+ 689 |   };
+ 690 | }
+ 691 | 
+ 692 | type RustBackupArtifact = { path: string; file_name: string; size_bytes: number; sha256: string; created_at: string };
+ 693 | type RustBackupPreview = { valid: boolean; magic_ok: boolean; sha256_ok: boolean; invoice_count: number; product_count: number; shop_name: string | null };
+ 694 | type RustRestoreResult = { restored: boolean; invoice_count: number; product_count: number; settings_restored: boolean };
+ 695 | type RustReportArtifact = { path: string; file_name: string; mime_type: string; record_count: number };
+ 696 | type RustGoogleDriveStatus = { connected: boolean; email: string | null; last_backup_at: string | null; last_backup_size_bytes: number | null };
+ 697 | type RustGoogleDriveBackupInfo = { file_id: string; file_name: string; size_bytes: number; created_at: string };
+ 698 | type RustInsightsReport = { items: StockInsight[]; expected_revenue_paise: number; collected_revenue_paise: number; total_discount_paise: number; discount_rate_bps: number; net_margin_after_discount_paise: number };
+ 699 | 
+ 700 | function toBackupArtifact(r: RustBackupArtifact): BackupArtifact { return { ...r, fileName: r.file_name, sizeBytes: r.size_bytes, createdAt: r.created_at }; }
+ 701 | function toBackupPreview(r: RustBackupPreview): BackupPreview { return { ...r, magicOk: r.magic_ok, sha256Ok: r.sha256_ok, invoiceCount: r.invoice_count, productCount: r.product_count, shopName: r.shop_name }; }
+ 702 | function toRestoreResult(r: RustRestoreResult): RestoreResult { return { ...r, invoiceCount: r.invoice_count, productCount: r.product_count, settingsRestored: r.settings_restored }; }
+ 703 | function toReportArtifact(r: RustReportArtifact): ReportArtifact { return { ...r, fileName: r.file_name, mimeType: r.mime_type, recordCount: r.record_count }; }
+ 704 | function toGoogleDriveStatus(r: RustGoogleDriveStatus): GoogleDriveStatus { return { ...r, lastBackupAt: r.last_backup_at, lastBackupSizeBytes: r.last_backup_size_bytes }; }
+ 705 | function toGoogleDriveBackupInfo(r: RustGoogleDriveBackupInfo): GoogleDriveBackupInfo { return { ...r, fileId: r.file_id, fileName: r.file_name, sizeBytes: r.size_bytes, createdAt: r.created_at }; }
+ 706 | function toInsightsReport(r: RustInsightsReport): InsightsReport { return { ...r, expectedRevenuePaise: r.expected_revenue_paise, collectedRevenuePaise: r.collected_revenue_paise, totalDiscountPaise: r.total_discount_paise, discountRateBps: r.discount_rate_bps, netMarginAfterDiscountPaise: r.net_margin_after_discount_paise }; }
+ 707 | 
+ 708 | // --- b-10 Rust license wire mapping ---
+ 709 | type RustLease = { id?: string; license_key: string; last_seen: string; expires_at: string };
+ 710 | type RustLicenseCheckOutput = { status: string; error_code?: string | null; message: string };
+ 711 | 
+ 712 | function toLicenseCheckResult(r: RustLicenseCheckOutput): LicenseCheckResult {
+ 713 |   const statuses: readonly LicenseStatus[] = ['valid', 'expired', 'missing', 'clock_rollback'];
+ 714 |   const status = (statuses.includes(r.status as LicenseStatus) ? r.status : 'missing') as LicenseStatus;
+ 715 |   const codes = [LICENSE_EXPIRED, ENTITLEMENT_REQUIRED, CLOCK_ROLLBACK] as const;
+ 716 |   const errorCode = (codes as readonly string[]).includes(r.error_code ?? '') ? (r.error_code as LicenseCheckResult['errorCode']) : undefined;
+ 717 |   return { status, ...(errorCode ? { errorCode } : {}), message: r.message };
+ 718 | }
+ 719 | function toLease(r: RustLease): Lease {
+ 720 |   return { license_key: r.license_key, last_seen: r.last_seen, expires_at: r.expires_at };
+ 721 | }
+ 722 | 
+ 723 | export class TauriPosApi implements PosApi {
+ 724 |   constructor(private readonly invokeCommand: typeof invoke = invoke) {}
+ 725 | 
+ 726 |   async listProducts(): Promise<Result<Product[]>> { const r = await this.invokeCommand<PosResult<RustProduct[]>>('product_list', {}); return mapResult(r, (rows) => rows.map(toProduct)); }
+ 727 |   async addProduct(p: Omit<Product,'id'>): Promise<Result<Product>> { const r = await this.invokeCommand<PosResult<RustProduct>>('product_add', { p: fromNewProduct(p) }); return mapResult(r, toProduct); }
+ 728 |   async updateProduct(id: string, patch: Partial<Product>): Promise<Result<Product>> { const r = await this.invokeCommand<PosResult<RustProduct>>('product_update', { id, patch: fromProductPatch(patch) }); return mapResult(r, toProduct); }
+ 729 |   async getProduct(id: string): Promise<Result<Product | null>> { const r = await this.invokeCommand<PosResult<RustProduct | null>>('product_get', { id }); return mapResult(r, (v) => (v ? toProduct(v) : null)); }
+ 730 |   async stockIn(productId: string, qty: number): Promise<Result<Product>> { const r = await this.invokeCommand<PosResult<RustProduct>>('stock_in', { productId, qty }); return mapResult(r, toProduct); }
+ 731 |   listCustomers(): Promise<Result<Customer[]>> { return this.invokeCommand<PosResult<Customer[]>>('customer_list', {}); }
+ 732 |   async addCustomer(input: NewCustomer): Promise<Result<Customer>> { return this.invokeCommand<PosResult<Customer>>('customer_add', { input }); }
+ 733 |   recordPayment(customerId: string, amountPaise: number, note?: string): Promise<Result<KhataEntry>> { return this.invokeCommand<PosResult<KhataEntry>>('payment_record', { customerId, amountPaise, note: note ?? null }); }
+ 734 |   listKhata(customerId: string): Promise<Result<KhataEntry[]>> { return this.invokeCommand<PosResult<KhataEntry[]>>('khata_list', { customerId }); }
+ 735 |   async listCart(): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_list', {}); return mapResult(r, (rows) => rows.map(toCartItem)); }
+ 736 |   async addToCart(productId: string, qty: number, batchId?: string | null): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_add', { productId, qty, batchId: batchId ?? null }); return mapResult(r, (rows) => rows.map(toCartItem)); }
+ 737 |   async updateCartItem(productId: string, qty: number): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_update', { productId, qty }); return mapResult(r, (rows) => rows.map(toCartItem)); }
+ 738 |   async removeCartItem(productId: string): Promise<Result<CartItem[]>> { const r = await this.invokeCommand<PosResult<RustCartItem[]>>('cart_remove', { productId }); return mapResult(r, (rows) => rows.map(toCartItem)); }
+ 739 |   clearCart(): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('cart_clear', {}); }
+ 740 |   async listHeldBills(): Promise<Result<HeldBill[]>> { const r = await this.invokeCommand<PosResult<RustHeldBill[]>>('held_bill_list', {}); return mapResult(r, (rows) => rows.map(toHeldBill)); }
+ 741 |   async holdBill(label: string, customerId?: string): Promise<Result<HeldBill>> { const r = await this.invokeCommand<PosResult<RustHeldBill>>('held_bill_hold', { label, customerId: customerId ?? null }); return mapResult(r, toHeldBill); }
+ 742 |   async recallHeldBill(id: string): Promise<Result<HeldBill>> { const r = await this.invokeCommand<PosResult<RustHeldBill>>('held_bill_recall', { id }); return mapResult(r, toHeldBill); }
+ 743 |   deleteHeldBill(id: string): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('held_bill_delete', { id }); }
+ 744 |   async checkout(input: CheckoutInput): Promise<Result<Invoice>> { const r = await this.invokeCommand<PosResult<RustInvoice>>('checkout', { input }); return mapResult(r, toInvoice); }
+ 745 |   listInsights(): Promise<Result<StockInsight[]>> { return this.invokeCommand<PosResult<StockInsight[]>>('insights_list', {}); }
+ 746 |   private readStoredMaxHeldBills(): number {
+ 747 |     const raw = storageGet(TAURI_MAX_HELD_BILLS_KEY);
+ 748 |     const n = raw === null ? NaN : Number(raw);
+ 749 |     return Number.isInteger(n) && n >= 1 && n <= 10 ? n : 3;
+ 750 |   }
+ 751 |   private storeMaxHeldBills(v: number): void {
+ 752 |     storageSet(TAURI_MAX_HELD_BILLS_KEY, String(v));
+ 753 |   }
+ 754 |   async getStoreSettings(): Promise<Result<StoreSettings>> {
+ 755 |     const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_get', {});
+ 756 |     return mapResult(r, (s) => {
+ 757 |       const out = toStoreSettings(s);
+ 758 |       const maxHeldBills = this.readStoredMaxHeldBills();
+ 759 |       return { ...out, maxHeldBills, max_held_bills: maxHeldBills };
+ 760 |     });
+ 761 |   }
+ 762 |   async updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>> {
+ 763 |     const rawMaxHeld = input.maxHeldBills !== undefined ? input.maxHeldBills : input.max_held_bills;
+ 764 |     if (rawMaxHeld !== undefined && (!Number.isInteger(rawMaxHeld) || rawMaxHeld < 1 || rawMaxHeld > 10)) {
+ 765 |       return { ok: false, error: { code: 'invalid_amount', message: 'maxHeldBills must be an integer between 1 and 10' } };
+ 766 |     }
+ 767 |     const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_update', { input: fromNewStoreSettings(input) });
+ 768 |     return mapResult(r, (s) => {
+ 769 |       const out = toStoreSettings(s);
+ 770 |       if (rawMaxHeld !== undefined) this.storeMaxHeldBills(rawMaxHeld);
+ 771 |       const maxHeldBills = rawMaxHeld !== undefined ? rawMaxHeld : this.readStoredMaxHeldBills();
+ 772 |       return { ...out, maxHeldBills, max_held_bills: maxHeldBills };
+ 773 |     });
+ 774 |   }
+ 775 |   async bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>> {
+ 776 |     const r = await this.invokeCommand<PosResult<RustImportResult>>('bulk_import_products', { items: items.map(fromImportProduct) });
+ 777 |     return mapResult(r, toImportResult);
+ 778 |   }
+ 779 |   saveProductImage(productId: string, base64Webp: string): Promise<Result<string>> {
+ 780 |     return this.invokeCommand<PosResult<string>>('save_product_image', { productId, base64Webp });
+ 781 |   }
+ 782 |   async listProductBatches(productId: string): Promise<Result<ProductBatch[]>> {
+ 783 |     const r = await this.invokeCommand<PosResult<RustProductBatch[]>>('list_product_batches', { productId });
+ 784 |     return mapResult(r, (rows) => rows.map(toProductBatch));
+ 785 |   }
+ 786 |   // Rust wire is already camelCase fields + "type" tag, matching TS ScanResolution 1:1.
+ 787 |   async resolveScanCode(code: string): Promise<Result<ScanResolution>> {
+ 788 |     const r = await this.invokeCommand<PosResult<ScanResolution>>('resolve_scan_code', { code });
+ 789 |     return r;
+ 790 |   }
+ 791 |   async listPrinters(): Promise<Result<readonly PrinterInfo[]>> {
+ 792 |     const r = await this.invokeCommand<PosResult<PrinterInfo[]>>('list_printers', {});
+ 793 |     return r;
+ 794 |   }
+ 795 |   async printReceipt(invoiceId: string): Promise<Result<PrintResult>> {
+ 796 |     const r = await this.invokeCommand<PosResult<PrintResult>>('print_receipt', { invoiceId });
+ 797 |     return r;
+ 798 |   }
+ 799 |   async printTestReceipt(): Promise<Result<PrintResult>> {
+ 800 |     const r = await this.invokeCommand<PosResult<PrintResult>>('print_test_receipt', {});
+ 801 |     return r;
  802 |   }
- 803 |   async googleDriveCompleteCode(code: string, clientId?: string, codeVerifier?: string, redirectUri?: string): Promise<Result<GoogleDriveStatus>> {
- 804 |     const r = await this.invokeCommand<PosResult<RustGoogleDriveStatus>>('google_drive_complete_code_cmd', { code, clientId: clientId ?? null, codeVerifier: codeVerifier ?? null, redirectUri: redirectUri ?? null }); return mapResult(r, toGoogleDriveStatus);
- 805 |   }
- 806 |   async googleDriveDisconnect(): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('google_drive_disconnect_cmd', {}); }
- 807 |   async googleDriveBackupNow(cacheDir?: string): Promise<Result<GoogleDriveBackupInfo>> { const r = await this.invokeCommand<PosResult<RustGoogleDriveBackupInfo>>('google_drive_backup_now_cmd', { cacheDir: await this.resolveDir(cacheDir) }); return mapResult(r, toGoogleDriveBackupInfo); }
- 808 |   async googleDriveListBackups(): Promise<Result<readonly GoogleDriveBackupInfo[]>> { const r = await this.invokeCommand<PosResult<RustGoogleDriveBackupInfo[]>>('google_drive_list_backups_cmd', {}); return mapResult(r, (rows) => rows.map(toGoogleDriveBackupInfo)); }
- 809 |   async googleDriveRestore(fileId: string, cacheDir?: string): Promise<Result<RestoreResult>> { const r = await this.invokeCommand<PosResult<RustRestoreResult>>('google_drive_restore_cmd', { fileId, cacheDir: await this.resolveDir(cacheDir) }); return mapResult(r, toRestoreResult); }
- 810 |   async getInsightsSummary(): Promise<Result<InsightsReport>> { const r = await this.invokeCommand<PosResult<RustInsightsReport>>('insights_summary', {}); return mapResult(r, toInsightsReport); }
- 811 |   async listSuppliers(): Promise<Result<Supplier[]>> { const r = await this.invokeCommand<PosResult<RustSupplier[]>>('supplier_list', {}); return mapResult(r, (rows) => rows.map(toSupplier)); }
- 812 |   async addSupplier(input: NewSupplier): Promise<Result<Supplier>> { const r = await this.invokeCommand<PosResult<RustSupplier>>('supplier_add', { input: fromNewSupplier(input) }); return mapResult(r, toSupplier); }
- 813 |   async listSupplierDues(supplierId: string): Promise<Result<SupplierDuesEntry[]>> { const r = await this.invokeCommand<PosResult<RustSupplierDuesEntry[]>>('supplier_dues_list', { supplierId }); return mapResult(r, (rows) => rows.map(toSupplierDuesEntry)); }
- 814 |   async recordSupplierPayment(supplierId: string, amountPaise: number, note?: string): Promise<Result<SupplierDuesEntry>> { const r = await this.invokeCommand<PosResult<RustSupplierDuesEntry>>('supplier_payment_record', { supplierId, amountPaise, note: note ?? null }); return mapResult(r, toSupplierDuesEntry); }
- 815 |   async createPurchaseOrder(input: NewPurchaseOrder): Promise<Result<PurchaseOrder>> { const r = await this.invokeCommand<PosResult<RustPurchaseOrder>>('purchase_order_create', { input: fromNewPurchaseOrder(input) }); return mapResult(r, toPurchaseOrder); }
- 816 |   async listPurchaseOrders(): Promise<Result<PurchaseOrder[]>> { const r = await this.invokeCommand<PosResult<RustPurchaseOrder[]>>('purchase_order_list', {}); return mapResult(r, (rows) => rows.map(toPurchaseOrder)); }
- 817 |   async createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>> { const r = await this.invokeCommand<PosResult<RustDebitNote>>('debit_note_create', { input: fromNewDebitNote(input) }); return mapResult(r, toDebitNote); }
- 818 |   async listDebitNotes(): Promise<Result<DebitNote[]>> { const r = await this.invokeCommand<PosResult<RustDebitNote[]>>('debit_note_list', {}); return mapResult(r, (rows) => rows.map(toDebitNote)); }
- 819 |   async licenseCheck(): Promise<Result<LicenseCheckResult>> {
- 820 |     const r = await this.invokeCommand<PosResult<RustLicenseCheckOutput>>('license_check', {});
- 821 |     return mapResult(r, toLicenseCheckResult);
- 822 |   }
- 823 |   async licenseVerify(key: string): Promise<Result<LicenseCheckResult>> {
- 824 |     const r = await this.invokeCommand<PosResult<RustLicenseCheckOutput>>('license_verify', { input: { key } });
- 825 |     return mapResult(r, toLicenseCheckResult);
- 826 |   }
- 827 |   async licenseLease(input: LeaseInput): Promise<Result<Lease>> {
- 828 |     const r = await this.invokeCommand<PosResult<RustLease>>('license_lease', { input: { license_key: input.license_key } });
- 829 |     return mapResult(r, toLease);
- 830 |   }
- 831 |   async licenseRefresh(key: string): Promise<Result<LicenseCheckResult>> {
- 832 |     const r = await this.invokeCommand<PosResult<RustLicenseCheckOutput>>('license_refresh', { input: { key } });
- 833 |     return mapResult(r, toLicenseCheckResult);
- 834 |   }
- 835 | }
- 836 | 
- 837 | // MockPosApi when VITE_POS_MODE=mock, else TauriPosApi
- 838 | export function getPosApi(): PosApi {
- 839 |   const mode = (import.meta as unknown as { env?: { VITE_POS_MODE?: string } }).env?.VITE_POS_MODE;
- 840 |   return mode === 'mock' ? new MockPosApi() : new TauriPosApi();
- 841 | }
- 842 | 
- 843 | export interface InvoiceTotals {
- 844 |   subtotalPaise: number; gstPaise: number; cgstPaise: number; sgstPaise: number;
- 845 |   totalPaise: number; discountPaise: number; roundOffPaise: number;
- 846 | }
- 847 | 
- 848 | export function previewInvoiceTotals(
- 849 |   items: CartItem[], products: Product[], discountPaise = 0, roundOffPaise = 0, roundOffMode?: RoundOffMode,
- 850 | ): InvoiceTotals {
- 851 |   let subtotalPaise = 0; let gstPaise = 0;
- 852 |   for (const item of items) {
- 853 |     const product = products.find((p) => p.id === item.productId);
- 854 |     const gross = lineGrossPaise(item);
- 855 |     subtotalPaise += gross;
- 856 |     gstPaise += lineGstPaiseFor(gross, product ? product.gstRateBps : 0);
- 857 |   }
- 858 |   const cgstPaise = Math.floor(gstPaise / 2);
- 859 |   const sgstPaise = gstPaise - cgstPaise;
- 860 |   let effectiveRoundOffPaise = roundOffPaise;
- 861 |   if (roundOffMode === 'customer' || roundOffMode === 'shop') {
- 862 |     const net = subtotalPaise - discountPaise;
- 863 |     const rem = ((net % 100) + 100) % 100;
- 864 |     effectiveRoundOffPaise = roundOffMode === 'customer' ? (rem === 0 ? 0 : -rem) : (rem === 0 ? 0 : 100 - rem);
- 865 |   }
- 866 |   const totalPaise = Math.max(0, subtotalPaise - discountPaise + effectiveRoundOffPaise);
- 867 |   return { subtotalPaise, gstPaise, cgstPaise, sgstPaise, totalPaise, discountPaise, roundOffPaise: effectiveRoundOffPaise };
- 868 | }
- 869 | 
- 870 | const STORAGE_KEY = 'hal-khata-pos-v1';
- 871 | const memoryStore: Record<string, string> = {};
- 872 | 
- 873 | function storageGet(key: string): string | null {
- 874 |   try {
- 875 |     if (typeof localStorage !== 'undefined') return localStorage.getItem(key);
- 876 |   } catch { /* fall through */ }
- 877 |   return memoryStore[key] ?? null;
- 878 | }
- 879 | function storageSet(key: string, value: string): void {
- 880 |   memoryStore[key] = value;
- 881 |   try {
- 882 |     if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
- 883 |   } catch { /* in-memory fallback retained */ }
- 884 | }
- 885 | 
- 886 | interface MockKhataEntry extends KhataEntry {
- 887 |   invoiceId?: string;
- 888 | }
- 889 | 
- 890 | interface MockState {
- 891 |   products: Product[]; customers: Customer[]; khata: MockKhataEntry[];
- 892 |   cart: CartItem[]; heldBills: HeldBill[]; invoices: Invoice[];
- 893 |   batches: ProductBatch[];
- 894 |   storeSettings: StoreSettings;
- 895 |   invoiceSequences: Record<string, number>;
- 896 |   backupBlob?: string;
- 897 |   backupPath?: string;
- 898 |   googleBackups?: GoogleDriveBackupInfo[];
- 899 |   lastReportCsv?: string;
- 900 |   suppliers?: Supplier[];
- 901 |   supplierDues?: SupplierDuesEntry[];
- 902 |   purchaseOrders?: PurchaseOrder[];
- 903 |   debitNotes?: DebitNote[];
- 904 |   idempotencyKeys?: Array<{ domain: 'purchase_order' | 'debit_note'; key: string; payloadHash: string; referenceId: string }>;
- 905 |   licenseKey?: string;
- 906 |   license?: LicenseKey;
- 907 |   lease?: Lease;
- 908 | }
- 909 | 
- 910 | // b-09: parseInvoicePrefix and normalizeStoredInvoicePrefix are exported above (§3.2).
- 911 | 
- 912 | function defaultStoreSettings(): StoreSettings {
- 913 |   return {
- 914 |     id: '1', shopName: 'Hal-Khata', upiId: null, phone: null, address: null, gstin: null,
- 915 |     updatedAt: new Date().toISOString(),
- 916 |     invoicePrefix: 'INV',
- 917 |     hardware: { printerType: 'none', printerName: '', printerAddress: '', paperWidth: 58, autoPrint: false },
- 918 |     roundOffMode: 'customer', round_off_mode: 'customer',
- 919 |     maxHeldBills: 3, max_held_bills: 3,
- 920 |     googleEmail: null, googleRefreshToken: null, googleClientId: null, lastDriveBackupAt: null, lastDriveBackupSizeBytes: null,
- 921 |   };
- 922 | }
- 923 | const MOCK_PRINTERS: PrinterInfo[] = [
- 924 |   { id: 'mock-bt-1', name: 'RPP02N (Mock)', type: 'bluetooth', address: '00:11:22:33:44:55', paperWidth: 58 },
- 925 |   { id: 'mock-usb-1', name: 'USB Printer (Mock)', type: 'usb', address: '/dev/ttyUSB0', paperWidth: 80 },
- 926 | ];
- 927 | 
- 928 | function normalizeState(raw: MockState): MockState {
- 929 |   const state: MockState = {
- 930 |     products: Array.isArray(raw.products) ? raw.products : [],
- 931 |     customers: Array.isArray(raw.customers) ? raw.customers : [],
- 932 |     khata: Array.isArray(raw.khata) ? raw.khata : [],
- 933 |     cart: Array.isArray(raw.cart) ? raw.cart : [],
- 934 |     heldBills: Array.isArray(raw.heldBills) ? raw.heldBills : [],
- 935 |     invoices: Array.isArray(raw.invoices) ? raw.invoices : [],
- 936 |     batches: Array.isArray(raw.batches) ? raw.batches : [],
- 937 |     storeSettings: raw.storeSettings ?? defaultStoreSettings(),
- 938 |     invoiceSequences: typeof raw.invoiceSequences === 'object' && raw.invoiceSequences !== null ? raw.invoiceSequences : {},
- 939 |     backupBlob: raw.backupBlob, backupPath: raw.backupPath,
- 940 |     googleBackups: Array.isArray(raw.googleBackups) ? raw.googleBackups : [],
- 941 |     lastReportCsv: raw.lastReportCsv,
- 942 |     suppliers: Array.isArray(raw.suppliers) ? raw.suppliers : [],
- 943 |     supplierDues: Array.isArray(raw.supplierDues) ? raw.supplierDues : [],
- 944 |     purchaseOrders: Array.isArray(raw.purchaseOrders) ? raw.purchaseOrders : [],
- 945 |     debitNotes: Array.isArray(raw.debitNotes) ? raw.debitNotes : [],
- 946 |     idempotencyKeys: Array.isArray(raw.idempotencyKeys) ? raw.idempotencyKeys : [],
- 947 |     licenseKey: (() => {
- 948 |       const ls = (raw as { licenseState?: { licenseKey?: string; license?: LicenseKey; lease?: Lease } }).licenseState;
- 949 |       if (typeof raw.licenseKey === 'string') return raw.licenseKey;
- 950 |       if (typeof ls?.licenseKey === 'string') return ls.licenseKey;
- 951 |       if (raw.license && typeof raw.license.key === 'string') return raw.license.key;
- 952 |       if (ls?.license && typeof ls.license.key === 'string') return ls.license.key;
- 953 |       return undefined;
- 954 |     })(),
- 955 |     license: (() => {
- 956 |       const ls = (raw as { licenseState?: { license?: LicenseKey } }).licenseState;
- 957 |       const cand = raw.license ?? ls?.license;
- 958 |       if (cand && typeof cand === 'object' && typeof cand.key === 'string' && typeof cand.issued_at === 'string' && typeof cand.expires_at === 'string' && typeof cand.plan === 'string' && typeof cand.signature === 'string') {
- 959 |         return { key: cand.key, issued_at: cand.issued_at, expires_at: cand.expires_at, plan: cand.plan, signature: cand.signature };
- 960 |       }
- 961 |       return undefined;
- 962 |     })(),
- 963 |     lease: (() => {
- 964 |       const ls = (raw as { licenseState?: { lease?: Lease } }).licenseState;
- 965 |       const cand = raw.lease ?? ls?.lease;
- 966 |       if (cand && typeof cand === 'object' && typeof cand.license_key === 'string' && typeof cand.last_seen === 'string' && typeof cand.expires_at === 'string') {
- 967 |         return { license_key: cand.license_key, last_seen: cand.last_seen, expires_at: cand.expires_at };
- 968 |       }
- 969 |       return undefined;
- 970 |     })(),
- 971 |   };
- 972 |   // b-09: migrate legacy invoiceSeq into per-FY sequence map (keyed by current FY)
- 973 |   const legacySeq = (raw as { invoiceSeq?: number }).invoiceSeq;
- 974 |   if (typeof legacySeq === 'number' && legacySeq > 0) {
- 975 |     state.invoiceSequences[fyScopeKeyFromUtcMs(Date.now())] = legacySeq;
- 976 |   }
- 977 |   { const hw = { ...defaultStoreSettings().hardware, ...(state.storeSettings?.hardware ?? {}) };
- 978 |     if (hw.paperWidth !== 80) hw.paperWidth = 58;
- 979 |     if (!['none', 'bluetooth', 'usb'].includes(hw.printerType)) hw.printerType = 'none';
- 980 |     state.storeSettings = { ...defaultStoreSettings(), ...state.storeSettings, invoicePrefix: normalizeStoredInvoicePrefix(state.storeSettings.invoicePrefix), hardware: hw };
- 981 |     if (!['customer','shop','off'].includes(state.storeSettings.roundOffMode as string)) state.storeSettings = { ...state.storeSettings, roundOffMode: 'customer', round_off_mode: 'customer' };
- 982 |     state.storeSettings = { ...state.storeSettings, round_off_mode: state.storeSettings.roundOffMode, googleEmail: state.storeSettings.googleEmail ?? null, googleRefreshToken: state.storeSettings.googleRefreshToken ?? null, googleClientId: state.storeSettings.googleClientId ?? null, lastDriveBackupAt: state.storeSettings.lastDriveBackupAt ?? null, lastDriveBackupSizeBytes: state.storeSettings.lastDriveBackupSizeBytes ?? null };
- 983 |     const rawMaxHeld = state.storeSettings.maxHeldBills ?? state.storeSettings.max_held_bills;
- 984 |     const maxHeld = typeof rawMaxHeld === 'number' && Number.isInteger(rawMaxHeld) && rawMaxHeld >= 1 && rawMaxHeld <= 10 ? rawMaxHeld : 3;
- 985 |     state.storeSettings = { ...state.storeSettings, maxHeldBills: maxHeld, max_held_bills: maxHeld }; }
- 986 |   for (const p of state.products) {
- 987 |     p.imagePath = p.imagePath ?? null;
- 988 |     p.barcode = normalizeBarcode(p.barcode);
- 989 |   }
- 990 |   for (const item of state.cart) {
- 991 |     item.batchId = item.batchId ?? null;
- 992 |     item.costPricePaise = item.costPricePaise ?? null;
- 993 |   }
- 994 |   for (const inv of state.invoices) {
- 995 |     inv.invoiceNo = inv.invoiceNo ?? 'INV-0001';
- 996 |     for (const item of inv.items ?? []) {
- 997 |       item.batchId = item.batchId ?? null;
- 998 |       item.costPricePaise = item.costPricePaise ?? null;
- 999 |     }
-1000 |   }
-1001 |   for (const b of state.heldBills) {
-1002 |     for (const item of b.items ?? []) {
-1003 |       item.batchId = item.batchId ?? null;
-1004 |       item.costPricePaise = item.costPricePaise ?? null;
-1005 |     }
-1006 |   }
-1007 |   // b-09: backfill legacy khata charge entries whose note is 'Invoice <uuid>'
-1008 |   // matching an invoice id -> readable note 'Invoice <invoiceNo>'
-1009 |   const invById = new Map(state.invoices.map((i) => [i.id, i.invoiceNo]));
-1010 |   for (const k of state.khata) {
-1011 |     if (k.kind !== 'charge') continue;
-1012 |     const m = k.note.match(/^Invoice (.+)$/);
-1013 |     if (m && invById.has(m[1])) {
-1014 |       k.note = `Invoice ${invById.get(m[1])}`;
-1015 |       (k as MockKhataEntry).invoiceId = m[1];
-1016 |     }
-1017 |   }
-1018 |   return state;
-1019 | }
-1020 | 
-1021 | function uid(prefix: string): string {
-1022 |   const rand = typeof crypto !== 'undefined' && 'randomUUID' in crypto
-1023 |     ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
-1024 |   return `${prefix}-${rand}`;
-1025 | }
-1026 | 
-1027 | function seedState(): MockState {
-1028 |   const P = (n: number, name: string, sku: string, unit: Unit, price: number, mrp: number,
-1029 |     gst: Product['gstRateBps'], stock: number, low: number, cost: number, barcode: string | null = null): Product =>
-1030 |     ({ id: `p-${n}`, name, sku, unit, unitPricePaise: price, mrpPaise: mrp, gstRateBps: gst, stockQty: stock, lowThreshold: low, costPaise: cost, imagePath: null, barcode });
-1031 |   const products: Product[] = [
-1032 |     P(1, 'Aashirvaad Atta 10kg', 'SKU-001', 'pcs', 48500, 52000, 0, 40, 10, 42000),
-1033 |     P(2, 'Tata Salt 1kg', 'SKU-002', 'pcs', 2800, 3000, 0, 120, 20, 2400, '890100100001'),
-1034 |     P(3, 'Basmati Rice 5kg', 'SKU-003', 'pcs', 64900, 69900, 0, 25, 8, 56000),
-1035 |     P(4, 'Toor Dal 1kg', 'SKU-004', 'pcs', 14900, 16500, 0, 3, 10, 12500),
-1036 |     P(5, 'Amul Taaza Milk 1ltr', 'SKU-005', 'ltr', 6600, 6600, 0, 0, 12, 6000),
-1037 |     P(6, 'Sugar 1kg', 'SKU-006', 'pcs', 4300, 4500, 0, 80, 15, 3800),
-1038 |     P(7, 'Sunflower Oil 1ltr', 'SKU-007', 'ltr', 13500, 14500, 1200, 30, 10, 11500),
-1039 |     P(8, 'Parle-G Biscuits', 'SKU-008', 'pcs', 2500, 2500, 1200, 200, 40, 2100),
-1040 |     P(9, 'Maggi Noodles 12-pack', 'SKU-009', 'pcs', 16800, 18000, 1200, 45, 12, 14500),
-1041 |     P(10, 'Coca-Cola 750ml', 'SKU-010', 'pcs', 4000, 4000, 2800, 60, 15, 3300),
-1042 |     P(11, 'Wheat Flour (loose)', 'SKU-011', 'kg', 4200, 4500, 0, 2, 20, 3600),
-1043 |     P(12, 'Onion', 'SKU-012', 'kg', 3500, 4000, 0, 50, 10, 2800),
-1044 |     P(13, 'Tomato', 'SKU-013', 'kg', 4000, 4500, 0, 35, 10, 3000),
-1045 |     P(14, 'Potato', 'SKU-014', 'kg', 3000, 3200, 0, 5, 15, 2400),
-1046 |     P(15, 'Tea Powder 250g', 'SKU-015', 'pcs', 14000, 15000, 500, 28, 8, 11800),
-1047 |     P(16, 'Coffee Powder 100g', 'SKU-016', 'pcs', 9500, 10000, 1200, 18, 6, 8000),
-1048 |     P(17, 'Surf Excel 1kg', 'SKU-017', 'pcs', 11500, 12000, 1800, 22, 8, 9800),
-1049 |     P(18, 'Vim Bar', 'SKU-018', 'pcs', 3500, 3800, 1800, 70, 20, 2900),
-1050 |     P(19, 'Colgate 150g', 'SKU-019', 'pcs', 10500, 11000, 1800, 26, 10, 8800),
-1051 |     P(20, 'Dove Soap', 'SKU-020', 'pcs', 4500, 4500, 1800, 8, 12, 3800),
-1052 |     P(21, 'Jeera 100g', 'SKU-021', 'pcs', 8500, 9000, 500, 15, 5, 7000),
-1053 |     P(22, 'Chilli Powder 100g', 'SKU-022', 'pcs', 6000, 6500, 500, 1, 6, 5000),
-1054 |     P(23, 'Groundnut Oil 1ltr', 'SKU-023', 'ltr', 18500, 19500, 1200, 14, 6, 16000),
-1055 |     P(24, 'Notebook A4', 'SKU-024', 'pcs', 9000, 10000, 1200, 33, 10, 7500),
-1056 |     P(25, 'Refined Flour (Maida)', 'SKU-025', 'kg', 3800, 4000, 0, 44, 12, 3200),
-1057 |   ];
-1058 |   const customers: Customer[] = [
-1059 |     { id: 'c-1', name: 'Ramesh Gupta', phone: '9812345670', creditBalancePaise: 245000 },
-1060 |     { id: 'c-2', name: 'Sunita Devi', phone: '9823456701', creditBalancePaise: 0 },
-1061 |     { id: 'c-3', name: 'Imran Sheikh', phone: '9834567012', creditBalancePaise: 125050 },
-1062 |     { id: 'c-4', name: 'Priya Nair', phone: '9845670123', creditBalancePaise: -50000 },
-1063 |     { id: 'c-5', name: 'Arjun Patel', phone: '9856701234', creditBalancePaise: 80000 },
-1064 |   ];
-1065 |   const now = new Date().toISOString();
-1066 |   const khata: KhataEntry[] = [
-1067 |     { id: 'k-1', customerId: 'c-1', amountPaise: 245000, kind: 'charge', note: 'Opening balance', createdAt: now },
-1068 |     { id: 'k-3', customerId: 'c-3', amountPaise: 125050, kind: 'charge', note: 'Opening balance', createdAt: now },
-1069 |     { id: 'k-5', customerId: 'c-5', amountPaise: 80000, kind: 'charge', note: 'Opening balance', createdAt: now },
-1070 |     { id: 'k-4', customerId: 'c-4', amountPaise: 50000, kind: 'payment', note: 'Advance payment', createdAt: now },
-1071 |   ];
-1072 |   const batches: ProductBatch[] = products
-1073 |     .filter((p) => p.stockQty > 0)
-1074 |     .map((p) => ({
-1075 |       id: `b-${p.id}-1`, productId: p.id, batchCode: `${p.sku}-B01`,
-1076 |       costPricePaise: p.costPaise, qtyReceived: p.stockQty, qtyRemaining: p.stockQty,
-1077 |       expiryDate: null, createdAt: now,
-1078 |     }));
-1079 |   return {
-1080 |     products, customers, khata, cart: [], heldBills: [], invoices: [],
-1081 |     batches, storeSettings: defaultStoreSettings(), invoiceSequences: {}, googleBackups: [],
-1082 |   };
-1083 | }
-1084 | 
-1085 | // Internal post-calculation invariant (Decision D1): fail-fast on states
-1086 | // unreachable from validated input; never a boundary Result error.
-1087 | function assertInvariant(condition: boolean, message: string): asserts condition {
-1088 |   if (!condition) throw new Error(`Internal invariant violated: ${message}`);
-1089 | }
-1090 | 
-1091 | const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-1092 | const err = <T>(code: PosApiErrorCode, message: string): Result<T> => ({ ok: false, error: { code, message } });
-1093 | 
-1094 | function validateQty(qty: number, unit?: Unit): { code: PosApiErrorCode; message: string } | null {
-1095 |   if (!Number.isFinite(qty) || qty <= 0) return { code: 'invalid_qty', message: 'Qty must be finite and greater than 0' };
-1096 |   if (unit === 'pcs' && !Number.isInteger(qty)) return { code: 'invalid_qty', message: 'Qty must be an integer for pcs items' };
-1097 |   return null;
+ 803 |   async listInvoices(): Promise<Result<Invoice[]>> { const r = await this.invokeCommand<PosResult<RustInvoice[]>>('invoice_list', {}); return mapResult(r, (rows) => rows.map(toInvoice)); }
+ 804 |   async getInvoice(id: string): Promise<Result<Invoice>> { const r = await this.invokeCommand<PosResult<RustInvoice>>('invoice_get', { id }); return mapResult(r, toInvoice); }
+ 805 |   private async resolveDir(explicit?: string): Promise<string> {
+ 806 |     if (explicit && explicit.trim() !== '') return explicit;
+ 807 |     try { return await appCacheDir(); } catch { return ''; }
+ 808 |   }
+ 809 |   async exportBackupFile(destDir?: string): Promise<Result<BackupArtifact>> { const r = await this.invokeCommand<PosResult<RustBackupArtifact>>('export_backup_file_cmd', { destDir: await this.resolveDir(destDir) }); return mapResult(r, toBackupArtifact); }
+ 810 |   async previewBackupFile(archivePath: string): Promise<Result<BackupPreview>> { const r = await this.invokeCommand<PosResult<RustBackupPreview>>('preview_backup_file_cmd', { archivePath }); return mapResult(r, toBackupPreview); }
+ 811 |   async restoreBackupFile(archivePath: string): Promise<Result<RestoreResult>> { const r = await this.invokeCommand<PosResult<RustRestoreResult>>('restore_backup_file_cmd', { archivePath }); return mapResult(r, toRestoreResult); }
+ 812 |   async exportGstReportCsv(yearMonth: string, destDir?: string): Promise<Result<ReportArtifact>> { const r = await this.invokeCommand<PosResult<RustReportArtifact>>('export_gst_report_csv_cmd', { yearMonth, destDir: await this.resolveDir(destDir) }); return mapResult(r, toReportArtifact); }
+ 813 |   async exportKhataStatementCsv(customerId?: string, destDir?: string): Promise<Result<ReportArtifact>> { const r = await this.invokeCommand<PosResult<RustReportArtifact>>('export_khata_statement_csv_cmd', { customerId: customerId ?? null, destDir: await this.resolveDir(destDir) }); return mapResult(r, toReportArtifact); }
+ 814 |   async googleDriveConnect(clientId: string): Promise<Result<GoogleDriveStatus>> {
+ 815 |     if (!clientId || clientId.trim() === '') return { ok: false, error: { code: 'invalid_amount', message: 'Google Drive Client ID not configured' } };
+ 816 |     const r = await this.invokeCommand<PosResult<RustGoogleDriveStatus>>('google_drive_connect_cmd', { clientId }); return mapResult(r, toGoogleDriveStatus);
+ 817 |   }
+ 818 |   async googleDriveCompleteCode(code: string, clientId?: string, codeVerifier?: string, redirectUri?: string): Promise<Result<GoogleDriveStatus>> {
+ 819 |     const r = await this.invokeCommand<PosResult<RustGoogleDriveStatus>>('google_drive_complete_code_cmd', { code, clientId: clientId ?? null, codeVerifier: codeVerifier ?? null, redirectUri: redirectUri ?? null }); return mapResult(r, toGoogleDriveStatus);
+ 820 |   }
+ 821 |   async googleDriveDisconnect(): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('google_drive_disconnect_cmd', {}); }
+ 822 |   async googleDriveBackupNow(cacheDir?: string): Promise<Result<GoogleDriveBackupInfo>> { const r = await this.invokeCommand<PosResult<RustGoogleDriveBackupInfo>>('google_drive_backup_now_cmd', { cacheDir: await this.resolveDir(cacheDir) }); return mapResult(r, toGoogleDriveBackupInfo); }
+ 823 |   async googleDriveListBackups(): Promise<Result<readonly GoogleDriveBackupInfo[]>> { const r = await this.invokeCommand<PosResult<RustGoogleDriveBackupInfo[]>>('google_drive_list_backups_cmd', {}); return mapResult(r, (rows) => rows.map(toGoogleDriveBackupInfo)); }
+ 824 |   async googleDriveRestore(fileId: string, cacheDir?: string): Promise<Result<RestoreResult>> { const r = await this.invokeCommand<PosResult<RustRestoreResult>>('google_drive_restore_cmd', { fileId, cacheDir: await this.resolveDir(cacheDir) }); return mapResult(r, toRestoreResult); }
+ 825 |   async getInsightsSummary(): Promise<Result<InsightsReport>> { const r = await this.invokeCommand<PosResult<RustInsightsReport>>('insights_summary', {}); return mapResult(r, toInsightsReport); }
+ 826 |   async listSuppliers(): Promise<Result<Supplier[]>> { const r = await this.invokeCommand<PosResult<RustSupplier[]>>('supplier_list', {}); return mapResult(r, (rows) => rows.map(toSupplier)); }
+ 827 |   async addSupplier(input: NewSupplier): Promise<Result<Supplier>> { const r = await this.invokeCommand<PosResult<RustSupplier>>('supplier_add', { input: fromNewSupplier(input) }); return mapResult(r, toSupplier); }
+ 828 |   async listSupplierDues(supplierId: string): Promise<Result<SupplierDuesEntry[]>> { const r = await this.invokeCommand<PosResult<RustSupplierDuesEntry[]>>('supplier_dues_list', { supplierId }); return mapResult(r, (rows) => rows.map(toSupplierDuesEntry)); }
+ 829 |   async recordSupplierPayment(supplierId: string, amountPaise: number, note?: string): Promise<Result<SupplierDuesEntry>> { const r = await this.invokeCommand<PosResult<RustSupplierDuesEntry>>('supplier_payment_record', { supplierId, amountPaise, note: note ?? null }); return mapResult(r, toSupplierDuesEntry); }
+ 830 |   async createPurchaseOrder(input: NewPurchaseOrder): Promise<Result<PurchaseOrder>> { const r = await this.invokeCommand<PosResult<RustPurchaseOrder>>('purchase_order_create', { input: fromNewPurchaseOrder(input) }); return mapResult(r, toPurchaseOrder); }
+ 831 |   async listPurchaseOrders(): Promise<Result<PurchaseOrder[]>> { const r = await this.invokeCommand<PosResult<RustPurchaseOrder[]>>('purchase_order_list', {}); return mapResult(r, (rows) => rows.map(toPurchaseOrder)); }
+ 832 |   async createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>> { const r = await this.invokeCommand<PosResult<RustDebitNote>>('debit_note_create', { input: fromNewDebitNote(input) }); return mapResult(r, toDebitNote); }
+ 833 |   async listDebitNotes(): Promise<Result<DebitNote[]>> { const r = await this.invokeCommand<PosResult<RustDebitNote[]>>('debit_note_list', {}); return mapResult(r, (rows) => rows.map(toDebitNote)); }
+ 834 |   async licenseCheck(): Promise<Result<LicenseCheckResult>> {
+ 835 |     const r = await this.invokeCommand<PosResult<RustLicenseCheckOutput>>('license_check', {});
+ 836 |     return mapResult(r, toLicenseCheckResult);
+ 837 |   }
+ 838 |   async licenseVerify(key: string): Promise<Result<LicenseCheckResult>> {
+ 839 |     const r = await this.invokeCommand<PosResult<RustLicenseCheckOutput>>('license_verify', { input: { key } });
+ 840 |     return mapResult(r, toLicenseCheckResult);
+ 841 |   }
+ 842 |   async licenseLease(input: LeaseInput): Promise<Result<Lease>> {
+ 843 |     const r = await this.invokeCommand<PosResult<RustLease>>('license_lease', { input: { license_key: input.license_key } });
+ 844 |     return mapResult(r, toLease);
+ 845 |   }
+ 846 |   async licenseRefresh(key: string): Promise<Result<LicenseCheckResult>> {
+ 847 |     const r = await this.invokeCommand<PosResult<RustLicenseCheckOutput>>('license_refresh', { input: { key } });
+ 848 |     return mapResult(r, toLicenseCheckResult);
+ 849 |   }
+ 850 | }
+ 851 | 
+ 852 | // MockPosApi when VITE_POS_MODE=mock, else TauriPosApi
+ 853 | export function getPosApi(): PosApi {
+ 854 |   const mode = (import.meta as unknown as { env?: { VITE_POS_MODE?: string } }).env?.VITE_POS_MODE;
+ 855 |   return mode === 'mock' ? new MockPosApi() : new TauriPosApi();
+ 856 | }
+ 857 | 
+ 858 | export interface InvoiceTotals {
+ 859 |   subtotalPaise: number; gstPaise: number; cgstPaise: number; sgstPaise: number;
+ 860 |   totalPaise: number; discountPaise: number; roundOffPaise: number;
+ 861 | }
+ 862 | 
+ 863 | export function previewInvoiceTotals(
+ 864 |   items: CartItem[], products: Product[], discountPaise = 0, roundOffPaise = 0, roundOffMode?: RoundOffMode,
+ 865 | ): InvoiceTotals {
+ 866 |   let subtotalPaise = 0; let gstPaise = 0;
+ 867 |   for (const item of items) {
+ 868 |     const product = products.find((p) => p.id === item.productId);
+ 869 |     const gross = lineGrossPaise(item);
+ 870 |     subtotalPaise += gross;
+ 871 |     gstPaise += lineGstPaiseFor(gross, product ? product.gstRateBps : 0);
+ 872 |   }
+ 873 |   const cgstPaise = Math.floor(gstPaise / 2);
+ 874 |   const sgstPaise = gstPaise - cgstPaise;
+ 875 |   let effectiveRoundOffPaise = roundOffPaise;
+ 876 |   if (roundOffMode === 'customer' || roundOffMode === 'shop') {
+ 877 |     const net = subtotalPaise - discountPaise;
+ 878 |     const rem = ((net % 100) + 100) % 100;
+ 879 |     effectiveRoundOffPaise = roundOffMode === 'customer' ? (rem === 0 ? 0 : -rem) : (rem === 0 ? 0 : 100 - rem);
+ 880 |   }
+ 881 |   const totalPaise = Math.max(0, subtotalPaise - discountPaise + effectiveRoundOffPaise);
+ 882 |   return { subtotalPaise, gstPaise, cgstPaise, sgstPaise, totalPaise, discountPaise, roundOffPaise: effectiveRoundOffPaise };
+ 883 | }
+ 884 | 
+ 885 | const STORAGE_KEY = 'hal-khata-pos-v1';
+ 886 | const memoryStore: Record<string, string> = {};
+ 887 | 
+ 888 | function storageGet(key: string): string | null {
+ 889 |   try {
+ 890 |     if (typeof localStorage !== 'undefined') return localStorage.getItem(key);
+ 891 |   } catch { /* fall through */ }
+ 892 |   return memoryStore[key] ?? null;
+ 893 | }
+ 894 | function storageSet(key: string, value: string): void {
+ 895 |   memoryStore[key] = value;
+ 896 |   try {
+ 897 |     if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+ 898 |   } catch { /* in-memory fallback retained */ }
+ 899 | }
+ 900 | 
+ 901 | interface MockKhataEntry extends KhataEntry {
+ 902 |   invoiceId?: string;
+ 903 | }
+ 904 | 
+ 905 | interface MockState {
+ 906 |   products: Product[]; customers: Customer[]; khata: MockKhataEntry[];
+ 907 |   cart: CartItem[]; heldBills: HeldBill[]; invoices: Invoice[];
+ 908 |   batches: ProductBatch[];
+ 909 |   storeSettings: StoreSettings;
+ 910 |   invoiceSequences: Record<string, number>;
+ 911 |   backupBlob?: string;
+ 912 |   backupPath?: string;
+ 913 |   googleBackups?: GoogleDriveBackupInfo[];
+ 914 |   lastReportCsv?: string;
+ 915 |   suppliers?: Supplier[];
+ 916 |   supplierDues?: SupplierDuesEntry[];
+ 917 |   purchaseOrders?: PurchaseOrder[];
+ 918 |   debitNotes?: DebitNote[];
+ 919 |   idempotencyKeys?: Array<{ domain: 'purchase_order' | 'debit_note'; key: string; payloadHash: string; referenceId: string }>;
+ 920 |   licenseKey?: string;
+ 921 |   license?: LicenseKey;
+ 922 |   lease?: Lease;
+ 923 | }
+ 924 | 
+ 925 | // b-09: parseInvoicePrefix and normalizeStoredInvoicePrefix are exported above (§3.2).
+ 926 | 
+ 927 | function defaultStoreSettings(): StoreSettings {
+ 928 |   return {
+ 929 |     id: '1', shopName: 'Hal-Khata', upiId: null, phone: null, address: null, gstin: null,
+ 930 |     updatedAt: new Date().toISOString(),
+ 931 |     invoicePrefix: 'INV',
+ 932 |     hardware: { printerType: 'none', printerName: '', printerAddress: '', paperWidth: 58, autoPrint: false },
+ 933 |     roundOffMode: 'customer', round_off_mode: 'customer',
+ 934 |     maxHeldBills: 3, max_held_bills: 3,
+ 935 |     googleEmail: null, googleRefreshToken: null, googleClientId: null, lastDriveBackupAt: null, lastDriveBackupSizeBytes: null,
+ 936 |   };
+ 937 | }
+ 938 | const MOCK_PRINTERS: PrinterInfo[] = [
+ 939 |   { id: 'mock-bt-1', name: 'RPP02N (Mock)', type: 'bluetooth', address: '00:11:22:33:44:55', paperWidth: 58 },
+ 940 |   { id: 'mock-usb-1', name: 'USB Printer (Mock)', type: 'usb', address: '/dev/ttyUSB0', paperWidth: 80 },
+ 941 | ];
+ 942 | 
+ 943 | function normalizeState(raw: MockState): MockState {
+ 944 |   const state: MockState = {
+ 945 |     products: Array.isArray(raw.products) ? raw.products : [],
+ 946 |     customers: Array.isArray(raw.customers) ? raw.customers : [],
+ 947 |     khata: Array.isArray(raw.khata) ? raw.khata : [],
+ 948 |     cart: Array.isArray(raw.cart) ? raw.cart : [],
+ 949 |     heldBills: Array.isArray(raw.heldBills) ? raw.heldBills : [],
+ 950 |     invoices: Array.isArray(raw.invoices) ? raw.invoices : [],
+ 951 |     batches: Array.isArray(raw.batches) ? raw.batches : [],
+ 952 |     storeSettings: raw.storeSettings ?? defaultStoreSettings(),
+ 953 |     invoiceSequences: typeof raw.invoiceSequences === 'object' && raw.invoiceSequences !== null ? raw.invoiceSequences : {},
+ 954 |     backupBlob: raw.backupBlob, backupPath: raw.backupPath,
+ 955 |     googleBackups: Array.isArray(raw.googleBackups) ? raw.googleBackups : [],
+ 956 |     lastReportCsv: raw.lastReportCsv,
+ 957 |     suppliers: Array.isArray(raw.suppliers) ? raw.suppliers : [],
+ 958 |     supplierDues: Array.isArray(raw.supplierDues) ? raw.supplierDues : [],
+ 959 |     purchaseOrders: Array.isArray(raw.purchaseOrders) ? raw.purchaseOrders : [],
+ 960 |     debitNotes: Array.isArray(raw.debitNotes) ? raw.debitNotes : [],
+ 961 |     idempotencyKeys: Array.isArray(raw.idempotencyKeys) ? raw.idempotencyKeys : [],
+ 962 |     licenseKey: (() => {
+ 963 |       const ls = (raw as { licenseState?: { licenseKey?: string; license?: LicenseKey; lease?: Lease } }).licenseState;
+ 964 |       if (typeof raw.licenseKey === 'string') return raw.licenseKey;
+ 965 |       if (typeof ls?.licenseKey === 'string') return ls.licenseKey;
+ 966 |       if (raw.license && typeof raw.license.key === 'string') return raw.license.key;
+ 967 |       if (ls?.license && typeof ls.license.key === 'string') return ls.license.key;
+ 968 |       return undefined;
+ 969 |     })(),
+ 970 |     license: (() => {
+ 971 |       const ls = (raw as { licenseState?: { license?: LicenseKey } }).licenseState;
+ 972 |       const cand = raw.license ?? ls?.license;
+ 973 |       if (cand && typeof cand === 'object' && typeof cand.key === 'string' && typeof cand.issued_at === 'string' && typeof cand.expires_at === 'string' && typeof cand.plan === 'string' && typeof cand.signature === 'string') {
+ 974 |         return { key: cand.key, issued_at: cand.issued_at, expires_at: cand.expires_at, plan: cand.plan, signature: cand.signature };
+ 975 |       }
+ 976 |       return undefined;
+ 977 |     })(),
+ 978 |     lease: (() => {
+ 979 |       const ls = (raw as { licenseState?: { lease?: Lease } }).licenseState;
+ 980 |       const cand = raw.lease ?? ls?.lease;
+ 981 |       if (cand && typeof cand === 'object' && typeof cand.license_key === 'string' && typeof cand.last_seen === 'string' && typeof cand.expires_at === 'string') {
+ 982 |         return { license_key: cand.license_key, last_seen: cand.last_seen, expires_at: cand.expires_at };
+ 983 |       }
+ 984 |       return undefined;
+ 985 |     })(),
+ 986 |   };
+ 987 |   // b-09: migrate legacy invoiceSeq into per-FY sequence map (keyed by current FY)
+ 988 |   const legacySeq = (raw as { invoiceSeq?: number }).invoiceSeq;
+ 989 |   if (typeof legacySeq === 'number' && legacySeq > 0) {
+ 990 |     state.invoiceSequences[fyScopeKeyFromUtcMs(Date.now())] = legacySeq;
+ 991 |   }
+ 992 |   { const hw = { ...defaultStoreSettings().hardware, ...(state.storeSettings?.hardware ?? {}) };
+ 993 |     if (hw.paperWidth !== 80) hw.paperWidth = 58;
+ 994 |     if (!['none', 'bluetooth', 'usb'].includes(hw.printerType)) hw.printerType = 'none';
+ 995 |     state.storeSettings = { ...defaultStoreSettings(), ...state.storeSettings, invoicePrefix: normalizeStoredInvoicePrefix(state.storeSettings.invoicePrefix), hardware: hw };
+ 996 |     if (!['customer','shop','off'].includes(state.storeSettings.roundOffMode as string)) state.storeSettings = { ...state.storeSettings, roundOffMode: 'customer', round_off_mode: 'customer' };
+ 997 |     state.storeSettings = { ...state.storeSettings, round_off_mode: state.storeSettings.roundOffMode, googleEmail: state.storeSettings.googleEmail ?? null, googleRefreshToken: state.storeSettings.googleRefreshToken ?? null, googleClientId: state.storeSettings.googleClientId ?? null, lastDriveBackupAt: state.storeSettings.lastDriveBackupAt ?? null, lastDriveBackupSizeBytes: state.storeSettings.lastDriveBackupSizeBytes ?? null };
+ 998 |     const rawMaxHeld = state.storeSettings.maxHeldBills ?? state.storeSettings.max_held_bills;
+ 999 |     const maxHeld = typeof rawMaxHeld === 'number' && Number.isInteger(rawMaxHeld) && rawMaxHeld >= 1 && rawMaxHeld <= 10 ? rawMaxHeld : 3;
+1000 |     state.storeSettings = { ...state.storeSettings, maxHeldBills: maxHeld, max_held_bills: maxHeld }; }
+1001 |   for (const p of state.products) {
+1002 |     p.imagePath = p.imagePath ?? null;
+1003 |     p.barcode = normalizeBarcode(p.barcode);
+1004 |   }
+1005 |   for (const item of state.cart) {
+1006 |     item.batchId = item.batchId ?? null;
+1007 |     item.costPricePaise = item.costPricePaise ?? null;
+1008 |   }
+1009 |   for (const inv of state.invoices) {
+1010 |     inv.invoiceNo = inv.invoiceNo ?? 'INV-0001';
+1011 |     for (const item of inv.items ?? []) {
+1012 |       item.batchId = item.batchId ?? null;
+1013 |       item.costPricePaise = item.costPricePaise ?? null;
+1014 |     }
+1015 |   }
+1016 |   for (const b of state.heldBills) {
+1017 |     for (const item of b.items ?? []) {
+1018 |       item.batchId = item.batchId ?? null;
+1019 |       item.costPricePaise = item.costPricePaise ?? null;
+1020 |     }
+1021 |   }
+1022 |   // b-09: backfill legacy khata charge entries whose note is 'Invoice <uuid>'
+1023 |   // matching an invoice id -> readable note 'Invoice <invoiceNo>'
+1024 |   const invById = new Map(state.invoices.map((i) => [i.id, i.invoiceNo]));
+1025 |   for (const k of state.khata) {
+1026 |     if (k.kind !== 'charge') continue;
+1027 |     const m = k.note.match(/^Invoice (.+)$/);
+1028 |     if (m && invById.has(m[1])) {
+1029 |       k.note = `Invoice ${invById.get(m[1])}`;
+1030 |       (k as MockKhataEntry).invoiceId = m[1];
+1031 |     }
+1032 |   }
+1033 |   return state;
+1034 | }
+1035 | 
+1036 | function uid(prefix: string): string {
+1037 |   const rand = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+1038 |     ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+1039 |   return `${prefix}-${rand}`;
+1040 | }
+1041 | 
+1042 | function seedState(): MockState {
+1043 |   const P = (n: number, name: string, sku: string, unit: Unit, price: number, mrp: number,
+1044 |     gst: Product['gstRateBps'], stock: number, low: number, cost: number, barcode: string | null = null): Product =>
+1045 |     ({ id: `p-${n}`, name, sku, unit, unitPricePaise: price, mrpPaise: mrp, gstRateBps: gst, stockQty: stock, lowThreshold: low, costPaise: cost, imagePath: null, barcode });
+1046 |   const products: Product[] = [
+1047 |     P(1, 'Aashirvaad Atta 10kg', 'SKU-001', 'pcs', 48500, 52000, 0, 40, 10, 42000),
+1048 |     P(2, 'Tata Salt 1kg', 'SKU-002', 'pcs', 2800, 3000, 0, 120, 20, 2400, '890100100001'),
+1049 |     P(3, 'Basmati Rice 5kg', 'SKU-003', 'pcs', 64900, 69900, 0, 25, 8, 56000),
+1050 |     P(4, 'Toor Dal 1kg', 'SKU-004', 'pcs', 14900, 16500, 0, 3, 10, 12500),
+1051 |     P(5, 'Amul Taaza Milk 1ltr', 'SKU-005', 'ltr', 6600, 6600, 0, 0, 12, 6000),
+1052 |     P(6, 'Sugar 1kg', 'SKU-006', 'pcs', 4300, 4500, 0, 80, 15, 3800),
+1053 |     P(7, 'Sunflower Oil 1ltr', 'SKU-007', 'ltr', 13500, 14500, 1200, 30, 10, 11500),
+1054 |     P(8, 'Parle-G Biscuits', 'SKU-008', 'pcs', 2500, 2500, 1200, 200, 40, 2100),
+1055 |     P(9, 'Maggi Noodles 12-pack', 'SKU-009', 'pcs', 16800, 18000, 1200, 45, 12, 14500),
+1056 |     P(10, 'Coca-Cola 750ml', 'SKU-010', 'pcs', 4000, 4000, 2800, 60, 15, 3300),
+1057 |     P(11, 'Wheat Flour (loose)', 'SKU-011', 'kg', 4200, 4500, 0, 2, 20, 3600),
+1058 |     P(12, 'Onion', 'SKU-012', 'kg', 3500, 4000, 0, 50, 10, 2800),
+1059 |     P(13, 'Tomato', 'SKU-013', 'kg', 4000, 4500, 0, 35, 10, 3000),
+1060 |     P(14, 'Potato', 'SKU-014', 'kg', 3000, 3200, 0, 5, 15, 2400),
+1061 |     P(15, 'Tea Powder 250g', 'SKU-015', 'pcs', 14000, 15000, 500, 28, 8, 11800),
+1062 |     P(16, 'Coffee Powder 100g', 'SKU-016', 'pcs', 9500, 10000, 1200, 18, 6, 8000),
+1063 |     P(17, 'Surf Excel 1kg', 'SKU-017', 'pcs', 11500, 12000, 1800, 22, 8, 9800),
+1064 |     P(18, 'Vim Bar', 'SKU-018', 'pcs', 3500, 3800, 1800, 70, 20, 2900),
+1065 |     P(19, 'Colgate 150g', 'SKU-019', 'pcs', 10500, 11000, 1800, 26, 10, 8800),
+1066 |     P(20, 'Dove Soap', 'SKU-020', 'pcs', 4500, 4500, 1800, 8, 12, 3800),
+1067 |     P(21, 'Jeera 100g', 'SKU-021', 'pcs', 8500, 9000, 500, 15, 5, 7000),
+1068 |     P(22, 'Chilli Powder 100g', 'SKU-022', 'pcs', 6000, 6500, 500, 1, 6, 5000),
+1069 |     P(23, 'Groundnut Oil 1ltr', 'SKU-023', 'ltr', 18500, 19500, 1200, 14, 6, 16000),
+1070 |     P(24, 'Notebook A4', 'SKU-024', 'pcs', 9000, 10000, 1200, 33, 10, 7500),
+1071 |     P(25, 'Refined Flour (Maida)', 'SKU-025', 'kg', 3800, 4000, 0, 44, 12, 3200),
+1072 |   ];
+1073 |   const customers: Customer[] = [
+1074 |     { id: 'c-1', name: 'Ramesh Gupta', phone: '9812345670', creditBalancePaise: 245000 },
+1075 |     { id: 'c-2', name: 'Sunita Devi', phone: '9823456701', creditBalancePaise: 0 },
+1076 |     { id: 'c-3', name: 'Imran Sheikh', phone: '9834567012', creditBalancePaise: 125050 },
+1077 |     { id: 'c-4', name: 'Priya Nair', phone: '9845670123', creditBalancePaise: -50000 },
+1078 |     { id: 'c-5', name: 'Arjun Patel', phone: '9856701234', creditBalancePaise: 80000 },
+1079 |   ];
+1080 |   const now = new Date().toISOString();
+1081 |   const khata: KhataEntry[] = [
+1082 |     { id: 'k-1', customerId: 'c-1', amountPaise: 245000, kind: 'charge', note: 'Opening balance', createdAt: now },
+1083 |     { id: 'k-3', customerId: 'c-3', amountPaise: 125050, kind: 'charge', note: 'Opening balance', createdAt: now },
+1084 |     { id: 'k-5', customerId: 'c-5', amountPaise: 80000, kind: 'charge', note: 'Opening balance', createdAt: now },
+1085 |     { id: 'k-4', customerId: 'c-4', amountPaise: 50000, kind: 'payment', note: 'Advance payment', createdAt: now },
+1086 |   ];
+1087 |   const batches: ProductBatch[] = products
+1088 |     .filter((p) => p.stockQty > 0)
+1089 |     .map((p) => ({
+1090 |       id: `b-${p.id}-1`, productId: p.id, batchCode: `${p.sku}-B01`,
+1091 |       costPricePaise: p.costPaise, qtyReceived: p.stockQty, qtyRemaining: p.stockQty,
+1092 |       expiryDate: null, createdAt: now,
+1093 |     }));
+1094 |   return {
+1095 |     products, customers, khata, cart: [], heldBills: [], invoices: [],
+1096 |     batches, storeSettings: defaultStoreSettings(), invoiceSequences: {}, googleBackups: [],
+1097 |   };
 1098 | }
-1099 | function validatePaiseFields(fields: Array<[string, number | undefined]>): { code: PosApiErrorCode; message: string } | null {
-1100 |   for (const [name, val] of fields) {
-1101 |     if (val !== undefined && !Number.isSafeInteger(val)) return { code: 'invalid_amount', message: `${name} must be a safe integer (paise)` };
-1102 |     if (val !== undefined && val < 0) return { code: 'invalid_amount', message: `${name} must not be negative` };
-1103 |   }
-1104 |   return null;
-1105 | }
-1106 | function clone<T>(v: T): T { return JSON.parse(JSON.stringify(v)) as T; }
-1107 | 
-1108 | // Barcode normalization (b-03.1 D6): trim, "" -> NULL. Barcodes are
-1109 | // non-unique (duplicates allowed); sku remains the canonical unique key.
-1110 | function normalizeBarcode(barcode: string | null | undefined): string | null {
-1111 |   if (barcode === undefined || barcode === null) return null;
-1112 |   const t = barcode.trim();
-1113 |   return t === '' ? null : t;
-1114 | }
-1115 | 
-1116 | // --- b-10 Mock license key / lease (structural format + timing parity with Rust) ---
-1117 | const MSG_MOCK_ENTITLEMENT_REQUIRED = 'No license key installed; visit the account manager for more info.';
-1118 | const MSG_MOCK_LICENSE_EXPIRED = 'Your key has expired; visit the account manager for more info.';
-1119 | const MSG_MOCK_CLOCK_ROLLBACK = 'Clock moved backward; license check blocked.';
-1120 | const MSG_MOCK_INVALID_SIGNATURE = 'Invalid license key signature.';
-1121 | const MSG_MOCK_INVALID_DATES = 'Invalid lease dates.';
-1122 | const MSG_MOCK_LICENSE_VALID = 'License key is valid.';
-1123 | 
-1124 | function b64urlDecodeStrict(s: string): Uint8Array | null {
-1125 |   if (!/^[A-Za-z0-9_-]+$/.test(s)) return null;
-1126 |   const b64 = s.replace(/-/g, '+').replace(/_/g, '/');
-1127 |   if (b64.length % 4 === 1) return null;
-1128 |   const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-1129 |   try {
-1130 |     const raw = atob(padded);
-1131 |     const out = new Uint8Array(raw.length);
-1132 |     for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
-1133 |     return out;
-1134 |   } catch { return null; }
-1135 | }
-1136 | 
-1137 | function parseIsoUtcMs(s: string): number | null {
-1138 |   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(s)) return null;
-1139 |   const ms = Date.parse(s);
-1140 |   if (!Number.isFinite(ms)) return null;
-1141 |   if (new Date(ms).toISOString().replace(/\.000Z$/, "Z") !== s) return null;
-1142 |   return ms;
-1143 | }
-1144 | 
-1145 | type MockKeyParse =
-1146 |   | { readonly ok: true; readonly license: LicenseKey }
-1147 |   | { readonly ok: false; readonly code: PosApiErrorCode; readonly message: string };
-1148 | 
-1149 | function parseMockLicenseKey(raw: string): MockKeyParse {
-1150 |   const key = typeof raw === 'string' ? raw.trim() : '';
-1151 |   const sigErr: MockKeyParse = { ok: false, code: 'invalid_amount', message: MSG_MOCK_INVALID_SIGNATURE };
-1152 |   if (key.length === 0 || key.length > 1024) return sigErr;
-1153 |   const parts = key.split('.');
-1154 |   if (parts.length !== 2 || parts[0] === '' || parts[1] === '') return sigErr;
-1155 |   const [jsonPart, sigPart] = parts;
-1156 |   const jsonBytes = b64urlDecodeStrict(jsonPart);
-1157 |   const sigBytes = b64urlDecodeStrict(sigPart);
-1158 |   if (!jsonBytes || !sigBytes || sigBytes.length !== 64) return sigErr;
-1159 |   let obj: unknown;
-1160 |   try { obj = JSON.parse(new TextDecoder().decode(jsonBytes)); } catch { return sigErr; }
-1161 |   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return sigErr;
-1162 |   const rec = obj as Record<string, unknown>;
-1163 |   if (typeof rec.issued_at !== 'string' || typeof rec.expires_at !== 'string' || typeof rec.plan !== 'string') return sigErr;
-1164 |   const issuedMs = parseIsoUtcMs(rec.issued_at);
-1165 |   const expiresMs = parseIsoUtcMs(rec.expires_at);
-1166 |   if (issuedMs === null || expiresMs === null || expiresMs <= issuedMs || expiresMs - issuedMs > LICENSE_GRACE_DAYS * 86_400_000) {
-1167 |     return { ok: false, code: 'invalid_amount', message: MSG_MOCK_INVALID_DATES };
-1168 |   }
-1169 |   return { ok: true, license: { key, issued_at: rec.issued_at, expires_at: rec.expires_at, plan: rec.plan, signature: sigPart } };
-1170 | }
-1171 | 
-1172 | export class MockPosApi implements PosApi {
-1173 |   private state: MockState;
-1174 |   constructor() { this.state = this.load(); }
-1175 |   private load(): MockState {
-1176 |     const raw = storageGet(STORAGE_KEY);
-1177 |     if (raw) {
-1178 |       try { return normalizeState(JSON.parse(raw) as MockState); } catch { /* reseed */ }
-1179 |     }
-1180 |     const seeded = seedState();
-1181 |     storageSet(STORAGE_KEY, JSON.stringify(seeded));
-1182 |     return seeded;
-1183 |   }
-1184 |   private save(): void { storageSet(STORAGE_KEY, JSON.stringify(this.state)); }
-1185 | 
-1186 |   private uniqueSku(name: string): string {
-1187 |     let seq = this.state.products.length + 1;
-1188 |     let cand = generateSku(name, seq);
-1189 |     while (this.state.products.some((p) => p.sku === cand)) {
-1190 |       seq += 1;
-1191 |       cand = generateSku(name, seq);
-1192 |     }
-1193 |     return cand;
-1194 |   }
-1195 | 
-1196 |   private createInitialBatch(product: Product): void {
-1197 |     if (product.stockQty > 0) {
-1198 |       this.state.batches.push({
-1199 |         id: uid('b'), productId: product.id, batchCode: generateBatchCode(product.sku, 1),
-1200 |         costPricePaise: product.costPaise, qtyReceived: product.stockQty,
-1201 |         qtyRemaining: product.stockQty, expiryDate: null, createdAt: new Date().toISOString(),
-1202 |       });
-1203 |     }
-1204 |   }
+1099 | 
+1100 | // Internal post-calculation invariant (Decision D1): fail-fast on states
+1101 | // unreachable from validated input; never a boundary Result error.
+1102 | function assertInvariant(condition: boolean, message: string): asserts condition {
+1103 |   if (!condition) throw new Error(`Internal invariant violated: ${message}`);
+1104 | }
+1105 | 
+1106 | const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+1107 | const err = <T>(code: PosApiErrorCode, message: string): Result<T> => ({ ok: false, error: { code, message } });
+1108 | 
+1109 | function validateQty(qty: number, unit?: Unit): { code: PosApiErrorCode; message: string } | null {
+1110 |   if (!Number.isFinite(qty) || qty <= 0) return { code: 'invalid_qty', message: 'Qty must be finite and greater than 0' };
+1111 |   if (unit === 'pcs' && !Number.isInteger(qty)) return { code: 'invalid_qty', message: 'Qty must be an integer for pcs items' };
+1112 |   return null;
+1113 | }
+1114 | function validatePaiseFields(fields: Array<[string, number | undefined]>): { code: PosApiErrorCode; message: string } | null {
+1115 |   for (const [name, val] of fields) {
+1116 |     if (val !== undefined && !Number.isSafeInteger(val)) return { code: 'invalid_amount', message: `${name} must be a safe integer (paise)` };
+1117 |     if (val !== undefined && val < 0) return { code: 'invalid_amount', message: `${name} must not be negative` };
+1118 |   }
+1119 |   return null;
+1120 | }
+1121 | function clone<T>(v: T): T { return JSON.parse(JSON.stringify(v)) as T; }
+1122 | 
+1123 | // Barcode normalization (b-03.1 D6): trim, "" -> NULL. Barcodes are
+1124 | // non-unique (duplicates allowed); sku remains the canonical unique key.
+1125 | function normalizeBarcode(barcode: string | null | undefined): string | null {
+1126 |   if (barcode === undefined || barcode === null) return null;
+1127 |   const t = barcode.trim();
+1128 |   return t === '' ? null : t;
+1129 | }
+1130 | 
+1131 | // --- b-10 Mock license key / lease (structural format + timing parity with Rust) ---
+1132 | const MSG_MOCK_ENTITLEMENT_REQUIRED = 'No license key installed; visit the account manager for more info.';
+1133 | const MSG_MOCK_LICENSE_EXPIRED = 'Your key has expired; visit the account manager for more info.';
+1134 | const MSG_MOCK_CLOCK_ROLLBACK = 'Clock moved backward; license check blocked.';
+1135 | const MSG_MOCK_INVALID_SIGNATURE = 'Invalid license key signature.';
+1136 | const MSG_MOCK_INVALID_DATES = 'Invalid lease dates.';
+1137 | const MSG_MOCK_LICENSE_VALID = 'License key is valid.';
+1138 | 
+1139 | function b64urlDecodeStrict(s: string): Uint8Array | null {
+1140 |   if (!/^[A-Za-z0-9_-]+$/.test(s)) return null;
+1141 |   const b64 = s.replace(/-/g, '+').replace(/_/g, '/');
+1142 |   if (b64.length % 4 === 1) return null;
+1143 |   const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+1144 |   try {
+1145 |     const raw = atob(padded);
+1146 |     const out = new Uint8Array(raw.length);
+1147 |     for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+1148 |     return out;
+1149 |   } catch { return null; }
+1150 | }
+1151 | 
+1152 | function parseIsoUtcMs(s: string): number | null {
+1153 |   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(s)) return null;
+1154 |   const ms = Date.parse(s);
+1155 |   if (!Number.isFinite(ms)) return null;
+1156 |   const canonical = new Date(ms).toISOString();
+1157 |   if (s !== canonical && s !== canonical.replace(/\.000Z$/, "Z")) return null;
+1158 |   return ms;
+1159 | }
+1160 | 
+1161 | function toIsoSecUtc(ms: number): string {
+1162 |   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+1163 | }
+1164 | 
+1165 | type MockKeyParse =
+1166 |   | { readonly ok: true; readonly license: LicenseKey }
+1167 |   | { readonly ok: false; readonly code: PosApiErrorCode; readonly message: string };
+1168 | 
+1169 | function parseMockLicenseKey(raw: string): MockKeyParse {
+1170 |   const key = typeof raw === 'string' ? raw.trim() : '';
+1171 |   const sigErr: MockKeyParse = { ok: false, code: 'invalid_amount', message: MSG_MOCK_INVALID_SIGNATURE };
+1172 |   if (key.length === 0 || key.length > 1024) return sigErr;
+1173 |   const parts = key.split('.');
+1174 |   if (parts.length !== 2 || parts[0] === '' || parts[1] === '') return sigErr;
+1175 |   const [jsonPart, sigPart] = parts;
+1176 |   const jsonBytes = b64urlDecodeStrict(jsonPart);
+1177 |   const sigBytes = b64urlDecodeStrict(sigPart);
+1178 |   if (!jsonBytes || !sigBytes || sigBytes.length !== 64) return sigErr;
+1179 |   let obj: unknown;
+1180 |   try { obj = JSON.parse(new TextDecoder().decode(jsonBytes)); } catch { return sigErr; }
+1181 |   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return sigErr;
+1182 |   const rec = obj as Record<string, unknown>;
+1183 |   if (typeof rec.issued_at !== 'string' || typeof rec.expires_at !== 'string' || typeof rec.plan !== 'string') return sigErr;
+1184 |   const issuedMs = parseIsoUtcMs(rec.issued_at);
+1185 |   const expiresMs = parseIsoUtcMs(rec.expires_at);
+1186 |   if (issuedMs === null || expiresMs === null || expiresMs <= issuedMs || expiresMs - issuedMs > LICENSE_GRACE_DAYS * 86_400_000) {
+1187 |     return { ok: false, code: 'invalid_amount', message: MSG_MOCK_INVALID_DATES };
+1188 |   }
+1189 |   return { ok: true, license: { key, issued_at: rec.issued_at, expires_at: rec.expires_at, plan: rec.plan, signature: sigPart } };
+1190 | }
+1191 | 
+1192 | export class MockPosApi implements PosApi {
+1193 |   private state: MockState;
+1194 |   constructor() { this.state = this.load(); }
+1195 |   private load(): MockState {
+1196 |     const raw = storageGet(STORAGE_KEY);
+1197 |     if (raw) {
+1198 |       try { return normalizeState(JSON.parse(raw) as MockState); } catch { /* reseed */ }
+1199 |     }
+1200 |     const seeded = seedState();
+1201 |     storageSet(STORAGE_KEY, JSON.stringify(seeded));
+1202 |     return seeded;
+1203 |   }
+1204 |   private save(): void { storageSet(STORAGE_KEY, JSON.stringify(this.state)); }
 1205 | 
-1206 |   async listProducts(): Promise<Result<Product[]>> { return ok(clone(this.state.products)); }
-1207 | 
-1208 |   async addProduct(p: Omit<Product, 'id'>): Promise<Result<Product>> {
-1209 |     const paiseErr = validatePaiseFields([['unitPricePaise', p.unitPricePaise], ['mrpPaise', p.mrpPaise], ['costPaise', p.costPaise]]);
-1210 |     if (paiseErr) return err(paiseErr.code, paiseErr.message);
-1211 |     if (!GST_RATES_BPS.includes(p.gstRateBps)) return err('invalid_gst_rate', 'GST rate must be one of 0, 500, 1200, 1800, 2800 bps');
-1212 |     if (p.unitPricePaise > p.mrpPaise) return err('invalid_amount', 'unitPricePaise must be <= mrpPaise');
-1213 |     if (!Number.isFinite(p.stockQty) || p.stockQty < 0 || (p.unit === 'pcs' && !Number.isInteger(p.stockQty)))
-1214 |       return err('invalid_qty', 'stockQty must be finite, >= 0, and integer for pcs');
-1215 |     if (!Number.isFinite(p.lowThreshold) || p.lowThreshold < 0) return err('invalid_qty', 'lowThreshold must be finite and >= 0');
-1216 |     if (this.state.products.length >= MAX_PRODUCTS) return err('max_products', 'Maximum products reached');
-1217 |     const sku = p.sku && p.sku.trim() !== '' ? p.sku : this.uniqueSku(p.name);
-1218 |     const product: Product = {
-1219 |       ...clone(p), id: uid('p'), sku,
-1220 |       imagePath: p.imagePath ?? null, barcode: normalizeBarcode(p.barcode),
-1221 |     };
-1222 |     this.state.products.push(product);
-1223 |     this.createInitialBatch(product);
-1224 |     this.save();
-1225 |     return ok(clone(product));
-1226 |   }
+1206 |   private uniqueSku(name: string): string {
+1207 |     let seq = this.state.products.length + 1;
+1208 |     let cand = generateSku(name, seq);
+1209 |     while (this.state.products.some((p) => p.sku === cand)) {
+1210 |       seq += 1;
+1211 |       cand = generateSku(name, seq);
+1212 |     }
+1213 |     return cand;
+1214 |   }
+1215 | 
+1216 |   private createInitialBatch(product: Product): void {
+1217 |     if (product.stockQty > 0) {
+1218 |       this.state.batches.push({
+1219 |         id: uid('b'), productId: product.id, batchCode: generateBatchCode(product.sku, 1),
+1220 |         costPricePaise: product.costPaise, qtyReceived: product.stockQty,
+1221 |         qtyRemaining: product.stockQty, expiryDate: null, createdAt: new Date().toISOString(),
+1222 |       });
+1223 |     }
+1224 |   }
+1225 | 
+1226 |   async listProducts(): Promise<Result<Product[]>> { return ok(clone(this.state.products)); }
 1227 | 
-1228 |   async updateProduct(id: string, patch: Partial<Product>): Promise<Result<Product>> {
-1229 |     const idx = this.state.products.findIndex((x) => x.id === id);
-1230 |     if (idx < 0) return err('not_found', 'Product not found');
-1231 |     const paiseErr = validatePaiseFields([['unitPricePaise', patch.unitPricePaise], ['mrpPaise', patch.mrpPaise], ['costPaise', patch.costPaise]]);
-1232 |     if (paiseErr) return err(paiseErr.code, paiseErr.message);
-1233 |     // SKU immutable once set (spec §6.5): any patch.sku silently ignored.
-1234 |     const merged: Product = { ...this.state.products[idx], ...patch, id, sku: this.state.products[idx].sku };
-1235 |     merged.barcode = patch.barcode !== undefined ? normalizeBarcode(patch.barcode) : normalizeBarcode(merged.barcode);
-1236 |     if (!GST_RATES_BPS.includes(merged.gstRateBps)) return err('invalid_gst_rate', 'GST rate must be one of 0, 500, 1200, 1800, 2800 bps');
-1237 |     if (merged.unitPricePaise > merged.mrpPaise) return err('invalid_amount', 'unitPricePaise must be <= mrpPaise');
-1238 |     if (!Number.isFinite(merged.stockQty) || merged.stockQty < 0 || (merged.unit === 'pcs' && !Number.isInteger(merged.stockQty)))
-1239 |       return err('invalid_qty', 'stockQty must be finite, >= 0, and integer for pcs');
-1240 |     this.state.products[idx] = merged; this.save();
-1241 |     return ok(clone(merged));
-1242 |   }
-1243 | 
-1244 |   async getProduct(id: string): Promise<Result<Product | null>> {
-1245 |     const p = this.state.products.find((x) => x.id === id);
-1246 |     return ok(p ? clone(p) : null);
-1247 |   }
-1248 | 
-1249 |   async stockIn(productId: string, qty: number): Promise<Result<Product>> {
-1250 |     const p = this.state.products.find((x) => x.id === productId);
-1251 |     if (!p) return err('not_found', 'Product not found');
-1252 |     const qErr = validateQty(qty, p.unit);
-1253 |     if (qErr) return err(qErr.code, qErr.message);
-1254 |     const batchCount = this.state.batches.filter((b) => b.productId === productId).length;
-1255 |     if (batchCount >= MAX_BATCHES_PER_PRODUCT) return err('invalid_amount', 'Maximum batches per product reached (100)');
-1256 |     p.stockQty += qty;
-1257 |     this.state.batches.push({
-1258 |       id: uid('b'), productId,
-1259 |       batchCode: generateBatchCode(p.sku, batchCount + 1),
-1260 |       costPricePaise: p.costPaise, qtyReceived: qty, qtyRemaining: qty,
-1261 |       expiryDate: null, createdAt: new Date().toISOString(),
-1262 |     });
-1263 |     this.save();
-1264 |     return ok(clone(p));
-1265 |   }
-1266 | 
-1267 |   async listCustomers(): Promise<Result<Customer[]>> { return ok(clone(this.state.customers)); }
+1228 |   async addProduct(p: Omit<Product, 'id'>): Promise<Result<Product>> {
+1229 |     const paiseErr = validatePaiseFields([['unitPricePaise', p.unitPricePaise], ['mrpPaise', p.mrpPaise], ['costPaise', p.costPaise]]);
+1230 |     if (paiseErr) return err(paiseErr.code, paiseErr.message);
+1231 |     if (!GST_RATES_BPS.includes(p.gstRateBps)) return err('invalid_gst_rate', 'GST rate must be one of 0, 500, 1200, 1800, 2800 bps');
+1232 |     if (p.unitPricePaise > p.mrpPaise) return err('invalid_amount', 'unitPricePaise must be <= mrpPaise');
+1233 |     if (!Number.isFinite(p.stockQty) || p.stockQty < 0 || (p.unit === 'pcs' && !Number.isInteger(p.stockQty)))
+1234 |       return err('invalid_qty', 'stockQty must be finite, >= 0, and integer for pcs');
+1235 |     if (!Number.isFinite(p.lowThreshold) || p.lowThreshold < 0) return err('invalid_qty', 'lowThreshold must be finite and >= 0');
+1236 |     if (this.state.products.length >= MAX_PRODUCTS) return err('max_products', 'Maximum products reached');
+1237 |     const sku = p.sku && p.sku.trim() !== '' ? p.sku : this.uniqueSku(p.name);
+1238 |     const product: Product = {
+1239 |       ...clone(p), id: uid('p'), sku,
+1240 |       imagePath: p.imagePath ?? null, barcode: normalizeBarcode(p.barcode),
+1241 |     };
+1242 |     this.state.products.push(product);
+1243 |     this.createInitialBatch(product);
+1244 |     this.save();
+1245 |     return ok(clone(product));
+1246 |   }
+1247 | 
+1248 |   async updateProduct(id: string, patch: Partial<Product>): Promise<Result<Product>> {
+1249 |     const idx = this.state.products.findIndex((x) => x.id === id);
+1250 |     if (idx < 0) return err('not_found', 'Product not found');
+1251 |     const paiseErr = validatePaiseFields([['unitPricePaise', patch.unitPricePaise], ['mrpPaise', patch.mrpPaise], ['costPaise', patch.costPaise]]);
+1252 |     if (paiseErr) return err(paiseErr.code, paiseErr.message);
+1253 |     // SKU immutable once set (spec §6.5): any patch.sku silently ignored.
+1254 |     const merged: Product = { ...this.state.products[idx], ...patch, id, sku: this.state.products[idx].sku };
+1255 |     merged.barcode = patch.barcode !== undefined ? normalizeBarcode(patch.barcode) : normalizeBarcode(merged.barcode);
+1256 |     if (!GST_RATES_BPS.includes(merged.gstRateBps)) return err('invalid_gst_rate', 'GST rate must be one of 0, 500, 1200, 1800, 2800 bps');
+1257 |     if (merged.unitPricePaise > merged.mrpPaise) return err('invalid_amount', 'unitPricePaise must be <= mrpPaise');
+1258 |     if (!Number.isFinite(merged.stockQty) || merged.stockQty < 0 || (merged.unit === 'pcs' && !Number.isInteger(merged.stockQty)))
+1259 |       return err('invalid_qty', 'stockQty must be finite, >= 0, and integer for pcs');
+1260 |     this.state.products[idx] = merged; this.save();
+1261 |     return ok(clone(merged));
+1262 |   }
+1263 | 
+1264 |   async getProduct(id: string): Promise<Result<Product | null>> {
+1265 |     const p = this.state.products.find((x) => x.id === id);
+1266 |     return ok(p ? clone(p) : null);
+1267 |   }
 1268 | 
-1269 |   async addCustomer(input: NewCustomer): Promise<Result<Customer>> {
-1270 |     const name = input.name.trim();
-1271 |     if (name === '') return err('invalid_amount', 'Customer name is required');
-1272 |     if ([...name].length > 80) return err('invalid_amount', 'Customer name too long');
-1273 |     const digits = (input.phone ?? '').replace(/[^0-9]/g, '');
-1274 |     if (digits !== '' && (digits.length < 10 || digits.length > 15)) return err('invalid_amount', 'Invalid phone');
-1275 |     if (this.state.customers.length >= MAX_CUSTOMERS) return err('max_customers', 'Maximum customers reached (10000)');
-1276 |     const customer: Customer = { id: uid('c'), name, phone: digits, creditBalancePaise: 0 };
-1277 |     this.state.customers.push(customer);
-1278 |     this.save();
-1279 |     return ok(clone(customer));
-1280 |   }
-1281 | 
-1282 |   async recordPayment(customerId: string, amountPaise: number, note = ''): Promise<Result<KhataEntry>> {
-1283 |     if (!Number.isSafeInteger(amountPaise)) return err('invalid_amount', 'amountPaise must be a safe integer (paise)');
-1284 |     if (amountPaise <= 0) return err('invalid_amount', 'amountPaise must be greater than 0');
-1285 |     const c = this.state.customers.find((x) => x.id === customerId);
-1286 |     if (!c) return err('not_found', 'Customer not found');
-1287 |     c.creditBalancePaise -= amountPaise;
-1288 |     const entry: KhataEntry = { id: uid('k'), customerId, amountPaise, kind: 'payment', note: note ?? '', createdAt: new Date().toISOString() };
-1289 |     this.state.khata.push(entry); this.save();
-1290 |     return ok(clone(entry));
-1291 |   }
-1292 | 
-1293 |   async listKhata(customerId: string): Promise<Result<KhataEntry[]>> {
-1294 |     if (!this.state.customers.some((x) => x.id === customerId)) return err('not_found', 'Customer not found');
-1295 |     const invById = new Map(this.state.invoices.map((i) => [i.id, i.invoiceNo]));
-1296 |     return ok(clone(this.state.khata
-1297 |       .filter((k) => k.customerId === customerId)
-1298 |       .map((k) => {
-1299 |         if (k.kind === 'payment') return k;
-1300 |         const note = k.invoiceId && invById.has(k.invoiceId)
-1301 |           ? `Invoice ${invById.get(k.invoiceId)}`
-1302 |           : k.note;
-1303 |         const { invoiceId, ...rest } = k;
-1304 |         return { ...rest, note };
-1305 |       })
-1306 |     ));
-1307 |   }
-1308 | 
-1309 |   async listCart(): Promise<Result<CartItem[]>> { return ok(clone(this.state.cart)); }
-1310 | 
-1311 |   async addToCart(productId: string, qty: number, batchId?: string | null): Promise<Result<CartItem[]>> {
-1312 |     const p = this.state.products.find((x) => x.id === productId);
-1313 |     if (!p) return err('not_found', 'Product not found');
-1314 |     const qErr = validateQty(qty, p.unit);
-1315 |     if (qErr) return err(qErr.code, qErr.message);
-1316 |     // Option A (batch locking): a scanned batch QR locks its batchId (must belong to this product).
-1317 |     if (batchId) {
-1318 |       if (!this.state.batches.some((b) => b.id === batchId && b.productId === productId)) return err('not_found', 'Batch not found');
-1319 |     }
-1320 |     const existing = this.state.cart.find((i) => i.productId === productId);
-1321 |     if (!existing && this.state.cart.length >= MAX_CART_ITEMS) return err('max_cart_items', 'Cart is full (max 200 distinct lines)');
-1322 |     if (existing) { existing.qty += qty; existing.unitPricePaise = p.unitPricePaise; if (batchId) existing.batchId = batchId; }
-1323 |     else this.state.cart.push({ productId, qty, unitPricePaise: p.unitPricePaise, batchId: batchId ?? null, costPricePaise: null });
-1324 |     this.save();
-1325 |     return ok(clone(this.state.cart));
-1326 |   }
-1327 | 
-1328 |   async updateCartItem(productId: string, qty: number): Promise<Result<CartItem[]>> {
-1329 |     const p = this.state.products.find((x) => x.id === productId);
-1330 |     if (!p) return err('not_found', 'Product not found');
-1331 |     const qErr = validateQty(qty, p.unit);
-1332 |     if (qErr) return err(qErr.code, qErr.message);
-1333 |     const item = this.state.cart.find((i) => i.productId === productId);
-1334 |     if (!item) return err('not_found', 'Cart item not found');
-1335 |     item.qty = qty; item.unitPricePaise = p.unitPricePaise; this.save();
-1336 |     return ok(clone(this.state.cart));
-1337 |   }
-1338 | 
-1339 |   async removeCartItem(productId: string): Promise<Result<CartItem[]>> {
-1340 |     const idx = this.state.cart.findIndex((i) => i.productId === productId);
-1341 |     if (idx < 0) return err('not_found', 'Cart item not found');
-1342 |     this.state.cart.splice(idx, 1); this.save();
-1343 |     return ok(clone(this.state.cart));
-1344 |   }
-1345 | 
-1346 |   async clearCart(): Promise<Result<void>> { this.state.cart = []; this.save(); return ok(undefined as void); }
+1269 |   async stockIn(productId: string, qty: number): Promise<Result<Product>> {
+1270 |     const p = this.state.products.find((x) => x.id === productId);
+1271 |     if (!p) return err('not_found', 'Product not found');
+1272 |     const qErr = validateQty(qty, p.unit);
+1273 |     if (qErr) return err(qErr.code, qErr.message);
+1274 |     const batchCount = this.state.batches.filter((b) => b.productId === productId).length;
+1275 |     if (batchCount >= MAX_BATCHES_PER_PRODUCT) return err('invalid_amount', 'Maximum batches per product reached (100)');
+1276 |     p.stockQty += qty;
+1277 |     this.state.batches.push({
+1278 |       id: uid('b'), productId,
+1279 |       batchCode: generateBatchCode(p.sku, batchCount + 1),
+1280 |       costPricePaise: p.costPaise, qtyReceived: qty, qtyRemaining: qty,
+1281 |       expiryDate: null, createdAt: new Date().toISOString(),
+1282 |     });
+1283 |     this.save();
+1284 |     return ok(clone(p));
+1285 |   }
+1286 | 
+1287 |   async listCustomers(): Promise<Result<Customer[]>> { return ok(clone(this.state.customers)); }
+1288 | 
+1289 |   async addCustomer(input: NewCustomer): Promise<Result<Customer>> {
+1290 |     const name = input.name.trim();
+1291 |     if (name === '') return err('invalid_amount', 'Customer name is required');
+1292 |     if ([...name].length > 80) return err('invalid_amount', 'Customer name too long');
+1293 |     const digits = (input.phone ?? '').replace(/[^0-9]/g, '');
+1294 |     if (digits !== '' && (digits.length < 10 || digits.length > 15)) return err('invalid_amount', 'Invalid phone');
+1295 |     if (this.state.customers.length >= MAX_CUSTOMERS) return err('max_customers', 'Maximum customers reached (10000)');
+1296 |     const customer: Customer = { id: uid('c'), name, phone: digits, creditBalancePaise: 0 };
+1297 |     this.state.customers.push(customer);
+1298 |     this.save();
+1299 |     return ok(clone(customer));
+1300 |   }
+1301 | 
+1302 |   async recordPayment(customerId: string, amountPaise: number, note = ''): Promise<Result<KhataEntry>> {
+1303 |     if (!Number.isSafeInteger(amountPaise)) return err('invalid_amount', 'amountPaise must be a safe integer (paise)');
+1304 |     if (amountPaise <= 0) return err('invalid_amount', 'amountPaise must be greater than 0');
+1305 |     const c = this.state.customers.find((x) => x.id === customerId);
+1306 |     if (!c) return err('not_found', 'Customer not found');
+1307 |     c.creditBalancePaise -= amountPaise;
+1308 |     const entry: KhataEntry = { id: uid('k'), customerId, amountPaise, kind: 'payment', note: note ?? '', createdAt: new Date().toISOString() };
+1309 |     this.state.khata.push(entry); this.save();
+1310 |     return ok(clone(entry));
+1311 |   }
+1312 | 
+1313 |   async listKhata(customerId: string): Promise<Result<KhataEntry[]>> {
+1314 |     if (!this.state.customers.some((x) => x.id === customerId)) return err('not_found', 'Customer not found');
+1315 |     const invById = new Map(this.state.invoices.map((i) => [i.id, i.invoiceNo]));
+1316 |     return ok(clone(this.state.khata
+1317 |       .filter((k) => k.customerId === customerId)
+1318 |       .map((k) => {
+1319 |         if (k.kind === 'payment') return k;
+1320 |         const note = k.invoiceId && invById.has(k.invoiceId)
+1321 |           ? `Invoice ${invById.get(k.invoiceId)}`
+1322 |           : k.note;
+1323 |         const { invoiceId, ...rest } = k;
+1324 |         return { ...rest, note };
+1325 |       })
+1326 |     ));
+1327 |   }
+1328 | 
+1329 |   async listCart(): Promise<Result<CartItem[]>> { return ok(clone(this.state.cart)); }
+1330 | 
+1331 |   async addToCart(productId: string, qty: number, batchId?: string | null): Promise<Result<CartItem[]>> {
+1332 |     const p = this.state.products.find((x) => x.id === productId);
+1333 |     if (!p) return err('not_found', 'Product not found');
+1334 |     const qErr = validateQty(qty, p.unit);
+1335 |     if (qErr) return err(qErr.code, qErr.message);
+1336 |     // Option A (batch locking): a scanned batch QR locks its batchId (must belong to this product).
+1337 |     if (batchId) {
+1338 |       if (!this.state.batches.some((b) => b.id === batchId && b.productId === productId)) return err('not_found', 'Batch not found');
+1339 |     }
+1340 |     const existing = this.state.cart.find((i) => i.productId === productId);
+1341 |     if (!existing && this.state.cart.length >= MAX_CART_ITEMS) return err('max_cart_items', 'Cart is full (max 200 distinct lines)');
+1342 |     if (existing) { existing.qty += qty; existing.unitPricePaise = p.unitPricePaise; if (batchId) existing.batchId = batchId; }
+1343 |     else this.state.cart.push({ productId, qty, unitPricePaise: p.unitPricePaise, batchId: batchId ?? null, costPricePaise: null });
+1344 |     this.save();
+1345 |     return ok(clone(this.state.cart));
+1346 |   }
 1347 | 
-1348 |   async listHeldBills(): Promise<Result<HeldBill[]>> { return ok(clone(this.state.heldBills)); }
-1349 | 
-1350 |   async holdBill(label: string, customerId?: string): Promise<Result<HeldBill>> {
-1351 |     if (this.state.cart.length === 0) return err('empty_cart', 'Cannot hold an empty cart');
-1352 |     if (customerId !== undefined && !this.state.customers.some((c) => c.id === customerId)) return err('not_found', 'Customer not found');
-1353 |     if (this.state.heldBills.length >= MAX_HELD_BILLS) return err('max_held_bills', 'Maximum held bills reached (3)');
-1354 |     const bill: HeldBill = { id: uid('h'), label: label || 'Held bill', items: clone(this.state.cart), createdAt: new Date().toISOString(), ...(customerId ? { customerId } : {}) };
-1355 |     this.state.heldBills.push(bill); this.state.cart = []; this.save();
-1356 |     return ok(clone(bill));
+1348 |   async updateCartItem(productId: string, qty: number): Promise<Result<CartItem[]>> {
+1349 |     const p = this.state.products.find((x) => x.id === productId);
+1350 |     if (!p) return err('not_found', 'Product not found');
+1351 |     const qErr = validateQty(qty, p.unit);
+1352 |     if (qErr) return err(qErr.code, qErr.message);
+1353 |     const item = this.state.cart.find((i) => i.productId === productId);
+1354 |     if (!item) return err('not_found', 'Cart item not found');
+1355 |     item.qty = qty; item.unitPricePaise = p.unitPricePaise; this.save();
+1356 |     return ok(clone(this.state.cart));
 1357 |   }
 1358 | 
-1359 |   async recallHeldBill(id: string): Promise<Result<HeldBill>> {
-1360 |     const idx = this.state.heldBills.findIndex((b) => b.id === id);
-1361 |     if (idx < 0) return err('not_found', 'Held bill not found');
-1362 |     const [bill] = this.state.heldBills.splice(idx, 1);
-1363 |     this.state.cart = clone(bill.items); this.save();
-1364 |     return ok(clone(bill));
-1365 |   }
-1366 | 
-1367 |   async deleteHeldBill(id: string): Promise<Result<void>> {
-1368 |     const idx = this.state.heldBills.findIndex((b) => b.id === id);
-1369 |     if (idx < 0) return err('not_found', 'Held bill not found');
-1370 |     this.state.heldBills.splice(idx, 1); this.save();
-1371 |     return ok(undefined as void);
-1372 |   }
-1373 | 
-1374 |   async checkout(input: CheckoutInput): Promise<Result<Invoice>> {
-1375 |     const discountPaise = input.discountPaise ?? 0;
-1376 |     const roundOffPaise = input.roundOffPaise ?? 0;
-1377 |     if (!Number.isSafeInteger(discountPaise)) return err('invalid_amount', 'discountPaise must be a safe integer (paise)');
-1378 |     if (!Number.isSafeInteger(roundOffPaise)) return err('invalid_amount', 'roundOffPaise must be a safe integer (paise)');
-1379 |     if (discountPaise < 0) return err('invalid_amount', 'discountPaise must not be negative');
-1380 |     // b-03.1 D4: |roundOffPaise| < 100 (reject >= ₹1 round-off).
-1381 |     if (Math.abs(roundOffPaise) > 99) return err('invalid_amount', 'Round-off must be an integer between -99 and 99 paise');
-1382 |     if (input.paymentMode !== 'cash' && input.paymentMode !== 'upi' && input.paymentMode !== 'credit_khata')
-1383 |       return err('invalid_payment_mode', 'Invalid payment mode');
-1384 |     if (this.state.cart.length === 0) return err('empty_cart', 'Cart is empty');
-1385 |     let customer: Customer | undefined;
-1386 |     if (input.paymentMode === 'credit_khata') {
-1387 |       if (!input.customerId) return err('customer_required', 'Customer is required for credit_khata');
-1388 |       customer = this.state.customers.find((c) => c.id === input.customerId);
-1389 |       if (!customer) return err('not_found', 'Customer not found');
-1390 |     }
-1391 |     let subtotalPaise = 0; let gstPaise = 0;
-1392 |     for (const item of this.state.cart) {
-1393 |       const product = this.state.products.find((p) => p.id === item.productId);
-1394 |       if (!product) return err('not_found', 'Product not found');
-1395 |       if (!GST_RATES_BPS.includes(product.gstRateBps)) return err('invalid_gst_rate', 'GST rate must be one of 0, 500, 1200, 1800, 2800 bps');
-1396 |       const gross = lineGrossPaise(item);
-1397 |       assertInvariant(Number.isFinite(gross) && gross >= 0, 'lineGrossPaise >= 0');
-1398 |       subtotalPaise += gross;
-1399 |       gstPaise += lineGstPaiseFor(gross, product.gstRateBps);
-1400 |     }
-1401 |     const cgstPaise = Math.floor(gstPaise / 2);
-1402 |     const sgstPaise = gstPaise - cgstPaise;
-1403 |     // Paired airlocks (b-03.1 B5): reject instead of clamping to zero.
-1404 |     if (discountPaise > subtotalPaise) return err('invalid_amount', 'discountPaise exceeds subtotal');
-1405 |     if (input.roundOffMode !== undefined && !['customer', 'shop', 'off'].includes(input.roundOffMode)) {
-1406 |       return err('invalid_amount', 'round_off_mode must be one of customer, shop, off');
-1407 |     }
-1408 |     const resolvedMode: RoundOffMode = input.roundOffMode ?? (input.roundOffPaise !== undefined ? 'off' : (this.state.storeSettings.roundOffMode ?? 'customer'));
-1409 |     const netBeforeRound = subtotalPaise - discountPaise;
-1410 |     const rem = ((netBeforeRound % 100) + 100) % 100;
-1411 |     const effectiveRoundOffPaise = resolvedMode === 'customer' ? (rem === 0 ? 0 : -rem) : resolvedMode === 'shop' ? (rem === 0 ? 0 : 100 - rem) : roundOffPaise;
-1412 |     if (netBeforeRound + effectiveRoundOffPaise < 0) return err('invalid_amount', 'roundOffPaise makes total negative');
-1413 |     // Formula: total = subtotal - discount + roundOff (subtotal tax-inclusive).
-1414 |     const totalPaise = netBeforeRound + effectiveRoundOffPaise;
-1415 |     // Internal post-calculation asserts (never boundary errors).
-1416 |     assertInvariant(cgstPaise + sgstPaise === gstPaise, 'cgstPaise + sgstPaise === gstPaise');
-1417 |     assertInvariant(totalPaise >= 0, 'totalPaise >= 0');
-1418 |     // Sequence exhaustion must be checked BEFORE any stock/batch mutation so a
-1419 |     // failed checkout leaves quantities and invoice count untouched (§4.1 atomicity).
-1420 |     const effectivePrefix = normalizeStoredInvoicePrefix(this.state.storeSettings.invoicePrefix);
-1421 |     const fyKey = fyScopeKeyFromUtcMs(Date.now());
-1422 |     const next = (this.state.invoiceSequences[fyKey] ?? 0) + 1;
-1423 |     if (next > MAX_INVOICE_SEQ_PER_FY) {
-1424 |       return err('invoice_sequence_exhausted', 'Invoice sequence exhausted for fiscal year');
-1425 |     }
-1426 |     // FEFO/FIFO batch deduction (spec §6.4) before mutating stock.
-1427 |     const invoiceItems: CartItem[] = [];
-1428 |     for (const item of this.state.cart) {
-1429 |       let remaining = item.qty;
-1430 |       const segments: CartItem[] = [];
-1431 |       if (item.batchId) {
-1432 |         const batch = this.state.batches.find((b) => b.id === item.batchId && b.productId === item.productId);
-1433 |         if (!batch || batch.qtyRemaining + 1e-9 < remaining) {
-1434 |           return err('invalid_amount', 'Locked batch has insufficient qtyRemaining');
-1435 |         }
-1436 |         (batch as unknown as { qtyRemaining: number }).qtyRemaining -= remaining;
-1437 |         segments.push({ ...clone(item), qty: remaining, batchId: batch.id, costPricePaise: batch.costPricePaise });
-1438 |         remaining = 0;
-1439 |       } else {
-1440 |         const batches = this.state.batches
-1441 |           .filter((b) => b.productId === item.productId && b.qtyRemaining > 0)
-1442 |           .sort((a, b) => {
-1443 |             if (a.expiryDate === null && b.expiryDate !== null) return 1;
-1444 |             if (a.expiryDate !== null && b.expiryDate === null) return -1;
-1445 |             if (a.expiryDate && b.expiryDate && a.expiryDate !== b.expiryDate) return a.expiryDate < b.expiryDate ? -1 : 1;
-1446 |             if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
-1447 |             return a.batchCode < b.batchCode ? -1 : 1;
-1448 |           });
-1449 |         for (const batch of batches) {
-1450 |           if (remaining <= 0) break;
-1451 |           const take = Math.min(remaining, batch.qtyRemaining);
-1452 |           (batch as unknown as { qtyRemaining: number }).qtyRemaining -= take;
-1453 |           segments.push({ ...clone(item), qty: take, batchId: batch.id, costPricePaise: batch.costPricePaise });
-1454 |           remaining -= take;
-1455 |         }
-1456 |         if (remaining > 0) {
-1457 |           segments.push({ ...clone(item), qty: remaining, batchId: null, costPricePaise: null });
-1458 |           remaining = 0;
-1459 |         }
-1460 |       }
-1461 |       assertInvariant(Math.abs(remaining) < 1e-9, 'FEFO deduction must cover line qty');
-1462 |       invoiceItems.push(...segments);
-1463 |     }
-1464 |     for (const batch of this.state.batches) {
-1465 |       assertInvariant(batch.qtyRemaining <= batch.qtyReceived + 1e-9, 'qtyRemaining <= qtyReceived');
-1466 |     }
-1467 |     for (const item of this.state.cart) {
-1468 |       const product = this.state.products.find((p) => p.id === item.productId);
-1469 |       if (product) product.stockQty -= item.qty;
-1470 |     }
-1471 |     this.state.invoiceSequences[fyKey] = next;
-1472 |     const invoiceNo = formatInvoiceNo(effectivePrefix, fyKey, next);
-1473 |     const invoice: Invoice = {
-1474 |       id: uid('inv'), invoiceNo, items: invoiceItems, subtotalPaise, gstPaise, cgstPaise, sgstPaise,
-1475 |       totalPaise, roundOffPaise: effectiveRoundOffPaise, discountPaise, paymentMode: input.paymentMode,
-1476 |       ...(input.customerId ? { customerId: input.customerId } : {}), createdAt: new Date().toISOString(),
-1477 |     };
-1478 |     this.state.invoices.push(invoice);
-1479 |     while (this.state.invoices.length > MAX_INVOICES) this.state.invoices.shift();
-1480 |     if (input.paymentMode === 'credit_khata' && customer) {
-1481 |       customer.creditBalancePaise += totalPaise;
-1482 |       this.state.khata.push({ id: uid('k'), customerId: customer.id, amountPaise: totalPaise, kind: 'charge', note: `Invoice ${invoice.invoiceNo}`, invoiceId: invoice.id, createdAt: invoice.createdAt });
-1483 |     }
-1484 |     this.state.cart = []; this.save();
-1485 |     return ok(clone(invoice));
-1486 |   }
-1487 | 
-1488 |   async listInsights(): Promise<Result<StockInsight[]>> {
-1489 |     const now = Date.now();
-1490 |     const windowMs = 30 * 24 * 60 * 60 * 1000;
-1491 |     const insights: StockInsight[] = this.state.products.map((product) => {
-1492 |       let revenuePaise = 0; let grossMarginPaise = 0; let qty30 = 0; let lastSoldAt: string | undefined;
-1493 |       for (const inv of this.state.invoices) {
-1494 |         const soldAt = new Date(inv.createdAt).getTime();
-1495 |         for (const item of inv.items) {
-1496 |           if (item.productId !== product.id) continue;
-1497 |           const gross = lineGrossPaise(item);
-1498 |           revenuePaise += gross;
-1499 |           grossMarginPaise += gross - Math.round(product.costPaise * item.qty);
-1500 |           if (now - soldAt <= windowMs && now - soldAt >= 0) qty30 += item.qty;
-1501 |           if (!lastSoldAt || inv.createdAt > lastSoldAt) lastSoldAt = inv.createdAt;
-1502 |         }
-1503 |       }
-1504 |       const velocityPerDay = qty30 / 30;
-1505 |       const daysLeft = velocityPerDay === 0 ? null : (product.stockQty <= 0 ? 0 : Math.floor(product.stockQty / velocityPerDay));
-1506 |       return { productId: product.id, revenuePaise, grossMarginPaise, daysLeft, ...(lastSoldAt ? { lastSoldAt } : {}) };
-1507 |     });
-1508 |     return ok(insights);
-1509 |   }
-1510 | 
-1511 |   async getStoreSettings(): Promise<Result<StoreSettings>> {
-1512 |     if (!this.state.storeSettings) this.state.storeSettings = defaultStoreSettings();
-1513 |     return ok(clone(this.state.storeSettings));
-1514 |   }
-1515 | 
-1516 |   async updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>> {
-1517 |     if (!this.state.storeSettings) this.state.storeSettings = defaultStoreSettings();
-1518 |     const cur = this.state.storeSettings;
-1519 |     if ('shopName' in input && input.shopName !== undefined && input.shopName.trim() === '') {
-1520 |       return err('invalid_amount', 'shopName must not be empty');
-1521 |     }
-1522 |     const nullable = (v: string | null | undefined, c: string | null): string | null =>
-1523 |       v === undefined ? c : (v === '' ? null : v);
-1524 |     if (input.hardware?.printerType !== undefined && !['none', 'bluetooth', 'usb'].includes(input.hardware.printerType)) {
-1525 |       return err('invalid_amount', 'printer_type must be one of none, bluetooth, usb');
-1526 |     }
-1527 |     if (input.hardware?.paperWidth !== undefined && input.hardware.paperWidth !== 58 && input.hardware.paperWidth !== 80) {
-1528 |       return err('invalid_amount', 'paper_width_mm must be 58 or 80');
-1529 |     }
-1530 |     if (input.roundOffMode !== undefined && !['customer','shop','off'].includes(input.roundOffMode)) {
-1531 |       return err('invalid_amount', 'round_off_mode must be one of customer, shop, off');
-1532 |     }
-1533 |     const rawMaxHeld = input.maxHeldBills !== undefined ? input.maxHeldBills : input.max_held_bills;
-1534 |     if (rawMaxHeld !== undefined && (!Number.isInteger(rawMaxHeld) || rawMaxHeld < 1 || rawMaxHeld > 10)) {
-1535 |       return err('invalid_amount', 'maxHeldBills must be an integer between 1 and 10');
-1536 |     }
-1537 |     const nextMaxHeld = rawMaxHeld !== undefined ? rawMaxHeld : (cur.maxHeldBills ?? cur.max_held_bills ?? 3);
-1538 |     const nextHardware = input.clearPrinter ? { printerType: 'none' as const, printerName: '', printerAddress: '', paperWidth: 58 as const, autoPrint: false } : { ...cur.hardware, ...(input.hardware ?? {}) };
-1539 |     let nextInvoicePrefix = cur.invoicePrefix;
-1540 |     if (input.invoicePrefix !== undefined) {
-1541 |       const n = parseInvoicePrefix(input.invoicePrefix);
-1542 |       if (n === null) return err('invalid_amount', 'Invoice prefix must be 1-5 uppercase letters or digits');
-1543 |       nextInvoicePrefix = n;
-1544 |     }
-1545 |     const next: StoreSettings = {
-1546 |       id: cur.id,
-1547 |       shopName: input.shopName !== undefined ? input.shopName : cur.shopName,
-1548 |       invoicePrefix: nextInvoicePrefix,
-1549 |       upiId: nullable(input.upiId, cur.upiId),
-1550 |       phone: nullable(input.phone, cur.phone),
-1551 |       address: nullable(input.address, cur.address),
-1552 |       gstin: nullable(input.gstin, cur.gstin),
-1553 |       updatedAt: new Date().toISOString(),
-1554 |       hardware: nextHardware,
-1555 |       roundOffMode: input.roundOffMode !== undefined ? input.roundOffMode : (cur.roundOffMode ?? 'customer'),
-1556 |       round_off_mode: input.roundOffMode !== undefined ? input.roundOffMode : (cur.roundOffMode ?? 'customer'),
-1557 |       maxHeldBills: nextMaxHeld,
-1558 |       max_held_bills: nextMaxHeld,
-1559 |       googleEmail: input.clearGoogleAccount ? null : nullable(input.googleEmail, cur.googleEmail ?? null),
-1560 |       googleRefreshToken: input.clearGoogleAccount ? null : nullable(input.googleRefreshToken, cur.googleRefreshToken ?? null),
-1561 |       googleClientId: input.clearGoogleAccount ? null : nullable(input.googleClientId, cur.googleClientId ?? null),
-1562 |       lastDriveBackupAt: cur.lastDriveBackupAt ?? null,
-1563 |       lastDriveBackupSizeBytes: cur.lastDriveBackupSizeBytes ?? null,
-1564 |     };
-1565 |     this.state.storeSettings = next; this.save();
-1566 |     return ok(clone(next));
-1567 |   }
-1568 | 
-1569 |   async bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>> {
-1570 |     if (items.length > MAX_IMPORT_ROWS) return err('max_products', 'Maximum import rows reached (1000)');
-1571 |     const gstPercents: number[] = [0, 5, 12, 18, 28];
-1572 |     const errors: ImportRowResult[] = [];
-1573 |     const valid: Array<{ index: number; item: ImportProduct }> = [];
-1574 |     items.forEach((item, index) => {
-1575 |       let message: string | null = null;
-1576 |       if (!item.name || item.name.trim() === '') message = 'name is required';
-1577 |       else if (!Number.isFinite(item.sellingPriceRupees) || item.sellingPriceRupees < 0) message = 'sellingPriceRupees must be finite and >= 0';
-1578 |       else if (!Number.isFinite(item.costPriceRupees) || item.costPriceRupees < 0) message = 'costPriceRupees must be finite and >= 0';
-1579 |       else if (!Number.isFinite(item.stockQty) || item.stockQty < 0) message = 'stockQty must be finite and >= 0';
-1580 |       else if (!['pcs', 'kg', 'g', 'ltr'].includes(item.unit)) message = 'unit must be one of pcs, kg, g, ltr';
-1581 |       else if (!gstPercents.includes(item.gstRatePercent)) message = 'gstRatePercent must be one of 0, 5, 12, 18, 28';
-1582 |       // b-03.1 D6: barcodes are non-unique; "" normalizes to NULL on insert.
-1583 |       if (message) errors.push({ index, valid: false, product: null, error: message });
-1584 |       else valid.push({ index, item });
-1585 |     });
-1586 |     if (this.state.products.length + valid.length > MAX_PRODUCTS) return err('max_products', 'Maximum products reached');
-1587 |     for (const { item } of valid) {
-1588 |       const unitPricePaise = Math.round(item.sellingPriceRupees * 100);
-1589 |       const costPaise = Math.round(item.costPriceRupees * 100);
-1590 |       const product: Product = {
-1591 |         id: uid('p'), name: item.name, sku: this.uniqueSku(item.name), unit: item.unit,
-1592 |         unitPricePaise, mrpPaise: unitPricePaise,
-1593 |         gstRateBps: (item.gstRatePercent * 100) as Product['gstRateBps'],
-1594 |         stockQty: item.stockQty, lowThreshold: 0, costPaise,
-1595 |         imagePath: null, barcode: normalizeBarcode(item.barcode),
-1596 |       };
-1597 |       this.state.products.push(product);
-1598 |       this.createInitialBatch(product);
-1599 |     }
-1600 |     this.save();
-1601 |     return ok({ imported: valid.length, errors });
-1602 |   }
-1603 | 
-1604 |   async saveProductImage(productId: string, base64Webp: string): Promise<Result<string>> {
-1605 |     const product = this.state.products.find((p) => p.id === productId);
-1606 |     if (!product) return err('not_found', 'Product not found');
-1607 |     const raw = base64Webp.startsWith('data:') ? base64Webp.split(',').slice(1).join(',') : base64Webp;
-1608 |     const cleaned = raw.replace(/\s+/g, '');
-1609 |     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned) || cleaned.length % 4 !== 0) {
-1610 |       return err('invalid_amount', 'base64Webp is not valid base64');
-1611 |     }
-1612 |     const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0;
-1613 |     const decodedBytes = Math.max(0, (cleaned.length / 4) * 3 - padding);
-1614 |     if (decodedBytes <= 0 || decodedBytes > MAX_IMAGE_SIZE_BYTES) {
-1615 |       return err('invalid_amount', 'image must be between 1 and 5242880 bytes');
-1616 |     }
-1617 |     const stored = base64Webp.startsWith('data:') ? base64Webp : `data:image/webp;base64,${cleaned}`;
-1618 |     product.imagePath = stored;
-1619 |     this.save();
-1620 |     return ok(stored);
-1621 |   }
-1622 | 
-1623 |   async listProductBatches(productId: string): Promise<Result<ProductBatch[]>> {
-1624 |     if (!this.state.products.some((p) => p.id === productId)) return err('not_found', 'Product not found');
-1625 |     const rows = this.state.batches
-1626 |       .filter((b) => b.productId === productId)
-1627 |       .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.batchCode < b.batchCode ? -1 : 1));
-1628 |     return ok(clone(rows));
+1359 |   async removeCartItem(productId: string): Promise<Result<CartItem[]>> {
+1360 |     const idx = this.state.cart.findIndex((i) => i.productId === productId);
+1361 |     if (idx < 0) return err('not_found', 'Cart item not found');
+1362 |     this.state.cart.splice(idx, 1); this.save();
+1363 |     return ok(clone(this.state.cart));
+1364 |   }
+1365 | 
+1366 |   async clearCart(): Promise<Result<void>> { this.state.cart = []; this.save(); return ok(undefined as void); }
+1367 | 
+1368 |   async listHeldBills(): Promise<Result<HeldBill[]>> { return ok(clone(this.state.heldBills)); }
+1369 | 
+1370 |   async holdBill(label: string, customerId?: string): Promise<Result<HeldBill>> {
+1371 |     if (this.state.cart.length === 0) return err('empty_cart', 'Cannot hold an empty cart');
+1372 |     if (customerId !== undefined && !this.state.customers.some((c) => c.id === customerId)) return err('not_found', 'Customer not found');
+1373 |     if (this.state.heldBills.length >= MAX_HELD_BILLS) return err('max_held_bills', 'Maximum held bills reached (3)');
+1374 |     const bill: HeldBill = { id: uid('h'), label: label || 'Held bill', items: clone(this.state.cart), createdAt: new Date().toISOString(), ...(customerId ? { customerId } : {}) };
+1375 |     this.state.heldBills.push(bill); this.state.cart = []; this.save();
+1376 |     return ok(clone(bill));
+1377 |   }
+1378 | 
+1379 |   async recallHeldBill(id: string): Promise<Result<HeldBill>> {
+1380 |     const idx = this.state.heldBills.findIndex((b) => b.id === id);
+1381 |     if (idx < 0) return err('not_found', 'Held bill not found');
+1382 |     const [bill] = this.state.heldBills.splice(idx, 1);
+1383 |     this.state.cart = clone(bill.items); this.save();
+1384 |     return ok(clone(bill));
+1385 |   }
+1386 | 
+1387 |   async deleteHeldBill(id: string): Promise<Result<void>> {
+1388 |     const idx = this.state.heldBills.findIndex((b) => b.id === id);
+1389 |     if (idx < 0) return err('not_found', 'Held bill not found');
+1390 |     this.state.heldBills.splice(idx, 1); this.save();
+1391 |     return ok(undefined as void);
+1392 |   }
+1393 | 
+1394 |   async checkout(input: CheckoutInput): Promise<Result<Invoice>> {
+1395 |     const license = this.evaluateLicense(Date.now());
+1396 |     if (license.result.status !== 'valid') {
+1397 |       const code: PosApiErrorCode = license.result.status === 'missing'
+1398 |         ? 'entitlement_required'
+1399 |         : license.result.status === 'clock_rollback' ? 'clock_rollback' : 'license_expired';
+1400 |       return err(code, license.result.message);
+1401 |     }
+1402 |     const discountPaise = input.discountPaise ?? 0;
+1403 |     const roundOffPaise = input.roundOffPaise ?? 0;
+1404 |     if (!Number.isSafeInteger(discountPaise)) return err('invalid_amount', 'discountPaise must be a safe integer (paise)');
+1405 |     if (!Number.isSafeInteger(roundOffPaise)) return err('invalid_amount', 'roundOffPaise must be a safe integer (paise)');
+1406 |     if (discountPaise < 0) return err('invalid_amount', 'discountPaise must not be negative');
+1407 |     // b-03.1 D4: |roundOffPaise| < 100 (reject >= ₹1 round-off).
+1408 |     if (Math.abs(roundOffPaise) > 99) return err('invalid_amount', 'Round-off must be an integer between -99 and 99 paise');
+1409 |     if (input.paymentMode !== 'cash' && input.paymentMode !== 'upi' && input.paymentMode !== 'credit_khata')
+1410 |       return err('invalid_payment_mode', 'Invalid payment mode');
+1411 |     if (this.state.cart.length === 0) return err('empty_cart', 'Cart is empty');
+1412 |     let customer: Customer | undefined;
+1413 |     if (input.paymentMode === 'credit_khata') {
+1414 |       if (!input.customerId) return err('customer_required', 'Customer is required for credit_khata');
+1415 |       customer = this.state.customers.find((c) => c.id === input.customerId);
+1416 |       if (!customer) return err('not_found', 'Customer not found');
+1417 |     }
+1418 |     let subtotalPaise = 0; let gstPaise = 0;
+1419 |     for (const item of this.state.cart) {
+1420 |       const product = this.state.products.find((p) => p.id === item.productId);
+1421 |       if (!product) return err('not_found', 'Product not found');
+1422 |       if (!GST_RATES_BPS.includes(product.gstRateBps)) return err('invalid_gst_rate', 'GST rate must be one of 0, 500, 1200, 1800, 2800 bps');
+1423 |       const gross = lineGrossPaise(item);
+1424 |       assertInvariant(Number.isFinite(gross) && gross >= 0, 'lineGrossPaise >= 0');
+1425 |       subtotalPaise += gross;
+1426 |       gstPaise += lineGstPaiseFor(gross, product.gstRateBps);
+1427 |     }
+1428 |     const cgstPaise = Math.floor(gstPaise / 2);
+1429 |     const sgstPaise = gstPaise - cgstPaise;
+1430 |     // Paired airlocks (b-03.1 B5): reject instead of clamping to zero.
+1431 |     if (discountPaise > subtotalPaise) return err('invalid_amount', 'discountPaise exceeds subtotal');
+1432 |     if (input.roundOffMode !== undefined && !['customer', 'shop', 'off'].includes(input.roundOffMode)) {
+1433 |       return err('invalid_amount', 'round_off_mode must be one of customer, shop, off');
+1434 |     }
+1435 |     const resolvedMode: RoundOffMode = input.roundOffMode ?? (input.roundOffPaise !== undefined ? 'off' : (this.state.storeSettings.roundOffMode ?? 'customer'));
+1436 |     const netBeforeRound = subtotalPaise - discountPaise;
+1437 |     const rem = ((netBeforeRound % 100) + 100) % 100;
+1438 |     const effectiveRoundOffPaise = resolvedMode === 'customer' ? (rem === 0 ? 0 : -rem) : resolvedMode === 'shop' ? (rem === 0 ? 0 : 100 - rem) : roundOffPaise;
+1439 |     if (netBeforeRound + effectiveRoundOffPaise < 0) return err('invalid_amount', 'roundOffPaise makes total negative');
+1440 |     // Formula: total = subtotal - discount + roundOff (subtotal tax-inclusive).
+1441 |     const totalPaise = netBeforeRound + effectiveRoundOffPaise;
+1442 |     // Internal post-calculation asserts (never boundary errors).
+1443 |     assertInvariant(cgstPaise + sgstPaise === gstPaise, 'cgstPaise + sgstPaise === gstPaise');
+1444 |     assertInvariant(totalPaise >= 0, 'totalPaise >= 0');
+1445 |     // Sequence exhaustion must be checked BEFORE any stock/batch mutation so a
+1446 |     // failed checkout leaves quantities and invoice count untouched (§4.1 atomicity).
+1447 |     const effectivePrefix = normalizeStoredInvoicePrefix(this.state.storeSettings.invoicePrefix);
+1448 |     const fyKey = fyScopeKeyFromUtcMs(Date.now());
+1449 |     const next = (this.state.invoiceSequences[fyKey] ?? 0) + 1;
+1450 |     if (next > MAX_INVOICE_SEQ_PER_FY) {
+1451 |       return err('invoice_sequence_exhausted', 'Invoice sequence exhausted for fiscal year');
+1452 |     }
+1453 |     // FEFO/FIFO batch deduction (spec §6.4) before mutating stock.
+1454 |     const invoiceItems: CartItem[] = [];
+1455 |     for (const item of this.state.cart) {
+1456 |       let remaining = item.qty;
+1457 |       const segments: CartItem[] = [];
+1458 |       if (item.batchId) {
+1459 |         const batch = this.state.batches.find((b) => b.id === item.batchId && b.productId === item.productId);
+1460 |         if (!batch || batch.qtyRemaining + 1e-9 < remaining) {
+1461 |           return err('invalid_amount', 'Locked batch has insufficient qtyRemaining');
+1462 |         }
+1463 |         (batch as unknown as { qtyRemaining: number }).qtyRemaining -= remaining;
+1464 |         segments.push({ ...clone(item), qty: remaining, batchId: batch.id, costPricePaise: batch.costPricePaise });
+1465 |         remaining = 0;
+1466 |       } else {
+1467 |         const batches = this.state.batches
+1468 |           .filter((b) => b.productId === item.productId && b.qtyRemaining > 0)
+1469 |           .sort((a, b) => {
+1470 |             if (a.expiryDate === null && b.expiryDate !== null) return 1;
+1471 |             if (a.expiryDate !== null && b.expiryDate === null) return -1;
+1472 |             if (a.expiryDate && b.expiryDate && a.expiryDate !== b.expiryDate) return a.expiryDate < b.expiryDate ? -1 : 1;
+1473 |             if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+1474 |             return a.batchCode < b.batchCode ? -1 : 1;
+1475 |           });
+1476 |         for (const batch of batches) {
+1477 |           if (remaining <= 0) break;
+1478 |           const take = Math.min(remaining, batch.qtyRemaining);
+1479 |           (batch as unknown as { qtyRemaining: number }).qtyRemaining -= take;
+1480 |           segments.push({ ...clone(item), qty: take, batchId: batch.id, costPricePaise: batch.costPricePaise });
+1481 |           remaining -= take;
+1482 |         }
+1483 |         if (remaining > 0) {
+1484 |           segments.push({ ...clone(item), qty: remaining, batchId: null, costPricePaise: null });
+1485 |           remaining = 0;
+1486 |         }
+1487 |       }
+1488 |       assertInvariant(Math.abs(remaining) < 1e-9, 'FEFO deduction must cover line qty');
+1489 |       invoiceItems.push(...segments);
+1490 |     }
+1491 |     for (const batch of this.state.batches) {
+1492 |       assertInvariant(batch.qtyRemaining <= batch.qtyReceived + 1e-9, 'qtyRemaining <= qtyReceived');
+1493 |     }
+1494 |     for (const item of this.state.cart) {
+1495 |       const product = this.state.products.find((p) => p.id === item.productId);
+1496 |       if (product) product.stockQty -= item.qty;
+1497 |     }
+1498 |     this.state.invoiceSequences[fyKey] = next;
+1499 |     const invoiceNo = formatInvoiceNo(effectivePrefix, fyKey, next);
+1500 |     const invoice: Invoice = {
+1501 |       id: uid('inv'), invoiceNo, items: invoiceItems, subtotalPaise, gstPaise, cgstPaise, sgstPaise,
+1502 |       totalPaise, roundOffPaise: effectiveRoundOffPaise, discountPaise, paymentMode: input.paymentMode,
+1503 |       ...(input.customerId ? { customerId: input.customerId } : {}), createdAt: new Date().toISOString(),
+1504 |     };
+1505 |     this.state.invoices.push(invoice);
+1506 |     while (this.state.invoices.length > MAX_INVOICES) this.state.invoices.shift();
+1507 |     if (input.paymentMode === 'credit_khata' && customer) {
+1508 |       customer.creditBalancePaise += totalPaise;
+1509 |       this.state.khata.push({ id: uid('k'), customerId: customer.id, amountPaise: totalPaise, kind: 'charge', note: `Invoice ${invoice.invoiceNo}`, invoiceId: invoice.id, createdAt: invoice.createdAt });
+1510 |     }
+1511 |     this.state.cart = []; this.save();
+1512 |     return ok(clone(invoice));
+1513 |   }
+1514 | 
+1515 |   async listInsights(): Promise<Result<StockInsight[]>> {
+1516 |     const now = Date.now();
+1517 |     const windowMs = 30 * 24 * 60 * 60 * 1000;
+1518 |     const insights: StockInsight[] = this.state.products.map((product) => {
+1519 |       let revenuePaise = 0; let grossMarginPaise = 0; let qty30 = 0; let lastSoldAt: string | undefined;
+1520 |       for (const inv of this.state.invoices) {
+1521 |         const soldAt = new Date(inv.createdAt).getTime();
+1522 |         for (const item of inv.items) {
+1523 |           if (item.productId !== product.id) continue;
+1524 |           const gross = lineGrossPaise(item);
+1525 |           revenuePaise += gross;
+1526 |           grossMarginPaise += gross - Math.round(product.costPaise * item.qty);
+1527 |           if (now - soldAt <= windowMs && now - soldAt >= 0) qty30 += item.qty;
+1528 |           if (!lastSoldAt || inv.createdAt > lastSoldAt) lastSoldAt = inv.createdAt;
+1529 |         }
+1530 |       }
+1531 |       const velocityPerDay = qty30 / 30;
+1532 |       const daysLeft = velocityPerDay === 0 ? null : (product.stockQty <= 0 ? 0 : Math.floor(product.stockQty / velocityPerDay));
+1533 |       return { productId: product.id, revenuePaise, grossMarginPaise, daysLeft, ...(lastSoldAt ? { lastSoldAt } : {}) };
+1534 |     });
+1535 |     return ok(insights);
+1536 |   }
+1537 | 
+1538 |   async getStoreSettings(): Promise<Result<StoreSettings>> {
+1539 |     if (!this.state.storeSettings) this.state.storeSettings = defaultStoreSettings();
+1540 |     return ok(clone(this.state.storeSettings));
+1541 |   }
+1542 | 
+1543 |   async updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>> {
+1544 |     if (!this.state.storeSettings) this.state.storeSettings = defaultStoreSettings();
+1545 |     const cur = this.state.storeSettings;
+1546 |     if ('shopName' in input && input.shopName !== undefined && input.shopName.trim() === '') {
+1547 |       return err('invalid_amount', 'shopName must not be empty');
+1548 |     }
+1549 |     const nullable = (v: string | null | undefined, c: string | null): string | null =>
+1550 |       v === undefined ? c : (v === '' ? null : v);
+1551 |     if (input.hardware?.printerType !== undefined && !['none', 'bluetooth', 'usb'].includes(input.hardware.printerType)) {
+1552 |       return err('invalid_amount', 'printer_type must be one of none, bluetooth, usb');
+1553 |     }
+1554 |     if (input.hardware?.paperWidth !== undefined && input.hardware.paperWidth !== 58 && input.hardware.paperWidth !== 80) {
+1555 |       return err('invalid_amount', 'paper_width_mm must be 58 or 80');
+1556 |     }
+1557 |     if (input.roundOffMode !== undefined && !['customer','shop','off'].includes(input.roundOffMode)) {
+1558 |       return err('invalid_amount', 'round_off_mode must be one of customer, shop, off');
+1559 |     }
+1560 |     const rawMaxHeld = input.maxHeldBills !== undefined ? input.maxHeldBills : input.max_held_bills;
+1561 |     if (rawMaxHeld !== undefined && (!Number.isInteger(rawMaxHeld) || rawMaxHeld < 1 || rawMaxHeld > 10)) {
+1562 |       return err('invalid_amount', 'maxHeldBills must be an integer between 1 and 10');
+1563 |     }
+1564 |     const nextMaxHeld = rawMaxHeld !== undefined ? rawMaxHeld : (cur.maxHeldBills ?? cur.max_held_bills ?? 3);
+1565 |     const nextHardware = input.clearPrinter ? { printerType: 'none' as const, printerName: '', printerAddress: '', paperWidth: 58 as const, autoPrint: false } : { ...cur.hardware, ...(input.hardware ?? {}) };
+1566 |     let nextInvoicePrefix = cur.invoicePrefix;
+1567 |     if (input.invoicePrefix !== undefined) {
+1568 |       const n = parseInvoicePrefix(input.invoicePrefix);
+1569 |       if (n === null) return err('invalid_amount', 'Invoice prefix must be 1-5 uppercase letters or digits');
+1570 |       nextInvoicePrefix = n;
+1571 |     }
+1572 |     const next: StoreSettings = {
+1573 |       id: cur.id,
+1574 |       shopName: input.shopName !== undefined ? input.shopName : cur.shopName,
+1575 |       invoicePrefix: nextInvoicePrefix,
+1576 |       upiId: nullable(input.upiId, cur.upiId),
+1577 |       phone: nullable(input.phone, cur.phone),
+1578 |       address: nullable(input.address, cur.address),
+1579 |       gstin: nullable(input.gstin, cur.gstin),
+1580 |       updatedAt: new Date().toISOString(),
+1581 |       hardware: nextHardware,
+1582 |       roundOffMode: input.roundOffMode !== undefined ? input.roundOffMode : (cur.roundOffMode ?? 'customer'),
+1583 |       round_off_mode: input.roundOffMode !== undefined ? input.roundOffMode : (cur.roundOffMode ?? 'customer'),
+1584 |       maxHeldBills: nextMaxHeld,
+1585 |       max_held_bills: nextMaxHeld,
+1586 |       googleEmail: input.clearGoogleAccount ? null : nullable(input.googleEmail, cur.googleEmail ?? null),
+1587 |       googleRefreshToken: input.clearGoogleAccount ? null : nullable(input.googleRefreshToken, cur.googleRefreshToken ?? null),
+1588 |       googleClientId: input.clearGoogleAccount ? null : nullable(input.googleClientId, cur.googleClientId ?? null),
+1589 |       lastDriveBackupAt: cur.lastDriveBackupAt ?? null,
+1590 |       lastDriveBackupSizeBytes: cur.lastDriveBackupSizeBytes ?? null,
+1591 |     };
+1592 |     this.state.storeSettings = next; this.save();
+1593 |     return ok(clone(next));
+1594 |   }
+1595 | 
+1596 |   async bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>> {
+1597 |     if (items.length > MAX_IMPORT_ROWS) return err('max_products', 'Maximum import rows reached (1000)');
+1598 |     const gstPercents: number[] = [0, 5, 12, 18, 28];
+1599 |     const errors: ImportRowResult[] = [];
+1600 |     const valid: Array<{ index: number; item: ImportProduct }> = [];
+1601 |     items.forEach((item, index) => {
+1602 |       let message: string | null = null;
+1603 |       if (!item.name || item.name.trim() === '') message = 'name is required';
+1604 |       else if (!Number.isFinite(item.sellingPriceRupees) || item.sellingPriceRupees < 0) message = 'sellingPriceRupees must be finite and >= 0';
+1605 |       else if (!Number.isFinite(item.costPriceRupees) || item.costPriceRupees < 0) message = 'costPriceRupees must be finite and >= 0';
+1606 |       else if (!Number.isFinite(item.stockQty) || item.stockQty < 0) message = 'stockQty must be finite and >= 0';
+1607 |       else if (!['pcs', 'kg', 'g', 'ltr'].includes(item.unit)) message = 'unit must be one of pcs, kg, g, ltr';
+1608 |       else if (!gstPercents.includes(item.gstRatePercent)) message = 'gstRatePercent must be one of 0, 5, 12, 18, 28';
+1609 |       // b-03.1 D6: barcodes are non-unique; "" normalizes to NULL on insert.
+1610 |       if (message) errors.push({ index, valid: false, product: null, error: message });
+1611 |       else valid.push({ index, item });
+1612 |     });
+1613 |     if (this.state.products.length + valid.length > MAX_PRODUCTS) return err('max_products', 'Maximum products reached');
+1614 |     for (const { item } of valid) {
+1615 |       const unitPricePaise = Math.round(item.sellingPriceRupees * 100);
+1616 |       const costPaise = Math.round(item.costPriceRupees * 100);
+1617 |       const product: Product = {
+1618 |         id: uid('p'), name: item.name, sku: this.uniqueSku(item.name), unit: item.unit,
+1619 |         unitPricePaise, mrpPaise: unitPricePaise,
+1620 |         gstRateBps: (item.gstRatePercent * 100) as Product['gstRateBps'],
+1621 |         stockQty: item.stockQty, lowThreshold: 0, costPaise,
+1622 |         imagePath: null, barcode: normalizeBarcode(item.barcode),
+1623 |       };
+1624 |       this.state.products.push(product);
+1625 |       this.createInitialBatch(product);
+1626 |     }
+1627 |     this.save();
+1628 |     return ok({ imported: valid.length, errors });
 1629 |   }
 1630 | 
-1631 |   async resolveScanCode(code: string): Promise<Result<ScanResolution>> {
-1632 |     const trimmed = code.trim();
-1633 |     if (trimmed === '') return err('not_found', 'Scan code not found');
-1634 |     const batch = this.state.batches.find((b) => b.batchCode === trimmed);
-1635 |     if (batch) {
-1636 |       const product = this.state.products.find((p) => p.id === batch.productId);
-1637 |       if (product) {
-1638 |         return ok({ type: 'batch', productId: product.id, productName: product.name, sku: product.sku, batchId: batch.id, batchCode: batch.batchCode });
-1639 |       }
-1640 |     }
-1641 |     const bySku = this.state.products.find((p) => p.sku === trimmed);
-1642 |     if (bySku) {
-1643 |       return ok({ type: 'product', productId: bySku.id, productName: bySku.name, sku: bySku.sku, batchId: null, batchCode: null });
-1644 |     }
-1645 |     const byBarcode = this.state.products.filter((p) => p.barcode === trimmed);
-1646 |     if (byBarcode.length === 0) {
-1647 |       return ok({ type: 'not_found', code: trimmed });
-1648 |     }
-1649 |     if (byBarcode.length === 1) {
-1650 |       const product = byBarcode[0];
-1651 |       return ok({ type: 'product', productId: product.id, productName: product.name, sku: product.sku, batchId: null, batchCode: null });
-1652 |     }
-1653 |     return ok({
-1654 |       type: 'variant',
-1655 |       products: byBarcode.map((p) => ({
-1656 |         productId: p.id, productName: p.name, sku: p.sku, stockQty: p.stockQty,
-1657 |         unitPricePaise: p.unitPricePaise, unit: p.unit,
-1658 |       })),
-1659 |     });
-1660 |   }
-1661 | 
-1662 |   async listPrinters(): Promise<Result<readonly PrinterInfo[]>> {
-1663 |     return ok(clone(MOCK_PRINTERS));
-1664 |   }
-1665 | 
-1666 |   async printReceipt(invoiceId: string): Promise<Result<PrintResult>> {
-1667 |     const hw = this.state.storeSettings.hardware;
-1668 |     if (hw.printerType === 'none' || hw.printerAddress.trim() === '') {
-1669 |       return err('printer_not_configured', 'Printer not configured. Select a printer in Store Settings.');
-1670 |     }
-1671 |     if (!this.state.invoices.some((i) => i.id === invoiceId)) return err('not_found', 'Invoice not found');
-1672 |     return ok({ success: true });
-1673 |   }
-1674 | 
-1675 |   async printTestReceipt(): Promise<Result<PrintResult>> {
-1676 |     const hw = this.state.storeSettings.hardware;
-1677 |     if (hw.printerType === 'none' || hw.printerAddress.trim() === '') {
-1678 |       return err('printer_not_configured', 'Printer not configured. Select a printer in Store Settings.');
+1631 |   async saveProductImage(productId: string, base64Webp: string): Promise<Result<string>> {
+1632 |     const product = this.state.products.find((p) => p.id === productId);
+1633 |     if (!product) return err('not_found', 'Product not found');
+1634 |     const raw = base64Webp.startsWith('data:') ? base64Webp.split(',').slice(1).join(',') : base64Webp;
+1635 |     const cleaned = raw.replace(/\s+/g, '');
+1636 |     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned) || cleaned.length % 4 !== 0) {
+1637 |       return err('invalid_amount', 'base64Webp is not valid base64');
+1638 |     }
+1639 |     const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0;
+1640 |     const decodedBytes = Math.max(0, (cleaned.length / 4) * 3 - padding);
+1641 |     if (decodedBytes <= 0 || decodedBytes > MAX_IMAGE_SIZE_BYTES) {
+1642 |       return err('invalid_amount', 'image must be between 1 and 5242880 bytes');
+1643 |     }
+1644 |     const stored = base64Webp.startsWith('data:') ? base64Webp : `data:image/webp;base64,${cleaned}`;
+1645 |     product.imagePath = stored;
+1646 |     this.save();
+1647 |     return ok(stored);
+1648 |   }
+1649 | 
+1650 |   async listProductBatches(productId: string): Promise<Result<ProductBatch[]>> {
+1651 |     if (!this.state.products.some((p) => p.id === productId)) return err('not_found', 'Product not found');
+1652 |     const rows = this.state.batches
+1653 |       .filter((b) => b.productId === productId)
+1654 |       .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.batchCode < b.batchCode ? -1 : 1));
+1655 |     return ok(clone(rows));
+1656 |   }
+1657 | 
+1658 |   async resolveScanCode(code: string): Promise<Result<ScanResolution>> {
+1659 |     const trimmed = code.trim();
+1660 |     if (trimmed === '') return err('not_found', 'Scan code not found');
+1661 |     const batch = this.state.batches.find((b) => b.batchCode === trimmed);
+1662 |     if (batch) {
+1663 |       const product = this.state.products.find((p) => p.id === batch.productId);
+1664 |       if (product) {
+1665 |         return ok({ type: 'batch', productId: product.id, productName: product.name, sku: product.sku, batchId: batch.id, batchCode: batch.batchCode });
+1666 |       }
+1667 |     }
+1668 |     const bySku = this.state.products.find((p) => p.sku === trimmed);
+1669 |     if (bySku) {
+1670 |       return ok({ type: 'product', productId: bySku.id, productName: bySku.name, sku: bySku.sku, batchId: null, batchCode: null });
+1671 |     }
+1672 |     const byBarcode = this.state.products.filter((p) => p.barcode === trimmed);
+1673 |     if (byBarcode.length === 0) {
+1674 |       return ok({ type: 'not_found', code: trimmed });
+1675 |     }
+1676 |     if (byBarcode.length === 1) {
+1677 |       const product = byBarcode[0];
+1678 |       return ok({ type: 'product', productId: product.id, productName: product.name, sku: product.sku, batchId: null, batchCode: null });
 1679 |     }
-1680 |     return ok({ success: true });
-1681 |   }
-1682 | 
-1683 |   async listInvoices(): Promise<Result<Invoice[]>> { return ok(clone([...this.state.invoices].reverse())); }
-1684 |   async getInvoice(id: string): Promise<Result<Invoice>> {
-1685 |     const inv = this.state.invoices.find((i) => i.id === id);
-1686 |     if (!inv) return err('not_found', 'Invoice not found');
-1687 |     return ok(clone(inv));
-1688 |   }
-1689 |   private mockHash(s: string): string {
-1690 |     let h1 = 0x811c9dc5; let h2 = 0x01000193;
-1691 |     for (let i = 0; i < s.length; i++) { h1 = Math.imul(h1 ^ s.charCodeAt(i), 0x01000193) >>> 0; h2 = Math.imul(h2 + s.charCodeAt(i), 31) >>> 0; }
-1692 |     return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`.repeat(4);
-1693 |   }
-1694 |   private mockB64Encode(s: string): string {
-1695 |     const bytes = new TextEncoder().encode(s);
-1696 |     let bin = ''; bytes.forEach((b) => { bin += String.fromCharCode(b); });
-1697 |     return btoa(bin);
-1698 |   }
-1699 |   private mockB64Decode(s: string): string {
-1700 |     const bin = atob(s); const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-1701 |     return new TextDecoder().decode(bytes);
-1702 |   }
-1703 |   private mockParseBackup(archivePath: string): { envelope: { magic: string; schema_version: number; shop_name: string; created_at: string; invoice_count: number; product_count: number; sha256: string; sqlite_gzip_b64: string }; state: MockState } | { error: string } {
-1704 |     if (!archivePath || archivePath.trim() === '') return { error: 'backup archive path is empty' };
-1705 |     let blob: string | undefined;
-1706 |     if (archivePath.trim().startsWith('{')) blob = archivePath;
-1707 |     else if (this.state.backupBlob && this.state.backupPath && (archivePath === this.state.backupPath || archivePath.endsWith('/' + (this.state.backupPath.split('/').pop() ?? '')) || this.state.backupPath.endsWith('/' + archivePath))) blob = this.state.backupBlob;
-1708 |     if (!blob) return { error: 'backup magic mismatch' };
-1709 |     try {
-1710 |       const envelope = JSON.parse(blob) as { magic: string; schema_version: number; shop_name: string; created_at: string; invoice_count: number; product_count: number; sha256: string; sqlite_gzip_b64: string };
-1711 |       if (envelope.magic !== 'HALKHATA_BACKUP_V1') return { error: 'backup magic mismatch' };
-1712 |       const payload = this.mockB64Decode(envelope.sqlite_gzip_b64);
-1713 |       if (this.mockHash(payload) !== envelope.sha256) return { error: 'backup SHA-256 mismatch' };
-1714 |       return { envelope, state: normalizeState(JSON.parse(payload) as MockState) };
-1715 |     } catch { return { error: 'backup magic mismatch' }; }
-1716 |   }
-1717 |   async exportBackupFile(destDir?: string): Promise<Result<BackupArtifact>> {
-1718 |     const payload = JSON.stringify(this.state);
-1719 |     const created = new Date();
-1720 |     const stamp = `${created.getFullYear()}${String(created.getMonth() + 1).padStart(2, '0')}${String(created.getDate()).padStart(2, '0')}-${String(created.getHours()).padStart(2, '0')}${String(created.getMinutes()).padStart(2, '0')}`;
-1721 |     const fileName = `hal-khata-backup-${stamp}.halkhata.gz`;
-1722 |     const dir = destDir && destDir.trim() !== '' ? destDir : 'backups';
-1723 |     const path = `${dir}/${fileName}`;
-1724 |     const envelope = { magic: 'HALKHATA_BACKUP_V1', schema_version: 5, shop_name: this.state.storeSettings.shopName, created_at: created.toISOString(), invoice_count: this.state.invoices.length, product_count: this.state.products.length, sha256: this.mockHash(payload), sqlite_gzip_b64: this.mockB64Encode(payload) };
-1725 |     this.state.backupBlob = JSON.stringify(envelope); this.state.backupPath = path; this.save();
-1726 |     assertInvariant(path.trim() !== '', 'backup path non-empty');
-1727 |     return ok({ path, file_name: fileName, fileName, size_bytes: envelope.sqlite_gzip_b64.length, sizeBytes: envelope.sqlite_gzip_b64.length, sha256: envelope.sha256, created_at: created.toISOString(), createdAt: created.toISOString() });
-1728 |   }
-1729 |   async previewBackupFile(archivePath: string): Promise<Result<BackupPreview>> {
-1730 |     const parsed = this.mockParseBackup(archivePath);
-1731 |     if ('error' in parsed) return err('invalid_amount', parsed.error);
-1732 |     return ok({ valid: true, magic_ok: true, magicOk: true, sha256_ok: true, sha256Ok: true, invoice_count: parsed.envelope.invoice_count, invoiceCount: parsed.envelope.invoice_count, product_count: parsed.envelope.product_count, productCount: parsed.envelope.product_count, shop_name: parsed.envelope.shop_name, shopName: parsed.envelope.shop_name });
-1733 |   }
-1734 |   async restoreBackupFile(archivePath: string): Promise<Result<RestoreResult>> {
-1735 |     const parsed = this.mockParseBackup(archivePath);
-1736 |     if ('error' in parsed) return err('invalid_amount', parsed.error);
-1737 |     const restored = parsed.state;
-1738 |     restored.backupBlob = this.state.backupBlob; restored.backupPath = this.state.backupPath;
-1739 |     if (!restored.googleBackups) restored.googleBackups = this.state.googleBackups ?? [];
-1740 |     this.state = restored; this.save();
-1741 |     assertInvariant(this.state.products.length >= 0, 'restored state loaded');
-1742 |     return ok({ restored: true, invoice_count: restored.invoices.length, invoiceCount: restored.invoices.length, product_count: restored.products.length, productCount: restored.products.length, settings_restored: true, settingsRestored: true });
+1680 |     return ok({
+1681 |       type: 'variant',
+1682 |       products: byBarcode.map((p) => ({
+1683 |         productId: p.id, productName: p.name, sku: p.sku, stockQty: p.stockQty,
+1684 |         unitPricePaise: p.unitPricePaise, unit: p.unit,
+1685 |       })),
+1686 |     });
+1687 |   }
+1688 | 
+1689 |   async listPrinters(): Promise<Result<readonly PrinterInfo[]>> {
+1690 |     return ok(clone(MOCK_PRINTERS));
+1691 |   }
+1692 | 
+1693 |   async printReceipt(invoiceId: string): Promise<Result<PrintResult>> {
+1694 |     const hw = this.state.storeSettings.hardware;
+1695 |     if (hw.printerType === 'none' || hw.printerAddress.trim() === '') {
+1696 |       return err('printer_not_configured', 'Printer not configured. Select a printer in Store Settings.');
+1697 |     }
+1698 |     if (!this.state.invoices.some((i) => i.id === invoiceId)) return err('not_found', 'Invoice not found');
+1699 |     return ok({ success: true });
+1700 |   }
+1701 | 
+1702 |   async printTestReceipt(): Promise<Result<PrintResult>> {
+1703 |     const hw = this.state.storeSettings.hardware;
+1704 |     if (hw.printerType === 'none' || hw.printerAddress.trim() === '') {
+1705 |       return err('printer_not_configured', 'Printer not configured. Select a printer in Store Settings.');
+1706 |     }
+1707 |     return ok({ success: true });
+1708 |   }
+1709 | 
+1710 |   async listInvoices(): Promise<Result<Invoice[]>> { return ok(clone([...this.state.invoices].reverse())); }
+1711 |   async getInvoice(id: string): Promise<Result<Invoice>> {
+1712 |     const inv = this.state.invoices.find((i) => i.id === id);
+1713 |     if (!inv) return err('not_found', 'Invoice not found');
+1714 |     return ok(clone(inv));
+1715 |   }
+1716 |   private mockHash(s: string): string {
+1717 |     let h1 = 0x811c9dc5; let h2 = 0x01000193;
+1718 |     for (let i = 0; i < s.length; i++) { h1 = Math.imul(h1 ^ s.charCodeAt(i), 0x01000193) >>> 0; h2 = Math.imul(h2 + s.charCodeAt(i), 31) >>> 0; }
+1719 |     return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`.repeat(4);
+1720 |   }
+1721 |   private mockB64Encode(s: string): string {
+1722 |     const bytes = new TextEncoder().encode(s);
+1723 |     let bin = ''; bytes.forEach((b) => { bin += String.fromCharCode(b); });
+1724 |     return btoa(bin);
+1725 |   }
+1726 |   private mockB64Decode(s: string): string {
+1727 |     const bin = atob(s); const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+1728 |     return new TextDecoder().decode(bytes);
+1729 |   }
+1730 |   private mockParseBackup(archivePath: string): { envelope: { magic: string; schema_version: number; shop_name: string; created_at: string; invoice_count: number; product_count: number; sha256: string; sqlite_gzip_b64: string }; state: MockState } | { error: string } {
+1731 |     if (!archivePath || archivePath.trim() === '') return { error: 'backup archive path is empty' };
+1732 |     let blob: string | undefined;
+1733 |     if (archivePath.trim().startsWith('{')) blob = archivePath;
+1734 |     else if (this.state.backupBlob && this.state.backupPath && (archivePath === this.state.backupPath || archivePath.endsWith('/' + (this.state.backupPath.split('/').pop() ?? '')) || this.state.backupPath.endsWith('/' + archivePath))) blob = this.state.backupBlob;
+1735 |     if (!blob) return { error: 'backup magic mismatch' };
+1736 |     try {
+1737 |       const envelope = JSON.parse(blob) as { magic: string; schema_version: number; shop_name: string; created_at: string; invoice_count: number; product_count: number; sha256: string; sqlite_gzip_b64: string };
+1738 |       if (envelope.magic !== 'HALKHATA_BACKUP_V1') return { error: 'backup magic mismatch' };
+1739 |       const payload = this.mockB64Decode(envelope.sqlite_gzip_b64);
+1740 |       if (this.mockHash(payload) !== envelope.sha256) return { error: 'backup SHA-256 mismatch' };
+1741 |       return { envelope, state: normalizeState(JSON.parse(payload) as MockState) };
+1742 |     } catch { return { error: 'backup magic mismatch' }; }
 1743 |   }
-1744 |   private csvEsc(v: string): string { return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }
-1745 |   private rupees(paise: number): string { const sign = paise < 0 ? '-' : ''; const a = Math.abs(paise); return `${sign}${Math.floor(a / 100)}.${String(a % 100).padStart(2, '0')}`; }
-1746 |   async exportGstReportCsv(yearMonth: string, destDir?: string): Promise<Result<ReportArtifact>> {
-1747 |     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth)) return err('invalid_amount', 'year_month must be YYYY-MM');
-1748 |     const gstin = this.state.storeSettings.gstin ?? '';
-1749 |     const rows = this.state.invoices.filter((i) => i.createdAt.slice(0, 7) === yearMonth);
-1750 |     const lines = ['Invoice No,Date,Customer,GSTIN,Taxable Value,CGST,SGST,Total'];
-1751 |     for (const inv of rows) {
-1752 |       const cust = inv.customerId ? this.state.customers.find((c) => c.id === inv.customerId)?.name ?? '' : '';
-1753 |       lines.push([inv.invoiceNo, inv.createdAt, this.csvEsc(cust), gstin, this.rupees(inv.subtotalPaise - inv.gstPaise), this.rupees(inv.cgstPaise), this.rupees(inv.sgstPaise), this.rupees(inv.totalPaise)].join(','));
-1754 |     }
-1755 |     lines.push(''); lines.push('GST Slab,Taxable Value,CGST,SGST,Total GST');
-1756 |     for (const bps of GST_RATES_BPS) {
-1757 |       let taxable = 0; let gst = 0;
-1758 |       for (const inv of rows) for (const item of inv.items) {
-1759 |         const prod = this.state.products.find((pp) => pp.id === item.productId);
-1760 |         if (!prod || prod.gstRateBps !== bps) continue;
-1761 |         const gross = lineGrossPaise(item); const g = lineGstPaiseFor(gross, bps);
-1762 |         taxable += gross - g; gst += g;
-1763 |       }
-1764 |       const cgst = Math.floor(gst / 2);
-1765 |       lines.push([`${bps / 100}%`, this.rupees(taxable), this.rupees(cgst), this.rupees(gst - cgst), this.rupees(gst)].join(','));
-1766 |     }
-1767 |     const csv = lines.join('\n');
-1768 |     this.state.lastReportCsv = csv; this.save();
-1769 |     const dir = destDir && destDir.trim() !== '' ? destDir : 'reports';
-1770 |     const fileName = `gst-report-${yearMonth}.csv`;
-1771 |     return ok({ path: `${dir}/${fileName}`, file_name: fileName, fileName, mime_type: 'text/csv', mimeType: 'text/csv', record_count: rows.length, recordCount: rows.length });
-1772 |   }
-1773 |   async exportKhataStatementCsv(customerId?: string, destDir?: string): Promise<Result<ReportArtifact>> {
-1774 |     if (customerId && !this.state.customers.some((c) => c.id === customerId)) return err('not_found', 'Customer not found');
-1775 |     const entries = this.state.khata.filter((k) => !customerId || k.customerId === customerId);
-1776 |     const lines = ['Date,Customer,Phone,Type,Reference,Debit,Credit,Running Balance'];
-1777 |     const balances = new Map<string, number>();
-1778 |     for (const e of entries) {
-1779 |       const cust = this.state.customers.find((c) => c.id === e.customerId);
-1780 |       const bal = (balances.get(e.customerId) ?? 0) + (e.kind === 'payment' ? -e.amountPaise : e.amountPaise);
-1781 |       balances.set(e.customerId, bal);
-1782 |       lines.push([e.createdAt, this.csvEsc(cust?.name ?? ''), cust?.phone ?? '', e.kind, this.csvEsc(e.note), e.kind === 'payment' ? '0.00' : this.rupees(e.amountPaise), e.kind === 'payment' ? this.rupees(e.amountPaise) : '0.00', this.rupees(bal)].join(','));
-1783 |     }
-1784 |     this.state.lastReportCsv = lines.join('\n'); this.save();
-1785 |     const dir = destDir && destDir.trim() !== '' ? destDir : 'reports';
-1786 |     const fileName = customerId ? `khata-statement-${customerId}.csv` : 'khata-statement.csv';
-1787 |     return ok({ path: `${dir}/${fileName}`, file_name: fileName, fileName, mime_type: 'text/csv', mimeType: 'text/csv', record_count: entries.length, recordCount: entries.length });
-1788 |   }
-1789 |   async googleDriveConnect(clientId: string): Promise<Result<GoogleDriveStatus>> {
-1790 |     if (!clientId || clientId.trim() === '') return err('invalid_amount', 'Google Drive Client ID not configured');
-1791 |     this.state.storeSettings = { ...this.state.storeSettings, googleEmail: 'mock.user@gmail.com', googleRefreshToken: 'mock-refresh-token', googleClientId: clientId };
-1792 |     this.save();
-1793 |     const s = this.state.storeSettings;
-1794 |     return ok({ connected: true, email: s.googleEmail, last_backup_at: s.lastDriveBackupAt ?? null, lastBackupAt: s.lastDriveBackupAt ?? null, last_backup_size_bytes: s.lastDriveBackupSizeBytes ?? null, lastBackupSizeBytes: s.lastDriveBackupSizeBytes ?? null });
-1795 |   }
-1796 |   async googleDriveCompleteCode(code: string, clientId?: string, _codeVerifier?: string, _redirectUri?: string): Promise<Result<GoogleDriveStatus>> {
-1797 |     if (!code || code.trim() === '') return err('invalid_amount', 'Google OAuth code is empty');
-1798 |     const cid = clientId && clientId.trim() !== '' ? clientId : (this.state.storeSettings.googleClientId ?? '');
-1799 |     if (!cid) return err('invalid_amount', 'Google Drive Client ID not configured');
-1800 |     this.state.storeSettings = { ...this.state.storeSettings, googleEmail: 'mock.user@gmail.com', googleRefreshToken: 'mock-refresh-token', googleClientId: cid };
-1801 |     this.save();
-1802 |     const s = this.state.storeSettings;
-1803 |     return ok({ connected: true, email: s.googleEmail, last_backup_at: s.lastDriveBackupAt ?? null, lastBackupAt: s.lastDriveBackupAt ?? null, last_backup_size_bytes: s.lastDriveBackupSizeBytes ?? null, lastBackupSizeBytes: s.lastDriveBackupSizeBytes ?? null });
-1804 |   }
-1805 |   async googleDriveDisconnect(): Promise<Result<void>> {
-1806 |     this.state.storeSettings = { ...this.state.storeSettings, googleEmail: null, googleRefreshToken: null, googleClientId: null };
-1807 |     this.save(); return ok(undefined as void);
-1808 |   }
-1809 |   async googleDriveBackupNow(_cacheDir?: string): Promise<Result<GoogleDriveBackupInfo>> {
-1810 |     if (!this.state.storeSettings.googleRefreshToken) return err('invalid_amount', 'Google Drive not connected');
-1811 |     const blob = this.state.backupBlob ?? JSON.stringify(this.state);
-1812 |     const now = new Date().toISOString();
-1813 |     const fid = `mock-drive-${Date.now()}`; const fname = `hal-khata-backup-${now.slice(0, 10)}.halkhata.gz`;
-1814 |     const info: GoogleDriveBackupInfo = { file_id: fid, fileId: fid, file_name: fname, fileName: fname, size_bytes: blob.length, sizeBytes: blob.length, created_at: now, createdAt: now };
-1815 |     this.state.googleBackups = [...(this.state.googleBackups ?? []), info].slice(-5);
-1816 |     this.state.storeSettings = { ...this.state.storeSettings, lastDriveBackupAt: now, lastDriveBackupSizeBytes: blob.length };
-1817 |     this.save();
-1818 |     return ok(clone(info));
-1819 |   }
-1820 |   async googleDriveListBackups(): Promise<Result<readonly GoogleDriveBackupInfo[]>> { return ok(clone(this.state.googleBackups ?? [])); }
-1821 |   async googleDriveRestore(fileId: string, _cacheDir?: string): Promise<Result<RestoreResult>> {
-1822 |     if (!this.state.storeSettings.googleRefreshToken) return err('invalid_amount', 'Google Drive not connected');
-1823 |     if (!fileId || fileId.trim() === '') return err('invalid_amount', 'Google Drive file id is empty');
-1824 |     return ok({ restored: true, invoice_count: this.state.invoices.length, invoiceCount: this.state.invoices.length, product_count: this.state.products.length, productCount: this.state.products.length, settings_restored: true, settingsRestored: true });
-1825 |   }
-1826 |   async getInsightsSummary(): Promise<Result<InsightsReport>> {
-1827 |     const ins = await this.listInsights();
-1828 |     const items = ins.ok ? ins.value : [];
-1829 |     const expected = this.state.invoices.reduce((s, i) => s + i.subtotalPaise, 0);
-1830 |     const collected = this.state.invoices.reduce((s, i) => s + i.totalPaise, 0);
-1831 |     const discount = this.state.invoices.reduce((s, i) => s + i.discountPaise, 0);
-1832 |     const grossMargin = items.reduce((s, i) => s + i.grossMarginPaise, 0);
-1833 |     const discountRateBps = expected > 0 ? Math.round((discount * 10000) / expected) : 0;
-1834 |     return ok({ items, expected_revenue_paise: expected, expectedRevenuePaise: expected, collected_revenue_paise: collected, collectedRevenuePaise: collected, total_discount_paise: discount, totalDiscountPaise: discount, discount_rate_bps: discountRateBps, discountRateBps, net_margin_after_discount_paise: grossMargin - discount, netMarginAfterDiscountPaise: grossMargin - discount });
+1744 |   async exportBackupFile(destDir?: string): Promise<Result<BackupArtifact>> {
+1745 |     const payload = JSON.stringify(this.state);
+1746 |     const created = new Date();
+1747 |     const stamp = `${created.getFullYear()}${String(created.getMonth() + 1).padStart(2, '0')}${String(created.getDate()).padStart(2, '0')}-${String(created.getHours()).padStart(2, '0')}${String(created.getMinutes()).padStart(2, '0')}`;
+1748 |     const fileName = `hal-khata-backup-${stamp}.halkhata.gz`;
+1749 |     const dir = destDir && destDir.trim() !== '' ? destDir : 'backups';
+1750 |     const path = `${dir}/${fileName}`;
+1751 |     const envelope = { magic: 'HALKHATA_BACKUP_V1', schema_version: 5, shop_name: this.state.storeSettings.shopName, created_at: created.toISOString(), invoice_count: this.state.invoices.length, product_count: this.state.products.length, sha256: this.mockHash(payload), sqlite_gzip_b64: this.mockB64Encode(payload) };
+1752 |     this.state.backupBlob = JSON.stringify(envelope); this.state.backupPath = path; this.save();
+1753 |     assertInvariant(path.trim() !== '', 'backup path non-empty');
+1754 |     return ok({ path, file_name: fileName, fileName, size_bytes: envelope.sqlite_gzip_b64.length, sizeBytes: envelope.sqlite_gzip_b64.length, sha256: envelope.sha256, created_at: created.toISOString(), createdAt: created.toISOString() });
+1755 |   }
+1756 |   async previewBackupFile(archivePath: string): Promise<Result<BackupPreview>> {
+1757 |     const parsed = this.mockParseBackup(archivePath);
+1758 |     if ('error' in parsed) return err('invalid_amount', parsed.error);
+1759 |     return ok({ valid: true, magic_ok: true, magicOk: true, sha256_ok: true, sha256Ok: true, invoice_count: parsed.envelope.invoice_count, invoiceCount: parsed.envelope.invoice_count, product_count: parsed.envelope.product_count, productCount: parsed.envelope.product_count, shop_name: parsed.envelope.shop_name, shopName: parsed.envelope.shop_name });
+1760 |   }
+1761 |   async restoreBackupFile(archivePath: string): Promise<Result<RestoreResult>> {
+1762 |     const parsed = this.mockParseBackup(archivePath);
+1763 |     if ('error' in parsed) return err('invalid_amount', parsed.error);
+1764 |     const restored = parsed.state;
+1765 |     restored.backupBlob = this.state.backupBlob; restored.backupPath = this.state.backupPath;
+1766 |     if (!restored.googleBackups) restored.googleBackups = this.state.googleBackups ?? [];
+1767 |     this.state = restored; this.save();
+1768 |     assertInvariant(this.state.products.length >= 0, 'restored state loaded');
+1769 |     return ok({ restored: true, invoice_count: restored.invoices.length, invoiceCount: restored.invoices.length, product_count: restored.products.length, productCount: restored.products.length, settings_restored: true, settingsRestored: true });
+1770 |   }
+1771 |   private csvEsc(v: string): string { return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }
+1772 |   private rupees(paise: number): string { const sign = paise < 0 ? '-' : ''; const a = Math.abs(paise); return `${sign}${Math.floor(a / 100)}.${String(a % 100).padStart(2, '0')}`; }
+1773 |   async exportGstReportCsv(yearMonth: string, destDir?: string): Promise<Result<ReportArtifact>> {
+1774 |     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth)) return err('invalid_amount', 'year_month must be YYYY-MM');
+1775 |     const gstin = this.state.storeSettings.gstin ?? '';
+1776 |     const rows = this.state.invoices.filter((i) => i.createdAt.slice(0, 7) === yearMonth);
+1777 |     const lines = ['Invoice No,Date,Customer,GSTIN,Taxable Value,CGST,SGST,Total'];
+1778 |     for (const inv of rows) {
+1779 |       const cust = inv.customerId ? this.state.customers.find((c) => c.id === inv.customerId)?.name ?? '' : '';
+1780 |       lines.push([inv.invoiceNo, inv.createdAt, this.csvEsc(cust), gstin, this.rupees(inv.subtotalPaise - inv.gstPaise), this.rupees(inv.cgstPaise), this.rupees(inv.sgstPaise), this.rupees(inv.totalPaise)].join(','));
+1781 |     }
+1782 |     lines.push(''); lines.push('GST Slab,Taxable Value,CGST,SGST,Total GST');
+1783 |     for (const bps of GST_RATES_BPS) {
+1784 |       let taxable = 0; let gst = 0;
+1785 |       for (const inv of rows) for (const item of inv.items) {
+1786 |         const prod = this.state.products.find((pp) => pp.id === item.productId);
+1787 |         if (!prod || prod.gstRateBps !== bps) continue;
+1788 |         const gross = lineGrossPaise(item); const g = lineGstPaiseFor(gross, bps);
+1789 |         taxable += gross - g; gst += g;
+1790 |       }
+1791 |       const cgst = Math.floor(gst / 2);
+1792 |       lines.push([`${bps / 100}%`, this.rupees(taxable), this.rupees(cgst), this.rupees(gst - cgst), this.rupees(gst)].join(','));
+1793 |     }
+1794 |     const csv = lines.join('\n');
+1795 |     this.state.lastReportCsv = csv; this.save();
+1796 |     const dir = destDir && destDir.trim() !== '' ? destDir : 'reports';
+1797 |     const fileName = `gst-report-${yearMonth}.csv`;
+1798 |     return ok({ path: `${dir}/${fileName}`, file_name: fileName, fileName, mime_type: 'text/csv', mimeType: 'text/csv', record_count: rows.length, recordCount: rows.length });
+1799 |   }
+1800 |   async exportKhataStatementCsv(customerId?: string, destDir?: string): Promise<Result<ReportArtifact>> {
+1801 |     if (customerId && !this.state.customers.some((c) => c.id === customerId)) return err('not_found', 'Customer not found');
+1802 |     const entries = this.state.khata.filter((k) => !customerId || k.customerId === customerId);
+1803 |     const lines = ['Date,Customer,Phone,Type,Reference,Debit,Credit,Running Balance'];
+1804 |     const balances = new Map<string, number>();
+1805 |     for (const e of entries) {
+1806 |       const cust = this.state.customers.find((c) => c.id === e.customerId);
+1807 |       const bal = (balances.get(e.customerId) ?? 0) + (e.kind === 'payment' ? -e.amountPaise : e.amountPaise);
+1808 |       balances.set(e.customerId, bal);
+1809 |       lines.push([e.createdAt, this.csvEsc(cust?.name ?? ''), cust?.phone ?? '', e.kind, this.csvEsc(e.note), e.kind === 'payment' ? '0.00' : this.rupees(e.amountPaise), e.kind === 'payment' ? this.rupees(e.amountPaise) : '0.00', this.rupees(bal)].join(','));
+1810 |     }
+1811 |     this.state.lastReportCsv = lines.join('\n'); this.save();
+1812 |     const dir = destDir && destDir.trim() !== '' ? destDir : 'reports';
+1813 |     const fileName = customerId ? `khata-statement-${customerId}.csv` : 'khata-statement.csv';
+1814 |     return ok({ path: `${dir}/${fileName}`, file_name: fileName, fileName, mime_type: 'text/csv', mimeType: 'text/csv', record_count: entries.length, recordCount: entries.length });
+1815 |   }
+1816 |   async googleDriveConnect(clientId: string): Promise<Result<GoogleDriveStatus>> {
+1817 |     if (!clientId || clientId.trim() === '') return err('invalid_amount', 'Google Drive Client ID not configured');
+1818 |     this.state.storeSettings = { ...this.state.storeSettings, googleEmail: 'mock.user@gmail.com', googleRefreshToken: 'mock-refresh-token', googleClientId: clientId };
+1819 |     this.save();
+1820 |     const s = this.state.storeSettings;
+1821 |     return ok({ connected: true, email: s.googleEmail, last_backup_at: s.lastDriveBackupAt ?? null, lastBackupAt: s.lastDriveBackupAt ?? null, last_backup_size_bytes: s.lastDriveBackupSizeBytes ?? null, lastBackupSizeBytes: s.lastDriveBackupSizeBytes ?? null });
+1822 |   }
+1823 |   async googleDriveCompleteCode(code: string, clientId?: string, _codeVerifier?: string, _redirectUri?: string): Promise<Result<GoogleDriveStatus>> {
+1824 |     if (!code || code.trim() === '') return err('invalid_amount', 'Google OAuth code is empty');
+1825 |     const cid = clientId && clientId.trim() !== '' ? clientId : (this.state.storeSettings.googleClientId ?? '');
+1826 |     if (!cid) return err('invalid_amount', 'Google Drive Client ID not configured');
+1827 |     this.state.storeSettings = { ...this.state.storeSettings, googleEmail: 'mock.user@gmail.com', googleRefreshToken: 'mock-refresh-token', googleClientId: cid };
+1828 |     this.save();
+1829 |     const s = this.state.storeSettings;
+1830 |     return ok({ connected: true, email: s.googleEmail, last_backup_at: s.lastDriveBackupAt ?? null, lastBackupAt: s.lastDriveBackupAt ?? null, last_backup_size_bytes: s.lastDriveBackupSizeBytes ?? null, lastBackupSizeBytes: s.lastDriveBackupSizeBytes ?? null });
+1831 |   }
+1832 |   async googleDriveDisconnect(): Promise<Result<void>> {
+1833 |     this.state.storeSettings = { ...this.state.storeSettings, googleEmail: null, googleRefreshToken: null, googleClientId: null };
+1834 |     this.save(); return ok(undefined as void);
 1835 |   }
-1836 |   async listSuppliers(): Promise<Result<Supplier[]>> {
-1837 |     return ok(clone(this.state.suppliers ?? []));
-1838 |   }
-1839 |   async addSupplier(input: NewSupplier): Promise<Result<Supplier>> {
-1840 |     if (!input.name || input.name.trim() === '') return err('invalid_amount', 'Supplier name is required');
-1841 |     const supplier: Supplier = {
-1842 |       id: uid('sup'), name: input.name.trim(), phone: input.phone ?? null, gstin: input.gstin ?? null,
-1843 |       creditBalancePaise: 0, updatedAt: new Date().toISOString(), deviceId: 'mock-device',
-1844 |     };
-1845 |     this.state.suppliers = [...(this.state.suppliers ?? []), supplier];
-1846 |     this.save();
-1847 |     return ok(clone(supplier));
-1848 |   }
-1849 |   async listSupplierDues(supplierId: string): Promise<Result<SupplierDuesEntry[]>> {
-1850 |     if (!(this.state.suppliers ?? []).some((s) => s.id === supplierId)) return err('not_found', 'Supplier not found');
-1851 |     return ok(clone((this.state.supplierDues ?? []).filter((d) => d.supplierId === supplierId)));
+1836 |   async googleDriveBackupNow(_cacheDir?: string): Promise<Result<GoogleDriveBackupInfo>> {
+1837 |     if (!this.state.storeSettings.googleRefreshToken) return err('invalid_amount', 'Google Drive not connected');
+1838 |     const blob = this.state.backupBlob ?? JSON.stringify(this.state);
+1839 |     const now = new Date().toISOString();
+1840 |     const fid = `mock-drive-${Date.now()}`; const fname = `hal-khata-backup-${now.slice(0, 10)}.halkhata.gz`;
+1841 |     const info: GoogleDriveBackupInfo = { file_id: fid, fileId: fid, file_name: fname, fileName: fname, size_bytes: blob.length, sizeBytes: blob.length, created_at: now, createdAt: now };
+1842 |     this.state.googleBackups = [...(this.state.googleBackups ?? []), info].slice(-5);
+1843 |     this.state.storeSettings = { ...this.state.storeSettings, lastDriveBackupAt: now, lastDriveBackupSizeBytes: blob.length };
+1844 |     this.save();
+1845 |     return ok(clone(info));
+1846 |   }
+1847 |   async googleDriveListBackups(): Promise<Result<readonly GoogleDriveBackupInfo[]>> { return ok(clone(this.state.googleBackups ?? [])); }
+1848 |   async googleDriveRestore(fileId: string, _cacheDir?: string): Promise<Result<RestoreResult>> {
+1849 |     if (!this.state.storeSettings.googleRefreshToken) return err('invalid_amount', 'Google Drive not connected');
+1850 |     if (!fileId || fileId.trim() === '') return err('invalid_amount', 'Google Drive file id is empty');
+1851 |     return ok({ restored: true, invoice_count: this.state.invoices.length, invoiceCount: this.state.invoices.length, product_count: this.state.products.length, productCount: this.state.products.length, settings_restored: true, settingsRestored: true });
 1852 |   }
-1853 |   async recordSupplierPayment(supplierId: string, amountPaise: number, note = ''): Promise<Result<SupplierDuesEntry>> {
-1854 |     if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return err('invalid_amount', 'amountPaise must be a positive safe integer');
-1855 |     const s = (this.state.suppliers ?? []).find((x) => x.id === supplierId);
-1856 |     if (!s) return err('not_found', 'Supplier not found');
-1857 |     if (amountPaise > s.creditBalancePaise) return err('insufficient_dues', 'Payment exceeds outstanding supplier dues');
-1858 |     s.creditBalancePaise -= amountPaise;
-1859 |     s.updatedAt = new Date().toISOString();
-1860 |     const entry: SupplierDuesEntry = {
-1861 |       id: uid('sd'), supplierId, amountPaise, kind: 'payment', note: note ?? '', createdAt: s.updatedAt,
-1862 |     };
-1863 |     this.state.supplierDues = [...(this.state.supplierDues ?? []), entry];
-1864 |     this.save();
-1865 |     return ok(clone(entry));
-1866 |   }
-1867 |   private mockCanonicalPayloadHash(obj: unknown): string {
-1868 |     const sortKeys = (v: unknown): unknown => {
-1869 |       if (Array.isArray(v)) return v.map(sortKeys);
-1870 |       if (v && typeof v === 'object') {
-1871 |         const out: Record<string, unknown> = {};
-1872 |         for (const k of Object.keys(v as Record<string, unknown>).sort()) out[k] = sortKeys((v as Record<string, unknown>)[k]);
-1873 |         return out;
-1874 |       }
-1875 |       return v;
-1876 |     };
-1877 |     return this.mockHash(JSON.stringify(sortKeys(obj)));
-1878 |   }
-1879 |   async createPurchaseOrder(input: NewPurchaseOrder): Promise<Result<PurchaseOrder>> {
-1880 |     if (!input.items || input.items.length === 0 || input.items.length > MAX_SUPPLIER_ITEMS) return err('invalid_amount', 'items must be non-empty and <= 500');
-1881 |     const key = input.idempotencyKey ?? null;
-1882 |     if (key !== null && (key.length < 1 || key.length > MAX_IDEMPOTENCY_KEY_LEN)) return err('invalid_amount', 'idempotency_key length out of bounds');
-1883 |     const payloadHash = this.mockCanonicalPayloadHash({ supplierId: input.supplierId, items: input.items });
-1884 |     if (key !== null) {
-1885 |       const existingKey = (this.state.idempotencyKeys ?? []).find((k) => k.domain === 'purchase_order' && k.key === key);
-1886 |       if (existingKey) {
-1887 |         if (existingKey.payloadHash !== payloadHash) return err('idempotency_conflict', 'idempotency_key reused with different payload');
-1888 |         const po = (this.state.purchaseOrders ?? []).find((p) => p.id === existingKey.referenceId);
-1889 |         if (po) return ok(clone(po));
-1890 |       }
-1891 |     }
-1892 |     const supplier = (this.state.suppliers ?? []).find((s) => s.id === input.supplierId);
-1893 |     if (!supplier) return err('not_found', 'Supplier not found');
-1894 |     let subtotalPaise = 0; let gstPaise = 0;
-1895 |     for (const it of input.items) {
-1896 |       const prod = this.state.products.find((p) => p.id === it.productId);
-1897 |       if (!prod) return err('not_found', 'Product not found');
-1898 |       if (!Number.isFinite(it.qty) || it.qty <= 0 || it.qty > MAX_SUPPLIER_QTY || (prod.unit === 'pcs' && !Number.isInteger(it.qty))) return err('invalid_qty', 'Invalid item qty');
-1899 |       if (!Number.isSafeInteger(it.costPricePaise) || it.costPricePaise < 0) return err('invalid_amount', 'Invalid costPricePaise');
-1900 |       if (!GST_RATES_BPS.includes(it.gstRateBps)) return err('invalid_gst_rate', 'Invalid gstRateBps');
-1901 |       if (it.batchId && !this.state.batches.some((b) => b.id === it.batchId && b.productId === it.productId)) return err('not_found', 'Batch not found');
-1902 |       const lineSub = Math.round(it.qty * it.costPricePaise);
-1903 |       const lineGst = Math.round((lineSub * it.gstRateBps) / 10000);
-1904 |       subtotalPaise += lineSub; gstPaise += lineGst;
-1905 |     }
-1906 |     const pendingBatchCounts = new Map<string, number>();
-1907 |     for (const it of input.items) {
-1908 |       const prod = this.state.products.find((p) => p.id === it.productId)!;
-1909 |       if (!it.batchId) {
-1910 |         const cur = pendingBatchCounts.get(prod.id) ?? this.state.batches.filter((x) => x.productId === prod.id).length;
-1911 |         if (cur >= MAX_BATCHES_PER_PRODUCT) return err('invalid_amount', 'Maximum batches per product reached (100)');
-1912 |         pendingBatchCounts.set(prod.id, cur + 1);
-1913 |       }
-1914 |     }
-1915 |     const totalPaise = subtotalPaise + gstPaise;
-1916 |     const now = new Date().toISOString();
-1917 |     const po: PurchaseOrder = { id: uid('po'), supplierId: supplier.id, subtotalPaise, gstPaise, totalPaise, idempotencyKey: key, createdAt: now };
-1918 |     for (const it of input.items) {
-1919 |       const prod = this.state.products.find((p) => p.id === it.productId)!;
-1920 |       prod.stockQty += it.qty;
-1921 |       if (it.batchId) {
-1922 |         const b = this.state.batches.find((x) => x.id === it.batchId)!;
-1923 |         (b as unknown as { qtyRemaining: number }).qtyRemaining += it.qty;
-1924 |       } else {
-1925 |         const count = this.state.batches.filter((x) => x.productId === prod.id).length;
-1926 |         this.state.batches.push({ id: uid('b'), productId: prod.id, batchCode: generateBatchCode(prod.sku, count + 1), costPricePaise: it.costPricePaise, qtyReceived: it.qty, qtyRemaining: it.qty, expiryDate: null, createdAt: now });
-1927 |       }
-1928 |     }
-1929 |     supplier.creditBalancePaise += totalPaise;
-1930 |     supplier.updatedAt = now;
-1931 |     this.state.supplierDues = [...(this.state.supplierDues ?? []), { id: uid('sd'), supplierId: supplier.id, amountPaise: totalPaise, kind: 'charge', note: `PO ${po.id}`, createdAt: now }];
-1932 |     this.state.purchaseOrders = [...(this.state.purchaseOrders ?? []), po];
-1933 |     if (key !== null) this.state.idempotencyKeys = [...(this.state.idempotencyKeys ?? []), { domain: 'purchase_order', key, payloadHash, referenceId: po.id }];
-1934 |     this.save();
-1935 |     return ok(clone(po));
-1936 |   }
-1937 |   async listPurchaseOrders(): Promise<Result<PurchaseOrder[]>> {
-1938 |     return ok(clone(this.state.purchaseOrders ?? []));
-1939 |   }
-1940 |   async createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>> {
-1941 |     if (!input.items || input.items.length === 0 || input.items.length > MAX_SUPPLIER_ITEMS) return err('invalid_amount', 'items must be non-empty and <= 500');
-1942 |     const key = input.idempotencyKey ?? null;
-1943 |     if (key !== null && (key.length < 1 || key.length > MAX_IDEMPOTENCY_KEY_LEN)) return err('invalid_amount', 'idempotency_key length out of bounds');
-1944 |     const payloadHash = this.mockCanonicalPayloadHash({ supplierId: input.supplierId, purchaseOrderId: input.purchaseOrderId ?? null, items: input.items });
-1945 |     if (key !== null) {
-1946 |       const existingKey = (this.state.idempotencyKeys ?? []).find((k) => k.domain === 'debit_note' && k.key === key);
-1947 |       if (existingKey) {
-1948 |         if (existingKey.payloadHash !== payloadHash) return err('idempotency_conflict', 'idempotency_key reused with different payload');
-1949 |         const dn = (this.state.debitNotes ?? []).find((d) => d.id === existingKey.referenceId);
-1950 |         if (dn) return ok(clone(dn));
-1951 |       }
-1952 |     }
-1953 |     const supplier = (this.state.suppliers ?? []).find((s) => s.id === input.supplierId);
-1954 |     if (!supplier) return err('not_found', 'Supplier not found');
-1955 |     if (input.purchaseOrderId && !(this.state.purchaseOrders ?? []).some((p) => p.id === input.purchaseOrderId && p.supplierId === input.supplierId)) {
-1956 |       return err('not_found', 'Purchase order not found for supplier');
-1957 |     }
-1958 |     let subtotalPaise = 0; let gstPaise = 0;
-1959 |     for (const it of input.items) {
-1960 |       const prod = this.state.products.find((p) => p.id === it.productId);
-1961 |       if (!prod) return err('not_found', 'Product not found');
-1962 |       if (!Number.isFinite(it.qty) || it.qty <= 0 || it.qty > MAX_SUPPLIER_QTY || (prod.unit === 'pcs' && !Number.isInteger(it.qty))) return err('invalid_qty', 'Invalid item qty');
-1963 |       if (!Number.isSafeInteger(it.costPricePaise) || it.costPricePaise < 0) return err('invalid_amount', 'Invalid costPricePaise');
-1964 |       if (!GST_RATES_BPS.includes(it.gstRateBps)) return err('invalid_gst_rate', 'Invalid gstRateBps');
-1965 |       const b = this.state.batches.find((x) => x.id === it.batchId && x.productId === it.productId);
-1966 |       if (!b) return err('not_found', 'Batch not found');
-1967 |       if (it.qty > b.qtyRemaining) return err('insufficient_stock', 'Return qty exceeds batch qtyRemaining');
-1968 |       const lineSub = Math.round(it.qty * it.costPricePaise);
-1969 |       const lineGst = Math.round((lineSub * it.gstRateBps) / 10000);
-1970 |       subtotalPaise += lineSub; gstPaise += lineGst;
-1971 |     }
-1972 |     const totalPaise = subtotalPaise + gstPaise;
-1973 |     if (totalPaise > supplier.creditBalancePaise) return err('insufficient_dues', 'Debit note exceeds supplier outstanding dues');
-1974 |     const now = new Date().toISOString();
-1975 |     const dn: DebitNote = { id: uid('dn'), supplierId: supplier.id, purchaseOrderId: input.purchaseOrderId ?? null, subtotalPaise, gstPaise, totalPaise, idempotencyKey: key, createdAt: now };
-1976 |     for (const it of input.items) {
-1977 |       const prod = this.state.products.find((p) => p.id === it.productId)!;
-1978 |       const b = this.state.batches.find((x) => x.id === it.batchId)!;
-1979 |       prod.stockQty -= it.qty; (b as unknown as { qtyRemaining: number }).qtyRemaining -= it.qty;
-1980 |     }
-1981 |     supplier.creditBalancePaise -= totalPaise; supplier.updatedAt = now;
-1982 |     this.state.supplierDues = [...(this.state.supplierDues ?? []), { id: uid('sd'), supplierId: supplier.id, amountPaise: totalPaise, kind: 'payment', note: `DN ${dn.id}`, createdAt: now }];
-1983 |     this.state.debitNotes = [...(this.state.debitNotes ?? []), dn];
-1984 |     if (key !== null) this.state.idempotencyKeys = [...(this.state.idempotencyKeys ?? []), { domain: 'debit_note', key, payloadHash, referenceId: dn.id }];
-1985 |     this.save();
-1986 |     return ok(clone(dn));
-1987 |   }
-1988 |   async listDebitNotes(): Promise<Result<DebitNote[]>> {
-1989 |     return ok(clone(this.state.debitNotes ?? []));
-1990 |   }
-1991 | 
-1992 |   // --- b-10 license key / lease (mock parity with Rust semantics) ---
-1993 |   private evaluateLicense(nowMs: number): { result: LicenseCheckResult; changed: boolean } {
-1994 |     if (!this.state.licenseKey) {
-1995 |       return { result: { status: 'missing', errorCode: ENTITLEMENT_REQUIRED, message: MSG_MOCK_ENTITLEMENT_REQUIRED }, changed: false };
-1996 |     }
-1997 |     const parsed = parseMockLicenseKey(this.state.licenseKey);
-1998 |     if (!parsed.ok) {
-1999 |       return { result: { status: 'expired', errorCode: LICENSE_EXPIRED, message: MSG_MOCK_LICENSE_EXPIRED }, changed: false };
-2000 |     }
-2001 |     const license = parsed.license;
-2002 |     const lease = this.state.lease && this.state.lease.license_key === license.key ? this.state.lease : undefined;
-2003 |     if (lease) {
-2004 |       const lastSeenMs = parseIsoUtcMs(lease.last_seen);
-2005 |       if (lastSeenMs !== null && nowMs < lastSeenMs) {
-2006 |         return { result: { status: 'clock_rollback', errorCode: CLOCK_ROLLBACK, message: MSG_MOCK_CLOCK_ROLLBACK }, changed: false };
-2007 |       }
-2008 |     }
-2009 |     const expiresStr = lease?.expires_at ?? license.expires_at;
-2010 |     const expiresMs = parseIsoUtcMs(expiresStr) ?? parseIsoUtcMs(license.expires_at);
-2011 |     if (expiresMs === null || nowMs >= expiresMs) {
-2012 |       return { result: { status: 'expired', errorCode: LICENSE_EXPIRED, message: MSG_MOCK_LICENSE_EXPIRED }, changed: false };
-2013 |     }
-2014 |     const nowIso = new Date(nowMs).toISOString();
-2015 |     const changed = !lease || lease.last_seen !== nowIso || lease.expires_at !== license.expires_at;
-2016 |     const nextLease: Lease = { license_key: license.key, last_seen: nowIso, expires_at: license.expires_at };
-2017 |     this.state.license = license;
-2018 |     this.state.lease = nextLease;
-2019 |     if (changed) this.save();
-2020 |     return { result: { status: 'valid', message: MSG_MOCK_LICENSE_VALID }, changed };
-2021 |   }
-2022 | 
-2023 |   async licenseCheck(): Promise<Result<LicenseCheckResult>> {
-2024 |     const { result } = this.evaluateLicense(Date.now());
-2025 |     return ok(clone(result));
-2026 |   }
-2027 | 
-2028 |   async licenseVerify(key: string): Promise<Result<LicenseCheckResult>> {
-2029 |     const parsed = parseMockLicenseKey(key);
-2030 |     if (!parsed.ok) return err(parsed.code, parsed.message);
-2031 |     const license = parsed.license;
-2032 |     const nowMs = Date.now();
-2033 |     const expiresMs = parseIsoUtcMs(license.expires_at) ?? 0;
-2034 |     if (nowMs >= expiresMs) {
-2035 |       return ok({ status: 'expired', errorCode: LICENSE_EXPIRED, message: MSG_MOCK_LICENSE_EXPIRED });
-2036 |     }
-2037 |     const existing = this.state.lease;
-2038 |     if (existing && existing.license_key === license.key) {
-2039 |       const lastSeenMs = parseIsoUtcMs(existing.last_seen);
-2040 |       if (lastSeenMs !== null && nowMs < lastSeenMs) {
-2041 |         return ok({ status: 'clock_rollback', errorCode: CLOCK_ROLLBACK, message: MSG_MOCK_CLOCK_ROLLBACK });
-2042 |       }
-2043 |     }
-2044 |     this.state.licenseKey = license.key;
-2045 |     this.state.license = license;
-2046 |     this.state.lease = {
-2047 |       license_key: license.key,
-2048 |       last_seen: new Date(nowMs).toISOString(),
-2049 |       expires_at: license.expires_at,
-2050 |     };
-2051 |     this.save();
-2052 |     return ok({ status: 'valid', message: MSG_MOCK_LICENSE_VALID });
+1853 |   async getInsightsSummary(): Promise<Result<InsightsReport>> {
+1854 |     const ins = await this.listInsights();
+1855 |     const items = ins.ok ? ins.value : [];
+1856 |     const expected = this.state.invoices.reduce((s, i) => s + i.subtotalPaise, 0);
+1857 |     const collected = this.state.invoices.reduce((s, i) => s + i.totalPaise, 0);
+1858 |     const discount = this.state.invoices.reduce((s, i) => s + i.discountPaise, 0);
+1859 |     const grossMargin = items.reduce((s, i) => s + i.grossMarginPaise, 0);
+1860 |     const discountRateBps = expected > 0 ? Math.round((discount * 10000) / expected) : 0;
+1861 |     return ok({ items, expected_revenue_paise: expected, expectedRevenuePaise: expected, collected_revenue_paise: collected, collectedRevenuePaise: collected, total_discount_paise: discount, totalDiscountPaise: discount, discount_rate_bps: discountRateBps, discountRateBps, net_margin_after_discount_paise: grossMargin - discount, netMarginAfterDiscountPaise: grossMargin - discount });
+1862 |   }
+1863 |   async listSuppliers(): Promise<Result<Supplier[]>> {
+1864 |     return ok(clone(this.state.suppliers ?? []));
+1865 |   }
+1866 |   async addSupplier(input: NewSupplier): Promise<Result<Supplier>> {
+1867 |     if (!input.name || input.name.trim() === '') return err('invalid_amount', 'Supplier name is required');
+1868 |     const supplier: Supplier = {
+1869 |       id: uid('sup'), name: input.name.trim(), phone: input.phone ?? null, gstin: input.gstin ?? null,
+1870 |       creditBalancePaise: 0, updatedAt: new Date().toISOString(), deviceId: 'mock-device',
+1871 |     };
+1872 |     this.state.suppliers = [...(this.state.suppliers ?? []), supplier];
+1873 |     this.save();
+1874 |     return ok(clone(supplier));
+1875 |   }
+1876 |   async listSupplierDues(supplierId: string): Promise<Result<SupplierDuesEntry[]>> {
+1877 |     if (!(this.state.suppliers ?? []).some((s) => s.id === supplierId)) return err('not_found', 'Supplier not found');
+1878 |     return ok(clone((this.state.supplierDues ?? []).filter((d) => d.supplierId === supplierId)));
+1879 |   }
+1880 |   async recordSupplierPayment(supplierId: string, amountPaise: number, note = ''): Promise<Result<SupplierDuesEntry>> {
+1881 |     if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return err('invalid_amount', 'amountPaise must be a positive safe integer');
+1882 |     const s = (this.state.suppliers ?? []).find((x) => x.id === supplierId);
+1883 |     if (!s) return err('not_found', 'Supplier not found');
+1884 |     if (amountPaise > s.creditBalancePaise) return err('insufficient_dues', 'Payment exceeds outstanding supplier dues');
+1885 |     s.creditBalancePaise -= amountPaise;
+1886 |     s.updatedAt = new Date().toISOString();
+1887 |     const entry: SupplierDuesEntry = {
+1888 |       id: uid('sd'), supplierId, amountPaise, kind: 'payment', note: note ?? '', createdAt: s.updatedAt,
+1889 |     };
+1890 |     this.state.supplierDues = [...(this.state.supplierDues ?? []), entry];
+1891 |     this.save();
+1892 |     return ok(clone(entry));
+1893 |   }
+1894 |   private mockCanonicalPayloadHash(obj: unknown): string {
+1895 |     const sortKeys = (v: unknown): unknown => {
+1896 |       if (Array.isArray(v)) return v.map(sortKeys);
+1897 |       if (v && typeof v === 'object') {
+1898 |         const out: Record<string, unknown> = {};
+1899 |         for (const k of Object.keys(v as Record<string, unknown>).sort()) out[k] = sortKeys((v as Record<string, unknown>)[k]);
+1900 |         return out;
+1901 |       }
+1902 |       return v;
+1903 |     };
+1904 |     return this.mockHash(JSON.stringify(sortKeys(obj)));
+1905 |   }
+1906 |   async createPurchaseOrder(input: NewPurchaseOrder): Promise<Result<PurchaseOrder>> {
+1907 |     if (!input.items || input.items.length === 0 || input.items.length > MAX_SUPPLIER_ITEMS) return err('invalid_amount', 'items must be non-empty and <= 500');
+1908 |     const key = input.idempotencyKey ?? null;
+1909 |     if (key !== null && (key.length < 1 || key.length > MAX_IDEMPOTENCY_KEY_LEN)) return err('invalid_amount', 'idempotency_key length out of bounds');
+1910 |     const payloadHash = this.mockCanonicalPayloadHash({ supplierId: input.supplierId, items: input.items });
+1911 |     if (key !== null) {
+1912 |       const existingKey = (this.state.idempotencyKeys ?? []).find((k) => k.domain === 'purchase_order' && k.key === key);
+1913 |       if (existingKey) {
+1914 |         if (existingKey.payloadHash !== payloadHash) return err('idempotency_conflict', 'idempotency_key reused with different payload');
+1915 |         const po = (this.state.purchaseOrders ?? []).find((p) => p.id === existingKey.referenceId);
+1916 |         if (po) return ok(clone(po));
+1917 |       }
+1918 |     }
+1919 |     const supplier = (this.state.suppliers ?? []).find((s) => s.id === input.supplierId);
+1920 |     if (!supplier) return err('not_found', 'Supplier not found');
+1921 |     let subtotalPaise = 0; let gstPaise = 0;
+1922 |     for (const it of input.items) {
+1923 |       const prod = this.state.products.find((p) => p.id === it.productId);
+1924 |       if (!prod) return err('not_found', 'Product not found');
+1925 |       if (!Number.isFinite(it.qty) || it.qty <= 0 || it.qty > MAX_SUPPLIER_QTY || (prod.unit === 'pcs' && !Number.isInteger(it.qty))) return err('invalid_qty', 'Invalid item qty');
+1926 |       if (!Number.isSafeInteger(it.costPricePaise) || it.costPricePaise < 0) return err('invalid_amount', 'Invalid costPricePaise');
+1927 |       if (!GST_RATES_BPS.includes(it.gstRateBps)) return err('invalid_gst_rate', 'Invalid gstRateBps');
+1928 |       if (it.batchId && !this.state.batches.some((b) => b.id === it.batchId && b.productId === it.productId)) return err('not_found', 'Batch not found');
+1929 |       const lineSub = Math.round(it.qty * it.costPricePaise);
+1930 |       const lineGst = Math.round((lineSub * it.gstRateBps) / 10000);
+1931 |       subtotalPaise += lineSub; gstPaise += lineGst;
+1932 |     }
+1933 |     const pendingBatchCounts = new Map<string, number>();
+1934 |     for (const it of input.items) {
+1935 |       const prod = this.state.products.find((p) => p.id === it.productId)!;
+1936 |       if (!it.batchId) {
+1937 |         const cur = pendingBatchCounts.get(prod.id) ?? this.state.batches.filter((x) => x.productId === prod.id).length;
+1938 |         if (cur >= MAX_BATCHES_PER_PRODUCT) return err('invalid_amount', 'Maximum batches per product reached (100)');
+1939 |         pendingBatchCounts.set(prod.id, cur + 1);
+1940 |       }
+1941 |     }
+1942 |     const totalPaise = subtotalPaise + gstPaise;
+1943 |     const now = new Date().toISOString();
+1944 |     const po: PurchaseOrder = { id: uid('po'), supplierId: supplier.id, subtotalPaise, gstPaise, totalPaise, idempotencyKey: key, createdAt: now };
+1945 |     for (const it of input.items) {
+1946 |       const prod = this.state.products.find((p) => p.id === it.productId)!;
+1947 |       prod.stockQty += it.qty;
+1948 |       if (it.batchId) {
+1949 |         const b = this.state.batches.find((x) => x.id === it.batchId)!;
+1950 |         (b as unknown as { qtyRemaining: number }).qtyRemaining += it.qty;
+1951 |       } else {
+1952 |         const count = this.state.batches.filter((x) => x.productId === prod.id).length;
+1953 |         this.state.batches.push({ id: uid('b'), productId: prod.id, batchCode: generateBatchCode(prod.sku, count + 1), costPricePaise: it.costPricePaise, qtyReceived: it.qty, qtyRemaining: it.qty, expiryDate: null, createdAt: now });
+1954 |       }
+1955 |     }
+1956 |     supplier.creditBalancePaise += totalPaise;
+1957 |     supplier.updatedAt = now;
+1958 |     this.state.supplierDues = [...(this.state.supplierDues ?? []), { id: uid('sd'), supplierId: supplier.id, amountPaise: totalPaise, kind: 'charge', note: `PO ${po.id}`, createdAt: now }];
+1959 |     this.state.purchaseOrders = [...(this.state.purchaseOrders ?? []), po];
+1960 |     if (key !== null) this.state.idempotencyKeys = [...(this.state.idempotencyKeys ?? []), { domain: 'purchase_order', key, payloadHash, referenceId: po.id }];
+1961 |     this.save();
+1962 |     return ok(clone(po));
+1963 |   }
+1964 |   async listPurchaseOrders(): Promise<Result<PurchaseOrder[]>> {
+1965 |     return ok(clone(this.state.purchaseOrders ?? []));
+1966 |   }
+1967 |   async createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>> {
+1968 |     if (!input.items || input.items.length === 0 || input.items.length > MAX_SUPPLIER_ITEMS) return err('invalid_amount', 'items must be non-empty and <= 500');
+1969 |     const key = input.idempotencyKey ?? null;
+1970 |     if (key !== null && (key.length < 1 || key.length > MAX_IDEMPOTENCY_KEY_LEN)) return err('invalid_amount', 'idempotency_key length out of bounds');
+1971 |     const payloadHash = this.mockCanonicalPayloadHash({ supplierId: input.supplierId, purchaseOrderId: input.purchaseOrderId ?? null, items: input.items });
+1972 |     if (key !== null) {
+1973 |       const existingKey = (this.state.idempotencyKeys ?? []).find((k) => k.domain === 'debit_note' && k.key === key);
+1974 |       if (existingKey) {
+1975 |         if (existingKey.payloadHash !== payloadHash) return err('idempotency_conflict', 'idempotency_key reused with different payload');
+1976 |         const dn = (this.state.debitNotes ?? []).find((d) => d.id === existingKey.referenceId);
+1977 |         if (dn) return ok(clone(dn));
+1978 |       }
+1979 |     }
+1980 |     const supplier = (this.state.suppliers ?? []).find((s) => s.id === input.supplierId);
+1981 |     if (!supplier) return err('not_found', 'Supplier not found');
+1982 |     if (input.purchaseOrderId && !(this.state.purchaseOrders ?? []).some((p) => p.id === input.purchaseOrderId && p.supplierId === input.supplierId)) {
+1983 |       return err('not_found', 'Purchase order not found for supplier');
+1984 |     }
+1985 |     let subtotalPaise = 0; let gstPaise = 0;
+1986 |     for (const it of input.items) {
+1987 |       const prod = this.state.products.find((p) => p.id === it.productId);
+1988 |       if (!prod) return err('not_found', 'Product not found');
+1989 |       if (!Number.isFinite(it.qty) || it.qty <= 0 || it.qty > MAX_SUPPLIER_QTY || (prod.unit === 'pcs' && !Number.isInteger(it.qty))) return err('invalid_qty', 'Invalid item qty');
+1990 |       if (!Number.isSafeInteger(it.costPricePaise) || it.costPricePaise < 0) return err('invalid_amount', 'Invalid costPricePaise');
+1991 |       if (!GST_RATES_BPS.includes(it.gstRateBps)) return err('invalid_gst_rate', 'Invalid gstRateBps');
+1992 |       const b = this.state.batches.find((x) => x.id === it.batchId && x.productId === it.productId);
+1993 |       if (!b) return err('not_found', 'Batch not found');
+1994 |       if (it.qty > b.qtyRemaining) return err('insufficient_stock', 'Return qty exceeds batch qtyRemaining');
+1995 |       const lineSub = Math.round(it.qty * it.costPricePaise);
+1996 |       const lineGst = Math.round((lineSub * it.gstRateBps) / 10000);
+1997 |       subtotalPaise += lineSub; gstPaise += lineGst;
+1998 |     }
+1999 |     const totalPaise = subtotalPaise + gstPaise;
+2000 |     if (totalPaise > supplier.creditBalancePaise) return err('insufficient_dues', 'Debit note exceeds supplier outstanding dues');
+2001 |     const now = new Date().toISOString();
+2002 |     const dn: DebitNote = { id: uid('dn'), supplierId: supplier.id, purchaseOrderId: input.purchaseOrderId ?? null, subtotalPaise, gstPaise, totalPaise, idempotencyKey: key, createdAt: now };
+2003 |     for (const it of input.items) {
+2004 |       const prod = this.state.products.find((p) => p.id === it.productId)!;
+2005 |       const b = this.state.batches.find((x) => x.id === it.batchId)!;
+2006 |       prod.stockQty -= it.qty; (b as unknown as { qtyRemaining: number }).qtyRemaining -= it.qty;
+2007 |     }
+2008 |     supplier.creditBalancePaise -= totalPaise; supplier.updatedAt = now;
+2009 |     this.state.supplierDues = [...(this.state.supplierDues ?? []), { id: uid('sd'), supplierId: supplier.id, amountPaise: totalPaise, kind: 'payment', note: `DN ${dn.id}`, createdAt: now }];
+2010 |     this.state.debitNotes = [...(this.state.debitNotes ?? []), dn];
+2011 |     if (key !== null) this.state.idempotencyKeys = [...(this.state.idempotencyKeys ?? []), { domain: 'debit_note', key, payloadHash, referenceId: dn.id }];
+2012 |     this.save();
+2013 |     return ok(clone(dn));
+2014 |   }
+2015 |   async listDebitNotes(): Promise<Result<DebitNote[]>> {
+2016 |     return ok(clone(this.state.debitNotes ?? []));
+2017 |   }
+2018 | 
+2019 |   // --- b-10 license key / lease (mock parity with Rust semantics) ---
+2020 |   private evaluateLicense(nowMs: number): { result: LicenseCheckResult; changed: boolean } {
+2021 |     if (!this.state.licenseKey) {
+2022 |       return { result: { status: 'missing', errorCode: ENTITLEMENT_REQUIRED, message: MSG_MOCK_ENTITLEMENT_REQUIRED }, changed: false };
+2023 |     }
+2024 |     const parsed = parseMockLicenseKey(this.state.licenseKey);
+2025 |     if (!parsed.ok) {
+2026 |       return { result: { status: 'expired', errorCode: LICENSE_EXPIRED, message: MSG_MOCK_LICENSE_EXPIRED }, changed: false };
+2027 |     }
+2028 |     const license = parsed.license;
+2029 |     const lease = this.state.lease && this.state.lease.license_key === license.key ? this.state.lease : undefined;
+2030 |     if (lease) {
+2031 |       const lastSeenMs = parseIsoUtcMs(lease.last_seen);
+2032 |       if (lastSeenMs !== null && nowMs < lastSeenMs) {
+2033 |         return { result: { status: 'clock_rollback', errorCode: CLOCK_ROLLBACK, message: MSG_MOCK_CLOCK_ROLLBACK }, changed: false };
+2034 |       }
+2035 |     }
+2036 |     const expiresStr = lease?.expires_at ?? license.expires_at;
+2037 |     const expiresMs = parseIsoUtcMs(expiresStr) ?? parseIsoUtcMs(license.expires_at);
+2038 |     if (expiresMs === null || nowMs >= expiresMs) {
+2039 |       return { result: { status: 'expired', errorCode: LICENSE_EXPIRED, message: MSG_MOCK_LICENSE_EXPIRED }, changed: false };
+2040 |     }
+2041 |     const nowIso = toIsoSecUtc(nowMs);
+2042 |     const changed = !lease || lease.last_seen !== nowIso || lease.expires_at !== license.expires_at;
+2043 |     const nextLease: Lease = { license_key: license.key, last_seen: nowIso, expires_at: license.expires_at };
+2044 |     this.state.license = license;
+2045 |     this.state.lease = nextLease;
+2046 |     if (changed) this.save();
+2047 |     return { result: { status: 'valid', message: MSG_MOCK_LICENSE_VALID }, changed };
+2048 |   }
+2049 | 
+2050 |   async licenseCheck(): Promise<Result<LicenseCheckResult>> {
+2051 |     const { result } = this.evaluateLicense(Date.now());
+2052 |     return ok(clone(result));
 2053 |   }
 2054 | 
-2055 |   async licenseLease(input: LeaseInput): Promise<Result<Lease>> {
-2056 |     if (!this.state.licenseKey || this.state.licenseKey !== input.license_key) {
-2057 |       return err('entitlement_required', MSG_MOCK_ENTITLEMENT_REQUIRED);
-2058 |     }
-2059 |     const parsed = parseMockLicenseKey(this.state.licenseKey);
-2060 |     if (!parsed.ok) return err(parsed.code, parsed.message);
-2061 |     const license = parsed.license;
-2062 |     const nowMs = Date.now();
-2063 |     const existing = this.state.lease;
-2064 |     if (existing && existing.license_key === input.license_key) {
-2065 |       const lastSeenMs = parseIsoUtcMs(existing.last_seen);
-2066 |       if (lastSeenMs !== null && nowMs < lastSeenMs) {
-2067 |         return err('clock_rollback', MSG_MOCK_CLOCK_ROLLBACK);
-2068 |       }
-2069 |     }
-2070 |     const expiresMs = parseIsoUtcMs(license.expires_at) ?? 0;
-2071 |     if (nowMs >= expiresMs) return err('license_expired', MSG_MOCK_LICENSE_EXPIRED);
-2072 |     const next: Lease = {
-2073 |       license_key: input.license_key,
-2074 |       last_seen: new Date(nowMs).toISOString(),
-2075 |       expires_at: license.expires_at,
-2076 |     };
-2077 |     this.state.license = license;
-2078 |     this.state.lease = next;
-2079 |     this.save();
-2080 |     return ok(clone(next));
-2081 |   }
-2082 | 
-2083 |   async licenseRefresh(key: string): Promise<Result<LicenseCheckResult>> {
-2084 |     return this.licenseVerify(key);
-2085 |   }
-2086 | }
+2055 |   async licenseVerify(key: string): Promise<Result<LicenseCheckResult>> {
+2056 |     const parsed = parseMockLicenseKey(key);
+2057 |     if (!parsed.ok) return err(parsed.code, parsed.message);
+2058 |     const license = parsed.license;
+2059 |     const nowMs = Date.now();
+2060 |     const expiresMs = parseIsoUtcMs(license.expires_at) ?? 0;
+2061 |     if (nowMs >= expiresMs) {
+2062 |       return ok({ status: 'expired', errorCode: LICENSE_EXPIRED, message: MSG_MOCK_LICENSE_EXPIRED });
+2063 |     }
+2064 |     const existing = this.state.lease;
+2065 |     if (existing && existing.license_key === license.key) {
+2066 |       const lastSeenMs = parseIsoUtcMs(existing.last_seen);
+2067 |       if (lastSeenMs !== null && nowMs < lastSeenMs) {
+2068 |         return ok({ status: 'clock_rollback', errorCode: CLOCK_ROLLBACK, message: MSG_MOCK_CLOCK_ROLLBACK });
+2069 |       }
+2070 |     }
+2071 |     this.state.licenseKey = license.key;
+2072 |     this.state.license = license;
+2073 |     this.state.lease = {
+2074 |       license_key: license.key,
+2075 |       last_seen: toIsoSecUtc(nowMs),
+2076 |       expires_at: license.expires_at,
+2077 |     };
+2078 |     this.save();
+2079 |     return ok({ status: 'valid', message: MSG_MOCK_LICENSE_VALID });
+2080 |   }
+2081 | 
+2082 |   async licenseLease(input: LeaseInput): Promise<Result<Lease>> {
+2083 |     if (!this.state.licenseKey || this.state.licenseKey !== input.license_key) {
+2084 |       return err('entitlement_required', MSG_MOCK_ENTITLEMENT_REQUIRED);
+2085 |     }
+2086 |     const parsed = parseMockLicenseKey(this.state.licenseKey);
+2087 |     if (!parsed.ok) return err(parsed.code, parsed.message);
+2088 |     const license = parsed.license;
+2089 |     const nowMs = Date.now();
+2090 |     const existing = this.state.lease;
+2091 |     if (existing && existing.license_key === input.license_key) {
+2092 |       const lastSeenMs = parseIsoUtcMs(existing.last_seen);
+2093 |       if (lastSeenMs !== null && nowMs < lastSeenMs) {
+2094 |         return err('clock_rollback', MSG_MOCK_CLOCK_ROLLBACK);
+2095 |       }
+2096 |     }
+2097 |     const expiresMs = parseIsoUtcMs(license.expires_at) ?? 0;
+2098 |     if (nowMs >= expiresMs) return err('license_expired', MSG_MOCK_LICENSE_EXPIRED);
+2099 |     const next: Lease = {
+2100 |       license_key: input.license_key,
+2101 |       last_seen: toIsoSecUtc(nowMs),
+2102 |       expires_at: license.expires_at,
+2103 |     };
+2104 |     this.state.license = license;
+2105 |     this.state.lease = next;
+2106 |     this.save();
+2107 |     return ok(clone(next));
+2108 |   }
+2109 | 
+2110 |   async licenseRefresh(key: string): Promise<Result<LicenseCheckResult>> {
+2111 |     return this.licenseVerify(key);
+2112 |   }
+2113 | }
+```
+
+## apps/pos/test-results/.last-run.json
+```
+   1 | {
+   2 |   "status": "failed",
+   3 |   "failedTests": [
+   4 |     "20303ce107ff83b08748-dd34be9e913be4d6b522"
+   5 |   ]
+   6 | }
 ```
 
 ## apps/pos/tests/b03.spec.ts
@@ -11901,367 +11913,386 @@ Added regular file .agent/plan/b-10-audit-packet.md:
    6 |   type ImportProduct,
    7 | } from "../src/services/posApi";
    8 | 
-   9 | function freshApi() {
-  10 |   const map = new Map<string, string>();
-  11 |   const fake = {
-  12 |     getItem: (k: string) => map.get(k) ?? null,
-  13 |     setItem: (k: string, v: string) => { map.set(k, v); },
-  14 |     removeItem: (k: string) => { map.delete(k); },
-  15 |     clear: () => { map.clear(); },
-  16 |   };
-  17 |   (globalThis as Record<string, unknown>).localStorage = fake;
-  18 |   return { api: new MockPosApi(), storage: fake };
-  19 | }
-  20 | 
-  21 | // ---------- canonical SKU / batch code (spec §3.4) ----------
-  22 | 
-  23 | test("generateSku canonical table", () => {
-  24 |   expect(generateSku("Tata Salt 1kg", 1)).toBe("TS1K-0001");
-  25 |   expect(generateSku("Colgate Toothpaste", 2)).toBe("CT-0002");
-  26 |   expect(generateSku("Amul Butter 500g", 3)).toBe("AB500G-0003");
-  27 |   expect(generateSku("Loose Rice", 5)).toBe("LR-0005");
-  28 |   expect(generateSku("Colgate", 4)).toBe("COL-0004");
-  29 |   expect(generateSku("Milk", 6)).toBe("MIL-0006");
-  30 |   expect(generateSku("123", 7)).toBe("HK-0007");
-  31 |   expect(generateBatchCode("TS1K-0001", 1)).toBe("TS1K-0001-B01");
-  32 |   expect(generateBatchCode("TS1K-0001", 2)).toBe("TS1K-0001-B02");
-  33 | });
-  34 | 
-  35 | test("generateSku/generateBatchCode property: formats hold for arbitrary seqs", () => {
-  36 |   fc.assert(fc.property(
-  37 |     fc.integer({ min: 1, max: 9999 }),
-  38 |     fc.integer({ min: 1, max: 99 }),
-  39 |     (seq, batchNum) => {
-  40 |       expect(generateSku("Tata Salt 1kg", seq)).toMatch(/^TS1K-\d{4}$/);
-  41 |       expect(generateBatchCode(generateSku("Tata Salt 1kg", seq), batchNum))
-  42 |         .toMatch(/^TS1K-\d{4}-B\d{2}$/);
-  43 |       expect(generateSku("123", seq)).toMatch(/^HK-\d{4}$/);
-  44 |     },
-  45 |   ), { numRuns: 200 });
-  46 | });
-  47 | 
-  48 | test("MockPosApi: blank SKU generated, B01 auto-created, rename preserves SKU", async () => {
-  49 |   const { api } = freshApi();
-  50 |   const created = await api.addProduct({
-  51 |     name: "Tata Salt 1kg", sku: "", unit: "pcs", unitPricePaise: 2800, mrpPaise: 3000,
-  52 |     gstRateBps: 0, stockQty: 10, lowThreshold: 1, costPaise: 2400, imagePath: null, barcode: null,
-  53 |   });
-  54 |   expect(created.ok).toBe(true);
-  55 |   if (!created.ok) return;
-  56 |   // 25 seeded products -> seq 0026.
-  57 |   expect(created.value.sku).toBe("TS1K-0026");
-  58 |   const batches = await api.listProductBatches(created.value.id);
-  59 |   expect(batches.ok).toBe(true);
-  60 |   if (batches.ok) {
-  61 |     expect(batches.value).toHaveLength(1);
-  62 |     expect(batches.value[0].batchCode).toBe("TS1K-0026-B01");
-  63 |     expect(batches.value[0].qtyRemaining).toBe(10);
-  64 |   }
-  65 |   const renamed = await api.updateProduct(created.value.id, { name: "Renamed Salt", sku: "HACK-9999" });
-  66 |   expect(renamed.ok).toBe(true);
-  67 |   if (renamed.ok) {
-  68 |     expect(renamed.value.name).toBe("Renamed Salt");
-  69 |     expect(renamed.value.sku).toBe("TS1K-0026");
-  70 |   }
-  71 | });
-  72 | 
-  73 | test("MockPosApi: factory barcode FIFO deduction across batches", async () => {
-  74 |   const { api } = freshApi();
-  75 |   const products = await api.listProducts();
-  76 |   expect(products.ok).toBe(true);
-  77 |   if (!products.ok) return;
-  78 |   const tata = products.value.find((p) => p.barcode === "890100100001")!;
-  79 |   expect(tata).toBeTruthy();
-  80 |   // B01 seeded with 120; restock creates B02 with 10.
-  81 |   expect((await api.stockIn(tata.id, 10)).ok).toBe(true);
-  82 |   let batches = await api.listProductBatches(tata.id);
-  83 |   expect(batches.ok).toBe(true);
-  84 |   if (!batches.ok) return;
-  85 |   expect(batches.value.map((b) => b.batchCode)).toEqual([`${tata.sku}-B01`, `${tata.sku}-B02`]);
-  86 |   // Resolve factory barcode -> product (FIFO path), batch code -> batch.
-  87 |   const byBarcode = await api.resolveScanCode("890100100001");
-  88 |   expect(byBarcode.ok).toBe(true);
-  89 |   if (byBarcode.ok) {
-  90 |     expect(byBarcode.value.type).toBe("product");
-  91 |     expect(byBarcode.value.productId).toBe(tata.id);
-  92 |     expect(byBarcode.value.batchId).toBeNull();
-  93 |   }
-  94 |   const byBatch = await api.resolveScanCode(`${tata.sku}-B02`);
-  95 |   expect(byBatch.ok).toBe(true);
-  96 |   if (byBatch.ok) {
-  97 |     expect(byBatch.value.type).toBe("batch");
-  98 |     expect(byBatch.value.batchCode).toBe(`${tata.sku}-B02`);
-  99 |     expect(byBatch.value.batchId).not.toBeNull();
- 100 |   }
- 101 |   const missing = await api.resolveScanCode("NOPE-404");
- 102 |   expect(missing.ok).toBe(true);
- 103 |   if (missing.ok) expect(missing.value).toEqual({ type: "not_found", code: "NOPE-404" });
- 104 | 
- 105 |   // Sell 125: drains B01 (120) then 5 from B02 (FEFO/FIFO).
- 106 |   expect((await api.addToCart(tata.id, 125)).ok).toBe(true);
- 107 |   const inv = await api.checkout({ paymentMode: "cash" });
- 108 |   expect(inv.ok).toBe(true);
- 109 |   if (!inv.ok) return;
- 110 |   expect(inv.value.invoiceNo).toBe(formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1));
- 111 |   const codeOf = new Map(batches.value.map((b) => [b.id, b.batchCode]));
- 112 |   expect(inv.value.items.map((i) => [i.qty, i.batchId ? codeOf.get(i.batchId) : null])).toEqual([
- 113 |     [120, `${tata.sku}-B01`],
- 114 |     [5, `${tata.sku}-B02`],
- 115 |   ]);
- 116 |   batches = await api.listProductBatches(tata.id);
- 117 |   expect(batches.ok).toBe(true);
- 118 |   if (batches.ok) {
- 119 |     expect(batches.value.map((b) => b.qtyRemaining)).toEqual([0, 5]);
- 120 |   }
- 121 | });
- 122 | 
- 123 | test("MockPosApi: bulk import row errors, settings bounds, image bounds", async () => {
- 124 |   const { api } = freshApi();
- 125 |   const valid: ImportProduct = {
- 126 |     name: "Imported Tea 250g", sellingPriceRupees: 28.5, costPriceRupees: 24, stockQty: 40,
- 127 |     unit: "pcs", gstRatePercent: 5, barcode: "IMP-001",
- 128 |   };
- 129 |   const dup: ImportProduct = { ...valid, name: "Dup Tea" };
- 130 |   const badGst: ImportProduct = { ...valid, name: "Bad GST", barcode: "IMP-002", gstRatePercent: 7 as never };
- 131 |   const res = await api.bulkImportProducts([valid, dup, badGst]);
- 132 |   expect(res.ok).toBe(true);
- 133 |   if (res.ok) {
- 134 |     // b-03.1: duplicate barcodes are allowed; only the bad-GST row errors.
- 135 |     expect(res.value.imported).toBe(2);
- 136 |     expect(res.value.errors.map((e) => e.index)).toEqual([2]);
- 137 |   }
- 138 |   const products = await api.listProducts();
- 139 |   expect(products.ok).toBe(true);
- 140 |   if (products.ok) {
- 141 |     const tea = products.value.find((p) => p.barcode === "IMP-001")!;
- 142 |     expect(tea).toBeTruthy();
- 143 |     expect(tea.unitPricePaise).toBe(2850);
- 144 |     expect(tea.costPaise).toBe(2400);
- 145 |     expect(tea.gstRateBps).toBe(500);
- 146 |     const batches = await api.listProductBatches(tea.id);
- 147 |     expect(batches.ok && batches.value[0].batchCode.endsWith("-B01")).toBe(true);
- 148 |   }
- 149 | 
- 150 |   const settings = await api.getStoreSettings();
- 151 |   expect(settings.ok).toBe(true);
- 152 |   if (settings.ok) expect(settings.value.shopName).toBe("Hal-Khata");
- 153 |   const emptyName = await api.updateStoreSettings({ shopName: "" });
- 154 |   expect(emptyName.ok).toBe(false);
- 155 |   if (!emptyName.ok) expect(emptyName.error.code).toBe("invalid_amount");
- 156 |   const updated = await api.updateStoreSettings({ shopName: "My Kirana", upiId: "shop@okicici" });
- 157 |   expect(updated.ok).toBe(true);
- 158 |   if (updated.ok) {
- 159 |     expect(updated.value.shopName).toBe("My Kirana");
- 160 |     expect(updated.value.upiId).toBe("shop@okicici");
- 161 |   }
- 162 | 
- 163 |   const badImage = await api.saveProductImage("p-2", "not-base64!!");
- 164 |   expect(badImage.ok).toBe(false);
- 165 |   if (!badImage.ok) expect(badImage.error.code).toBe("invalid_amount");
- 166 |   const huge = await api.saveProductImage("p-2", "A".repeat(6990508));
- 167 |   expect(huge.ok).toBe(false);
- 168 |   if (!huge.ok) expect(huge.error.code).toBe("invalid_amount");
- 169 |   const missingProduct = await api.saveProductImage("missing-id", "aGVsbG8=");
- 170 |   expect(missingProduct.ok).toBe(false);
- 171 |   if (!missingProduct.ok) expect(missingProduct.error.code).toBe("not_found");
- 172 | });
- 173 | 
- 174 | test("bounds overflow: 101st batch and 1001 import rows return typed errors", async () => {
- 175 |   const { api } = freshApi();
- 176 |   const created = await api.addProduct({
- 177 |     name: "Bounded Widget", sku: "BND-1", unit: "pcs", unitPricePaise: 100, mrpPaise: 100,
- 178 |     gstRateBps: 0, stockQty: 0, lowThreshold: 0, costPaise: 50, imagePath: null, barcode: null,
- 179 |   });
- 180 |   expect(created.ok).toBe(true);
- 181 |   if (!created.ok) return;
- 182 |   const id = created.value.id;
- 183 |   // stock_in increments batch numbering: -B01, -B02, -B03, ...
- 184 |   for (let i = 0; i < 3; i++) expect((await api.stockIn(id, 1)).ok).toBe(true);
- 185 |   let batches = await api.listProductBatches(id);
- 186 |   expect(batches.ok).toBe(true);
- 187 |   if (batches.ok) expect(batches.value.map((b) => b.batchCode)).toEqual(["BND-1-B01", "BND-1-B02", "BND-1-B03"]);
- 188 |   // Fill to MAX_BATCHES_PER_PRODUCT (100), then the 101st must fail typed.
- 189 |   for (let i = 3; i < 100; i++) expect((await api.stockIn(id, 1)).ok).toBe(true);
- 190 |   batches = await api.listProductBatches(id);
- 191 |   expect(batches.ok).toBe(true);
- 192 |   if (batches.ok) {
- 193 |     expect(batches.value).toHaveLength(100);
- 194 |     expect(batches.value.some((b) => b.batchCode === "BND-1-B100")).toBe(true);
- 195 |   }
- 196 |   const over = await api.stockIn(id, 1);
- 197 |   expect(over.ok).toBe(false);
- 198 |   if (!over.ok) {
- 199 |     expect(over.error.code).toBe("invalid_amount");
- 200 |     expect(over.error.message).toMatch(/Maximum batches per product/);
- 201 |   }
- 202 |   // 1001 import rows -> max_products before any row is imported.
- 203 |   const many: ImportProduct[] = Array.from({ length: 1001 }, (_, i) => ({
- 204 |     name: `Row ${i}`, sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1,
- 205 |     unit: "pcs", gstRatePercent: 0, barcode: null,
- 206 |   }));
- 207 |   const imp = await api.bulkImportProducts(many);
- 208 |   expect(imp.ok).toBe(false);
- 209 |   if (!imp.ok) expect(imp.error.code).toBe("max_products");
- 210 | });
- 211 | 
- 212 | // ---------- UI flows ----------
- 213 | 
- 214 | function mockB64Url(input: string | Uint8Array): string {
- 215 |   const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
- 216 |   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
- 217 | }
- 218 | function mockLicenseKey(): string {
- 219 |   const now = Date.now();
- 220 |   const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
- 221 |   const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
- 222 |   const sig = new Uint8Array(64).fill(7);
- 223 |   return `${mockB64Url(json)}.${mockB64Url(sig)}`;
- 224 | }
- 225 | async function seedMockLicense(page: Page) {
- 226 |   await page.evaluate((key: string) => {
- 227 |     const raw = localStorage.getItem("hal-khata-pos-v1");
- 228 |     const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
- 229 |     st.licenseKey = key;
- 230 |     delete st.lease;
- 231 |     localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
- 232 |   }, mockLicenseKey());
- 233 |   await page.reload();
- 234 | }
- 235 | 
- 236 | async function resetPage(page: Page) {
- 237 |   await page.goto("/");
- 238 |   await page.evaluate(() => localStorage.clear());
- 239 |   await page.reload();
- 240 |   await seedMockLicense(page);
- 241 |   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
- 242 |   await expect(page.getByLabel(/Search products/)).toBeVisible();
+   9 | function b64url(input: string | Uint8Array): string {
+  10 |   const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+  11 |   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  12 | }
+  13 | function validMockLicenseKey(): string {
+  14 |   const now = Date.now();
+  15 |   const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  16 |   const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+  17 |   return `${b64url(json)}.${b64url(new Uint8Array(64).fill(7))}`;
+  18 | }
+  19 | function seedValidLicense(map: Map<string, string>) {
+  20 |   new MockPosApi();
+  21 |   const st = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as Record<string, unknown>;
+  22 |   st.licenseKey = validMockLicenseKey();
+  23 |   delete st.lease;
+  24 |   map.set("hal-khata-pos-v1", JSON.stringify(st));
+  25 | }
+  26 | 
+  27 | function freshApi() {
+  28 |   const map = new Map<string, string>();
+  29 |   const fake = {
+  30 |     getItem: (k: string) => map.get(k) ?? null,
+  31 |     setItem: (k: string, v: string) => { map.set(k, v); },
+  32 |     removeItem: (k: string) => { map.delete(k); },
+  33 |     clear: () => { map.clear(); },
+  34 |   };
+  35 |   (globalThis as Record<string, unknown>).localStorage = fake;
+  36 |   seedValidLicense(map);
+  37 |   return { api: new MockPosApi(), storage: fake };
+  38 | }
+  39 | 
+  40 | // ---------- canonical SKU / batch code (spec §3.4) ----------
+  41 | 
+  42 | test("generateSku canonical table", () => {
+  43 |   expect(generateSku("Tata Salt 1kg", 1)).toBe("TS1K-0001");
+  44 |   expect(generateSku("Colgate Toothpaste", 2)).toBe("CT-0002");
+  45 |   expect(generateSku("Amul Butter 500g", 3)).toBe("AB500G-0003");
+  46 |   expect(generateSku("Loose Rice", 5)).toBe("LR-0005");
+  47 |   expect(generateSku("Colgate", 4)).toBe("COL-0004");
+  48 |   expect(generateSku("Milk", 6)).toBe("MIL-0006");
+  49 |   expect(generateSku("123", 7)).toBe("HK-0007");
+  50 |   expect(generateBatchCode("TS1K-0001", 1)).toBe("TS1K-0001-B01");
+  51 |   expect(generateBatchCode("TS1K-0001", 2)).toBe("TS1K-0001-B02");
+  52 | });
+  53 | 
+  54 | test("generateSku/generateBatchCode property: formats hold for arbitrary seqs", () => {
+  55 |   fc.assert(fc.property(
+  56 |     fc.integer({ min: 1, max: 9999 }),
+  57 |     fc.integer({ min: 1, max: 99 }),
+  58 |     (seq, batchNum) => {
+  59 |       expect(generateSku("Tata Salt 1kg", seq)).toMatch(/^TS1K-\d{4}$/);
+  60 |       expect(generateBatchCode(generateSku("Tata Salt 1kg", seq), batchNum))
+  61 |         .toMatch(/^TS1K-\d{4}-B\d{2}$/);
+  62 |       expect(generateSku("123", seq)).toMatch(/^HK-\d{4}$/);
+  63 |     },
+  64 |   ), { numRuns: 200 });
+  65 | });
+  66 | 
+  67 | test("MockPosApi: blank SKU generated, B01 auto-created, rename preserves SKU", async () => {
+  68 |   const { api } = freshApi();
+  69 |   const created = await api.addProduct({
+  70 |     name: "Tata Salt 1kg", sku: "", unit: "pcs", unitPricePaise: 2800, mrpPaise: 3000,
+  71 |     gstRateBps: 0, stockQty: 10, lowThreshold: 1, costPaise: 2400, imagePath: null, barcode: null,
+  72 |   });
+  73 |   expect(created.ok).toBe(true);
+  74 |   if (!created.ok) return;
+  75 |   // 25 seeded products -> seq 0026.
+  76 |   expect(created.value.sku).toBe("TS1K-0026");
+  77 |   const batches = await api.listProductBatches(created.value.id);
+  78 |   expect(batches.ok).toBe(true);
+  79 |   if (batches.ok) {
+  80 |     expect(batches.value).toHaveLength(1);
+  81 |     expect(batches.value[0].batchCode).toBe("TS1K-0026-B01");
+  82 |     expect(batches.value[0].qtyRemaining).toBe(10);
+  83 |   }
+  84 |   const renamed = await api.updateProduct(created.value.id, { name: "Renamed Salt", sku: "HACK-9999" });
+  85 |   expect(renamed.ok).toBe(true);
+  86 |   if (renamed.ok) {
+  87 |     expect(renamed.value.name).toBe("Renamed Salt");
+  88 |     expect(renamed.value.sku).toBe("TS1K-0026");
+  89 |   }
+  90 | });
+  91 | 
+  92 | test("MockPosApi: factory barcode FIFO deduction across batches", async () => {
+  93 |   const { api } = freshApi();
+  94 |   const products = await api.listProducts();
+  95 |   expect(products.ok).toBe(true);
+  96 |   if (!products.ok) return;
+  97 |   const tata = products.value.find((p) => p.barcode === "890100100001")!;
+  98 |   expect(tata).toBeTruthy();
+  99 |   // B01 seeded with 120; restock creates B02 with 10.
+ 100 |   expect((await api.stockIn(tata.id, 10)).ok).toBe(true);
+ 101 |   let batches = await api.listProductBatches(tata.id);
+ 102 |   expect(batches.ok).toBe(true);
+ 103 |   if (!batches.ok) return;
+ 104 |   expect(batches.value.map((b) => b.batchCode)).toEqual([`${tata.sku}-B01`, `${tata.sku}-B02`]);
+ 105 |   // Resolve factory barcode -> product (FIFO path), batch code -> batch.
+ 106 |   const byBarcode = await api.resolveScanCode("890100100001");
+ 107 |   expect(byBarcode.ok).toBe(true);
+ 108 |   if (byBarcode.ok) {
+ 109 |     expect(byBarcode.value.type).toBe("product");
+ 110 |     expect(byBarcode.value.productId).toBe(tata.id);
+ 111 |     expect(byBarcode.value.batchId).toBeNull();
+ 112 |   }
+ 113 |   const byBatch = await api.resolveScanCode(`${tata.sku}-B02`);
+ 114 |   expect(byBatch.ok).toBe(true);
+ 115 |   if (byBatch.ok) {
+ 116 |     expect(byBatch.value.type).toBe("batch");
+ 117 |     expect(byBatch.value.batchCode).toBe(`${tata.sku}-B02`);
+ 118 |     expect(byBatch.value.batchId).not.toBeNull();
+ 119 |   }
+ 120 |   const missing = await api.resolveScanCode("NOPE-404");
+ 121 |   expect(missing.ok).toBe(true);
+ 122 |   if (missing.ok) expect(missing.value).toEqual({ type: "not_found", code: "NOPE-404" });
+ 123 | 
+ 124 |   // Sell 125: drains B01 (120) then 5 from B02 (FEFO/FIFO).
+ 125 |   expect((await api.addToCart(tata.id, 125)).ok).toBe(true);
+ 126 |   const inv = await api.checkout({ paymentMode: "cash" });
+ 127 |   expect(inv.ok).toBe(true);
+ 128 |   if (!inv.ok) return;
+ 129 |   expect(inv.value.invoiceNo).toBe(formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1));
+ 130 |   const codeOf = new Map(batches.value.map((b) => [b.id, b.batchCode]));
+ 131 |   expect(inv.value.items.map((i) => [i.qty, i.batchId ? codeOf.get(i.batchId) : null])).toEqual([
+ 132 |     [120, `${tata.sku}-B01`],
+ 133 |     [5, `${tata.sku}-B02`],
+ 134 |   ]);
+ 135 |   batches = await api.listProductBatches(tata.id);
+ 136 |   expect(batches.ok).toBe(true);
+ 137 |   if (batches.ok) {
+ 138 |     expect(batches.value.map((b) => b.qtyRemaining)).toEqual([0, 5]);
+ 139 |   }
+ 140 | });
+ 141 | 
+ 142 | test("MockPosApi: bulk import row errors, settings bounds, image bounds", async () => {
+ 143 |   const { api } = freshApi();
+ 144 |   const valid: ImportProduct = {
+ 145 |     name: "Imported Tea 250g", sellingPriceRupees: 28.5, costPriceRupees: 24, stockQty: 40,
+ 146 |     unit: "pcs", gstRatePercent: 5, barcode: "IMP-001",
+ 147 |   };
+ 148 |   const dup: ImportProduct = { ...valid, name: "Dup Tea" };
+ 149 |   const badGst: ImportProduct = { ...valid, name: "Bad GST", barcode: "IMP-002", gstRatePercent: 7 as never };
+ 150 |   const res = await api.bulkImportProducts([valid, dup, badGst]);
+ 151 |   expect(res.ok).toBe(true);
+ 152 |   if (res.ok) {
+ 153 |     // b-03.1: duplicate barcodes are allowed; only the bad-GST row errors.
+ 154 |     expect(res.value.imported).toBe(2);
+ 155 |     expect(res.value.errors.map((e) => e.index)).toEqual([2]);
+ 156 |   }
+ 157 |   const products = await api.listProducts();
+ 158 |   expect(products.ok).toBe(true);
+ 159 |   if (products.ok) {
+ 160 |     const tea = products.value.find((p) => p.barcode === "IMP-001")!;
+ 161 |     expect(tea).toBeTruthy();
+ 162 |     expect(tea.unitPricePaise).toBe(2850);
+ 163 |     expect(tea.costPaise).toBe(2400);
+ 164 |     expect(tea.gstRateBps).toBe(500);
+ 165 |     const batches = await api.listProductBatches(tea.id);
+ 166 |     expect(batches.ok && batches.value[0].batchCode.endsWith("-B01")).toBe(true);
+ 167 |   }
+ 168 | 
+ 169 |   const settings = await api.getStoreSettings();
+ 170 |   expect(settings.ok).toBe(true);
+ 171 |   if (settings.ok) expect(settings.value.shopName).toBe("Hal-Khata");
+ 172 |   const emptyName = await api.updateStoreSettings({ shopName: "" });
+ 173 |   expect(emptyName.ok).toBe(false);
+ 174 |   if (!emptyName.ok) expect(emptyName.error.code).toBe("invalid_amount");
+ 175 |   const updated = await api.updateStoreSettings({ shopName: "My Kirana", upiId: "shop@okicici" });
+ 176 |   expect(updated.ok).toBe(true);
+ 177 |   if (updated.ok) {
+ 178 |     expect(updated.value.shopName).toBe("My Kirana");
+ 179 |     expect(updated.value.upiId).toBe("shop@okicici");
+ 180 |   }
+ 181 | 
+ 182 |   const badImage = await api.saveProductImage("p-2", "not-base64!!");
+ 183 |   expect(badImage.ok).toBe(false);
+ 184 |   if (!badImage.ok) expect(badImage.error.code).toBe("invalid_amount");
+ 185 |   const huge = await api.saveProductImage("p-2", "A".repeat(6990508));
+ 186 |   expect(huge.ok).toBe(false);
+ 187 |   if (!huge.ok) expect(huge.error.code).toBe("invalid_amount");
+ 188 |   const missingProduct = await api.saveProductImage("missing-id", "aGVsbG8=");
+ 189 |   expect(missingProduct.ok).toBe(false);
+ 190 |   if (!missingProduct.ok) expect(missingProduct.error.code).toBe("not_found");
+ 191 | });
+ 192 | 
+ 193 | test("bounds overflow: 101st batch and 1001 import rows return typed errors", async () => {
+ 194 |   const { api } = freshApi();
+ 195 |   const created = await api.addProduct({
+ 196 |     name: "Bounded Widget", sku: "BND-1", unit: "pcs", unitPricePaise: 100, mrpPaise: 100,
+ 197 |     gstRateBps: 0, stockQty: 0, lowThreshold: 0, costPaise: 50, imagePath: null, barcode: null,
+ 198 |   });
+ 199 |   expect(created.ok).toBe(true);
+ 200 |   if (!created.ok) return;
+ 201 |   const id = created.value.id;
+ 202 |   // stock_in increments batch numbering: -B01, -B02, -B03, ...
+ 203 |   for (let i = 0; i < 3; i++) expect((await api.stockIn(id, 1)).ok).toBe(true);
+ 204 |   let batches = await api.listProductBatches(id);
+ 205 |   expect(batches.ok).toBe(true);
+ 206 |   if (batches.ok) expect(batches.value.map((b) => b.batchCode)).toEqual(["BND-1-B01", "BND-1-B02", "BND-1-B03"]);
+ 207 |   // Fill to MAX_BATCHES_PER_PRODUCT (100), then the 101st must fail typed.
+ 208 |   for (let i = 3; i < 100; i++) expect((await api.stockIn(id, 1)).ok).toBe(true);
+ 209 |   batches = await api.listProductBatches(id);
+ 210 |   expect(batches.ok).toBe(true);
+ 211 |   if (batches.ok) {
+ 212 |     expect(batches.value).toHaveLength(100);
+ 213 |     expect(batches.value.some((b) => b.batchCode === "BND-1-B100")).toBe(true);
+ 214 |   }
+ 215 |   const over = await api.stockIn(id, 1);
+ 216 |   expect(over.ok).toBe(false);
+ 217 |   if (!over.ok) {
+ 218 |     expect(over.error.code).toBe("invalid_amount");
+ 219 |     expect(over.error.message).toMatch(/Maximum batches per product/);
+ 220 |   }
+ 221 |   // 1001 import rows -> max_products before any row is imported.
+ 222 |   const many: ImportProduct[] = Array.from({ length: 1001 }, (_, i) => ({
+ 223 |     name: `Row ${i}`, sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1,
+ 224 |     unit: "pcs", gstRatePercent: 0, barcode: null,
+ 225 |   }));
+ 226 |   const imp = await api.bulkImportProducts(many);
+ 227 |   expect(imp.ok).toBe(false);
+ 228 |   if (!imp.ok) expect(imp.error.code).toBe("max_products");
+ 229 | });
+ 230 | 
+ 231 | // ---------- UI flows ----------
+ 232 | 
+ 233 | function mockB64Url(input: string | Uint8Array): string {
+ 234 |   const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+ 235 |   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+ 236 | }
+ 237 | function mockLicenseKey(): string {
+ 238 |   const now = Date.now();
+ 239 |   const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+ 240 |   const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+ 241 |   const sig = new Uint8Array(64).fill(7);
+ 242 |   return `${mockB64Url(json)}.${mockB64Url(sig)}`;
  243 | }
- 244 | 
- 245 | test.beforeEach(async ({ page }) => {
- 246 |   await resetPage(page);
- 247 | });
- 248 | 
- 249 | async function addProduct(page: Page, search: string, name: string) {
- 250 |   await page.getByLabel(/Search products/).fill(search);
- 251 |   await page.getByRole("button", { name: `Add ${name}` }).click();
- 252 | }
- 253 | 
- 254 | test("store settings sheet: live UPI badge, save updates top bar", async ({ page }) => {
- 255 |   await page.getByRole("button", { name: "Account" }).click();
- 256 |   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
- 257 |   await expect(page.getByRole("heading", { name: "Store Settings" })).toBeVisible();
- 258 |   await expect(page.getByText("UPI QR needs setup")).toBeVisible();
- 259 |   await page.getByLabel(/Shop name/).fill("My Kirana");
- 260 |   await page.getByLabel(/UPI ID/).fill("shop@okicici");
- 261 |   // Live preview badge flips before saving.
- 262 |   await expect(page.getByText("Dynamic UPI QR active")).toBeVisible();
- 263 |   await page.getByRole("button", { name: "Save settings" }).click();
- 264 |   await expect(page.getByText("My Kirana").first()).toBeVisible();
- 265 | });
- 266 | 
- 267 | test("UPI checkout: prompt without UPI ID, dynamic QR with am=<total> after setup", async ({ page }) => {
- 268 |   await addProduct(page, "Tata Salt", "Tata Salt 1kg");
- 269 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 270 |   await page.getByRole("button", { name: "UPI", exact: true }).click();
- 271 |   await expect(page.getByText(/Add your UPI ID in Store Settings/)).toBeVisible();
- 272 |   await page.keyboard.press("Escape");
- 273 | 
- 274 |   // Configure UPI ID via Store Settings.
- 275 |   await page.getByRole("button", { name: "Account" }).click();
- 276 |   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
- 277 |   await page.getByLabel(/UPI ID/).fill("shop@okicici");
- 278 |   await page.getByRole("button", { name: "Save settings" }).click();
- 279 | 
- 280 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 281 |   await page.getByRole("button", { name: "UPI", exact: true }).click();
- 282 |   await expect(page.locator('[alt="UPI QR code"]')).toBeVisible();
- 283 |   await expect(page.getByText(/upi:\/\/pay\?pa=shop%40okicici/)).toBeVisible();
- 284 |   await expect(page.getByText(/am=28\.00/)).toBeVisible();
- 285 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 286 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 287 |   await expect(page.getByText(new RegExp(`Invoice ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`))).toBeVisible();
- 288 | });
- 289 | 
- 290 | test("WhatsApp PNG receipt: download + wa.me popup, New Bill resets", async ({ page }) => {
- 291 |   await addProduct(page, "Tata Salt", "Tata Salt 1kg");
- 292 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 293 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 294 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 295 | 
- 296 |   const downloadPromise = page.waitForEvent("download");
- 297 |   const popupPromise = page.waitForEvent("popup");
- 298 |   await page.getByRole("button", { name: "Share on WhatsApp" }).click();
- 299 |   const download = await downloadPromise;
- 300 |   expect(download.suggestedFilename()).toBe(`receipt-${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1).replace(/\//g, "_")}.png`);
- 301 |   const popup = await popupPromise;
- 302 |   // wa.me redirects to api.whatsapp.com/send in the popup.
- 303 |   expect(popup.url()).toMatch(/wa\.me|whatsapp\.com/);
- 304 |   expect(decodeURIComponent(popup.url()).replace(/\+/g, " ")).toContain("Tata Salt 1kg");
- 305 |   await expect(page.locator('[alt="Receipt PNG"]')).toBeVisible();
- 306 | 
- 307 |   await page.getByRole("button", { name: "New Bill" }).click();
- 308 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toHaveCount(0);
- 309 | });
- 310 | 
- 311 | test("batch QR scan via bill search adds the batch product", async ({ page }) => {
- 312 |   await page.getByLabel(/Search products/).fill("SKU-002-B01");
- 313 |   await page.getByRole("button", { name: "Scan barcode" }).click();
- 314 |   await expect(page.getByText(/1 pcs • ₹28\.00/)).toBeVisible();
- 315 | });
- 316 | 
- 317 | test("stock: product photo upload via canvas, details shows batches + QR label", async ({ page }) => {
- 318 |   await page.goto("/inventory");
- 319 |   await page.getByRole("button", { name: "Add product" }).click();
- 320 |   const png = Buffer.from(
- 321 |     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=",
- 322 |     "base64",
- 323 |   );
- 324 |   await page.locator('input[type="file"]').first().setInputFiles({
- 325 |     name: "photo.png", mimeType: "image/png", buffer: png,
- 326 |   });
- 327 |   await expect(page.locator('[alt="Product photo preview"]')).toBeVisible();
- 328 |   await page.getByLabel(/Product name/).fill("Photo Widget");
- 329 |   await page.getByLabel(/Selling price/).fill("10");
- 330 |   await page.getByLabel(/MRP/).fill("12");
- 331 |   await page.getByLabel(/Cost/).fill("6");
- 332 |   await page.getByLabel(/Stock qty/).fill("5");
- 333 |   await page.getByLabel(/Low threshold/).fill("1");
- 334 |   await page.getByRole("button", { name: "Save product" }).click();
- 335 |   await expect(page.getByText(/Photo Widget/).first()).toBeVisible();
- 336 | 
- 337 |   await page.getByRole("button", { name: "Details Photo Widget" }).click();
- 338 |   await expect(page.locator('[alt="Photo Widget photo"]')).toBeVisible();
- 339 |   await expect(page.getByText(/PW-0026-B01|0026-B01/).first()).toBeVisible();
- 340 |   await page.getByRole("button", { name: /^QR Label/ }).click();
- 341 |   await expect(page.locator('[alt^="QR code for"]')).toBeVisible();
- 342 |   await page.getByRole("button", { name: /Batch QR/ }).first().click();
- 343 |   await expect(page.getByText(/-B01$/).first()).toBeVisible();
- 344 | });
- 345 | 
- 346 | test("stock: bulk JSON import with live validation and atomic row errors", async ({ page }) => {
- 347 |   await page.goto("/inventory");
- 348 |   await page.getByRole("button", { name: "Import JSON" }).click();
- 349 |   await expect(page.getByRole("heading", { name: "Import JSON" })).toBeVisible();
- 350 |   await page.getByRole("button", { name: "Copy AI Prompt" }).click();
- 351 |   const payload = JSON.stringify([
- 352 |     {
- 353 |       name: "Imported Atta 5kg", sellingPriceRupees: 240, costPriceRupees: 200,
- 354 |       stockQty: 20, unit: "pcs", gstRatePercent: 0, barcode: "IMP-UI-001",
- 355 |     },
- 356 |     {
- 357 |       name: "", sellingPriceRupees: -5, costPriceRupees: 10,
- 358 |       stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: null,
- 359 |     },
- 360 |   ]);
- 361 |   await page.getByLabel(/Products JSON/).fill(payload);
- 362 |   await expect(page.getByText("Valid").first()).toBeVisible();
- 363 |   await expect(page.getByText(/name is required/)).toBeVisible();
- 364 |   await page.getByRole("button", { name: "Import 1 Valid Items" }).click();
- 365 |   await expect(page.getByText(/Imported 1 Valid Items, 1 row errors/).first()).toBeVisible();
- 366 |   await page.keyboard.press("Escape");
- 367 |   await page.getByLabel(/Search inventory/).fill("Imported Atta");
- 368 |   await expect(page.getByText(/Imported Atta 5kg/).first()).toBeVisible();
- 369 | });
+ 244 | async function seedMockLicense(page: Page) {
+ 245 |   await page.evaluate((key: string) => {
+ 246 |     const raw = localStorage.getItem("hal-khata-pos-v1");
+ 247 |     const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+ 248 |     st.licenseKey = key;
+ 249 |     delete st.lease;
+ 250 |     localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
+ 251 |   }, mockLicenseKey());
+ 252 |   await page.reload();
+ 253 | }
+ 254 | 
+ 255 | async function resetPage(page: Page) {
+ 256 |   await page.goto("/");
+ 257 |   await page.evaluate(() => localStorage.clear());
+ 258 |   await page.reload();
+ 259 |   await seedMockLicense(page);
+ 260 |   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
+ 261 |   await expect(page.getByLabel(/Search products/)).toBeVisible();
+ 262 | }
+ 263 | 
+ 264 | test.beforeEach(async ({ page }) => {
+ 265 |   await resetPage(page);
+ 266 | });
+ 267 | 
+ 268 | async function addProduct(page: Page, search: string, name: string) {
+ 269 |   await page.getByLabel(/Search products/).fill(search);
+ 270 |   await page.getByRole("button", { name: `Add ${name}` }).click();
+ 271 | }
+ 272 | 
+ 273 | test("store settings sheet: live UPI badge, save updates top bar", async ({ page }) => {
+ 274 |   await page.getByRole("button", { name: "Account" }).click();
+ 275 |   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
+ 276 |   await expect(page.getByRole("heading", { name: "Store Settings" })).toBeVisible();
+ 277 |   await expect(page.getByText("UPI QR needs setup")).toBeVisible();
+ 278 |   await page.getByLabel(/Shop name/).fill("My Kirana");
+ 279 |   await page.getByLabel(/UPI ID/).fill("shop@okicici");
+ 280 |   // Live preview badge flips before saving.
+ 281 |   await expect(page.getByText("Dynamic UPI QR active")).toBeVisible();
+ 282 |   await page.getByRole("button", { name: "Save settings" }).click();
+ 283 |   await expect(page.getByText("My Kirana").first()).toBeVisible();
+ 284 | });
+ 285 | 
+ 286 | test("UPI checkout: prompt without UPI ID, dynamic QR with am=<total> after setup", async ({ page }) => {
+ 287 |   await addProduct(page, "Tata Salt", "Tata Salt 1kg");
+ 288 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 289 |   await page.getByRole("button", { name: "UPI", exact: true }).click();
+ 290 |   await expect(page.getByText(/Add your UPI ID in Store Settings/)).toBeVisible();
+ 291 |   await page.keyboard.press("Escape");
+ 292 | 
+ 293 |   // Configure UPI ID via Store Settings.
+ 294 |   await page.getByRole("button", { name: "Account" }).click();
+ 295 |   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
+ 296 |   await page.getByLabel(/UPI ID/).fill("shop@okicici");
+ 297 |   await page.getByRole("button", { name: "Save settings" }).click();
+ 298 | 
+ 299 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 300 |   await page.getByRole("button", { name: "UPI", exact: true }).click();
+ 301 |   await expect(page.locator('[alt="UPI QR code"]')).toBeVisible();
+ 302 |   await expect(page.getByText(/upi:\/\/pay\?pa=shop%40okicici/)).toBeVisible();
+ 303 |   await expect(page.getByText(/am=28\.00/)).toBeVisible();
+ 304 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 305 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 306 |   await expect(page.getByText(new RegExp(`Invoice ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`))).toBeVisible();
+ 307 | });
+ 308 | 
+ 309 | test("WhatsApp PNG receipt: download + wa.me popup, New Bill resets", async ({ page }) => {
+ 310 |   await addProduct(page, "Tata Salt", "Tata Salt 1kg");
+ 311 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 312 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 313 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 314 | 
+ 315 |   const downloadPromise = page.waitForEvent("download");
+ 316 |   const popupPromise = page.waitForEvent("popup");
+ 317 |   await page.getByRole("button", { name: "Share on WhatsApp" }).click();
+ 318 |   const download = await downloadPromise;
+ 319 |   expect(download.suggestedFilename()).toBe(`receipt-${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1).replace(/\//g, "_")}.png`);
+ 320 |   const popup = await popupPromise;
+ 321 |   // wa.me redirects to api.whatsapp.com/send in the popup.
+ 322 |   expect(popup.url()).toMatch(/wa\.me|whatsapp\.com/);
+ 323 |   expect(decodeURIComponent(popup.url()).replace(/\+/g, " ")).toContain("Tata Salt 1kg");
+ 324 |   await expect(page.locator('[alt="Receipt PNG"]')).toBeVisible();
+ 325 | 
+ 326 |   await page.getByRole("button", { name: "New Bill" }).click();
+ 327 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toHaveCount(0);
+ 328 | });
+ 329 | 
+ 330 | test("batch QR scan via bill search adds the batch product", async ({ page }) => {
+ 331 |   await page.getByLabel(/Search products/).fill("SKU-002-B01");
+ 332 |   await page.getByRole("button", { name: "Scan barcode" }).click();
+ 333 |   await expect(page.getByText(/1 pcs • ₹28\.00/)).toBeVisible();
+ 334 | });
+ 335 | 
+ 336 | test("stock: product photo upload via canvas, details shows batches + QR label", async ({ page }) => {
+ 337 |   await page.goto("/inventory");
+ 338 |   await page.getByRole("button", { name: "Add product" }).click();
+ 339 |   const png = Buffer.from(
+ 340 |     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+ 341 |     "base64",
+ 342 |   );
+ 343 |   await page.locator('input[type="file"]').first().setInputFiles({
+ 344 |     name: "photo.png", mimeType: "image/png", buffer: png,
+ 345 |   });
+ 346 |   await expect(page.locator('[alt="Product photo preview"]')).toBeVisible();
+ 347 |   await page.getByLabel(/Product name/).fill("Photo Widget");
+ 348 |   await page.getByLabel(/Selling price/).fill("10");
+ 349 |   await page.getByLabel(/MRP/).fill("12");
+ 350 |   await page.getByLabel(/Cost/).fill("6");
+ 351 |   await page.getByLabel(/Stock qty/).fill("5");
+ 352 |   await page.getByLabel(/Low threshold/).fill("1");
+ 353 |   await page.getByRole("button", { name: "Save product" }).click();
+ 354 |   await expect(page.getByText(/Photo Widget/).first()).toBeVisible();
+ 355 | 
+ 356 |   await page.getByRole("button", { name: "Details Photo Widget" }).click();
+ 357 |   await expect(page.locator('[alt="Photo Widget photo"]')).toBeVisible();
+ 358 |   await expect(page.getByText(/PW-0026-B01|0026-B01/).first()).toBeVisible();
+ 359 |   await page.getByRole("button", { name: /^QR Label/ }).click();
+ 360 |   await expect(page.locator('[alt^="QR code for"]')).toBeVisible();
+ 361 |   await page.getByRole("button", { name: /Batch QR/ }).first().click();
+ 362 |   await expect(page.getByText(/-B01$/).first()).toBeVisible();
+ 363 | });
+ 364 | 
+ 365 | test("stock: bulk JSON import with live validation and atomic row errors", async ({ page }) => {
+ 366 |   await page.goto("/inventory");
+ 367 |   await page.getByRole("button", { name: "Import JSON" }).click();
+ 368 |   await expect(page.getByRole("heading", { name: "Import JSON" })).toBeVisible();
+ 369 |   await page.getByRole("button", { name: "Copy AI Prompt" }).click();
+ 370 |   const payload = JSON.stringify([
+ 371 |     {
+ 372 |       name: "Imported Atta 5kg", sellingPriceRupees: 240, costPriceRupees: 200,
+ 373 |       stockQty: 20, unit: "pcs", gstRatePercent: 0, barcode: "IMP-UI-001",
+ 374 |     },
+ 375 |     {
+ 376 |       name: "", sellingPriceRupees: -5, costPriceRupees: 10,
+ 377 |       stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: null,
+ 378 |     },
+ 379 |   ]);
+ 380 |   await page.getByLabel(/Products JSON/).fill(payload);
+ 381 |   await expect(page.getByText("Valid").first()).toBeVisible();
+ 382 |   await expect(page.getByText(/name is required/)).toBeVisible();
+ 383 |   await page.getByRole("button", { name: "Import 1 Valid Items" }).click();
+ 384 |   await expect(page.getByText(/Imported 1 Valid Items, 1 row errors/).first()).toBeVisible();
+ 385 |   await page.keyboard.press("Escape");
+ 386 |   await page.getByLabel(/Search inventory/).fill("Imported Atta");
+ 387 |   await expect(page.getByText(/Imported Atta 5kg/).first()).toBeVisible();
+ 388 | });
 ```
 
 ## apps/pos/tests/b031.spec.ts
@@ -12270,287 +12301,296 @@ Added regular file .agent/plan/b-10-audit-packet.md:
    2 | import { MockPosApi } from "../src/services/posApi";
    3 | import { parseImportInput } from "../src/utils/importParser";
    4 | 
-   5 | function freshApi() {
-   6 |   const map = new Map<string, string>();
-   7 |   const fake = {
-   8 |     getItem: (k: string) => map.get(k) ?? null,
-   9 |     setItem: (k: string, v: string) => { map.set(k, v); },
-  10 |     removeItem: (k: string) => { map.delete(k); },
-  11 |     clear: () => { map.clear(); },
-  12 |   };
-  13 |   (globalThis as Record<string, unknown>).localStorage = fake;
-  14 |   return new MockPosApi();
-  15 | }
-  16 | 
-  17 | // ---------- import parser (unit) ----------
-  18 | 
-  19 | test("parseImportInput: fences, prose, trailing commas, string numbers", () => {
-  20 |   const fenced = "Here is your stock:\n```json\n[{\"name\":\"Tata Salt 1kg\",\"sellingPriceRupees\":\"28.50\",\"costPriceRupees\":24,\"stockQty\":\"10\",\"unit\":\"pcs\",\"gstRatePercent\":0,\"barcode\":\"\"},]\n```";
-  21 |   const res = parseImportInput(fenced);
-  22 |   expect(res.ok).toBe(true);
-  23 |   if (!res.ok) return;
-  24 |   expect(res.preview.validCount).toBe(1);
-  25 |   expect(res.preview.errorCount).toBe(0);
-  26 |   expect(res.preview.rows[0].product?.sellingPriceRupees).toBe(28.5);
-  27 |   expect(res.preview.rows[0].product?.barcode).toBeNull();
-  28 | });
-  29 | 
-  30 | test("parseImportInput: empty price is NaN-invalid (CSV Milk,,10,5 and JSON price \"\")", () => {
-  31 |   const csv = parseImportInput("name,price,stock,gst\nMilk,,10,5");
-  32 |   expect(csv.ok).toBe(true);
-  33 |   if (csv.ok) {
-  34 |     expect(csv.preview.validCount).toBe(0);
-  35 |     expect(csv.preview.rows[0].error).toMatch(/sellingPriceRupees/);
-  36 |   }
-  37 |   const json = parseImportInput('[{"name":"Milk","sellingPriceRupees":"","costPriceRupees":10,"stockQty":5,"unit":"pcs","gstRatePercent":5,"barcode":null}]');
-  38 |   expect(json.ok).toBe(true);
-  39 |   if (json.ok) {
-  40 |     expect(json.preview.validCount).toBe(0);
-  41 |     expect(json.preview.rows[0].error).toMatch(/sellingPriceRupees/);
-  42 |   }
-  43 | });
-  44 | 
-  45 | test("parseImportInput: >1000 rows and >500k chars rejected as invalid_amount", () => {
-  46 |   const many = JSON.stringify(Array.from({ length: 1001 }, (_, i) => ({
-  47 |     name: `Row ${i}`, sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1,
-  48 |     unit: "pcs", gstRatePercent: 0, barcode: null,
-  49 |   })));
-  50 |   const res = parseImportInput(many);
-  51 |   expect(res.ok).toBe(false);
-  52 |   if (!res.ok) {
-  53 |     expect(res.code).toBe("invalid_amount");
-  54 |     expect(res.message).toMatch(/1000 rows limit/);
-  55 |   }
-  56 |   const huge = parseImportInput("x".repeat(500_001));
-  57 |   expect(huge.ok).toBe(false);
-  58 |   if (!huge.ok) expect(huge.message).toMatch(/1000 rows limit/);
-  59 | });
-  60 | 
-  61 | test("parseImportInput: CSV fallback + empty/unparseable are invalid_amount", () => {
-  62 |   const csv = parseImportInput("name,price,stock,gst\nRice 5kg,649,25,0\nBad,10,1,7");
-  63 |   expect(csv.ok).toBe(true);
-  64 |   if (csv.ok) {
-  65 |     expect(csv.preview.validCount).toBe(1);
-  66 |     expect(csv.preview.errorCount).toBe(1);
-  67 |     expect(csv.preview.rows[1].error).toMatch(/gstRatePercent/);
-  68 |   }
-  69 |   const empty = parseImportInput("   ");
-  70 |   expect(empty.ok).toBe(false);
-  71 |   if (!empty.ok) expect(empty.code).toBe("invalid_amount");
-  72 |   const junk = parseImportInput("not json at all");
-  73 |   expect(junk.ok).toBe(false);
-  74 |   if (!junk.ok) expect(junk.code).toBe("invalid_amount");
-  75 | });
-  76 | 
-  77 | test("MockPosApi: barcode normalization + duplicate barcodes + roundOff bound", async () => {
-  78 |   const api = freshApi();
-  79 |   const created = await api.addProduct({
-  80 |     name: "Barcode Item", sku: "BC-1", unit: "pcs", unitPricePaise: 1000, mrpPaise: 1000,
-  81 |     gstRateBps: 0, stockQty: 10, lowThreshold: 0, costPaise: 500, imagePath: null,
-  82 |     barcode: "  " as unknown as string,
-  83 |   });
-  84 |   expect(created.ok).toBe(true);
-  85 |   if (created.ok) expect(created.value.barcode).toBeNull();
-  86 | 
-  87 |   const imp = await api.bulkImportProducts([
-  88 |     { name: "Dup A", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: "DUP-X" },
-  89 |     { name: "Dup B", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: "DUP-X" },
-  90 |     { name: "Empty BC", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: "" as unknown as null },
-  91 |   ]);
-  92 |   expect(imp.ok).toBe(true);
-  93 |   if (imp.ok) {
-  94 |     expect(imp.value.imported).toBe(3);
-  95 |     expect(imp.value.errors).toHaveLength(0);
-  96 |   }
-  97 | 
-  98 |   expect((await api.addToCart(created.ok ? created.value.id : "", 1)).ok).toBe(true);
-  99 |   const bad = await api.checkout({ paymentMode: "cash", roundOffPaise: 100 });
- 100 |   expect(bad.ok).toBe(false);
- 101 |   if (!bad.ok) expect(bad.error.code).toBe("invalid_amount");
- 102 |   const good = await api.checkout({ paymentMode: "cash", roundOffPaise: 50 });
- 103 |   expect(good.ok).toBe(true);
- 104 |   if (good.ok) expect(good.value.totalPaise).toBe(1050);
- 105 | });
+   5 | function seedValidLicense(map: Map<string, string>) {
+   6 |   new MockPosApi();
+   7 |   const st = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as Record<string, unknown>;
+   8 |   st.licenseKey = mockLicenseKey();
+   9 |   delete st.lease;
+  10 |   map.set("hal-khata-pos-v1", JSON.stringify(st));
+  11 | }
+  12 | 
+  13 | function freshApi() {
+  14 |   const map = new Map<string, string>();
+  15 |   const fake = {
+  16 |     getItem: (k: string) => map.get(k) ?? null,
+  17 |     setItem: (k: string, v: string) => { map.set(k, v); },
+  18 |     removeItem: (k: string) => { map.delete(k); },
+  19 |     clear: () => { map.clear(); },
+  20 |   };
+  21 |   (globalThis as Record<string, unknown>).localStorage = fake;
+  22 |   seedValidLicense(map);
+  23 |   return new MockPosApi();
+  24 | }
+  25 | 
+  26 | // ---------- import parser (unit) ----------
+  27 | 
+  28 | test("parseImportInput: fences, prose, trailing commas, string numbers", () => {
+  29 |   const fenced = "Here is your stock:\n```json\n[{\"name\":\"Tata Salt 1kg\",\"sellingPriceRupees\":\"28.50\",\"costPriceRupees\":24,\"stockQty\":\"10\",\"unit\":\"pcs\",\"gstRatePercent\":0,\"barcode\":\"\"},]\n```";
+  30 |   const res = parseImportInput(fenced);
+  31 |   expect(res.ok).toBe(true);
+  32 |   if (!res.ok) return;
+  33 |   expect(res.preview.validCount).toBe(1);
+  34 |   expect(res.preview.errorCount).toBe(0);
+  35 |   expect(res.preview.rows[0].product?.sellingPriceRupees).toBe(28.5);
+  36 |   expect(res.preview.rows[0].product?.barcode).toBeNull();
+  37 | });
+  38 | 
+  39 | test("parseImportInput: empty price is NaN-invalid (CSV Milk,,10,5 and JSON price \"\")", () => {
+  40 |   const csv = parseImportInput("name,price,stock,gst\nMilk,,10,5");
+  41 |   expect(csv.ok).toBe(true);
+  42 |   if (csv.ok) {
+  43 |     expect(csv.preview.validCount).toBe(0);
+  44 |     expect(csv.preview.rows[0].error).toMatch(/sellingPriceRupees/);
+  45 |   }
+  46 |   const json = parseImportInput('[{"name":"Milk","sellingPriceRupees":"","costPriceRupees":10,"stockQty":5,"unit":"pcs","gstRatePercent":5,"barcode":null}]');
+  47 |   expect(json.ok).toBe(true);
+  48 |   if (json.ok) {
+  49 |     expect(json.preview.validCount).toBe(0);
+  50 |     expect(json.preview.rows[0].error).toMatch(/sellingPriceRupees/);
+  51 |   }
+  52 | });
+  53 | 
+  54 | test("parseImportInput: >1000 rows and >500k chars rejected as invalid_amount", () => {
+  55 |   const many = JSON.stringify(Array.from({ length: 1001 }, (_, i) => ({
+  56 |     name: `Row ${i}`, sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1,
+  57 |     unit: "pcs", gstRatePercent: 0, barcode: null,
+  58 |   })));
+  59 |   const res = parseImportInput(many);
+  60 |   expect(res.ok).toBe(false);
+  61 |   if (!res.ok) {
+  62 |     expect(res.code).toBe("invalid_amount");
+  63 |     expect(res.message).toMatch(/1000 rows limit/);
+  64 |   }
+  65 |   const huge = parseImportInput("x".repeat(500_001));
+  66 |   expect(huge.ok).toBe(false);
+  67 |   if (!huge.ok) expect(huge.message).toMatch(/1000 rows limit/);
+  68 | });
+  69 | 
+  70 | test("parseImportInput: CSV fallback + empty/unparseable are invalid_amount", () => {
+  71 |   const csv = parseImportInput("name,price,stock,gst\nRice 5kg,649,25,0\nBad,10,1,7");
+  72 |   expect(csv.ok).toBe(true);
+  73 |   if (csv.ok) {
+  74 |     expect(csv.preview.validCount).toBe(1);
+  75 |     expect(csv.preview.errorCount).toBe(1);
+  76 |     expect(csv.preview.rows[1].error).toMatch(/gstRatePercent/);
+  77 |   }
+  78 |   const empty = parseImportInput("   ");
+  79 |   expect(empty.ok).toBe(false);
+  80 |   if (!empty.ok) expect(empty.code).toBe("invalid_amount");
+  81 |   const junk = parseImportInput("not json at all");
+  82 |   expect(junk.ok).toBe(false);
+  83 |   if (!junk.ok) expect(junk.code).toBe("invalid_amount");
+  84 | });
+  85 | 
+  86 | test("MockPosApi: barcode normalization + duplicate barcodes + roundOff bound", async () => {
+  87 |   const api = freshApi();
+  88 |   const created = await api.addProduct({
+  89 |     name: "Barcode Item", sku: "BC-1", unit: "pcs", unitPricePaise: 1000, mrpPaise: 1000,
+  90 |     gstRateBps: 0, stockQty: 10, lowThreshold: 0, costPaise: 500, imagePath: null,
+  91 |     barcode: "  " as unknown as string,
+  92 |   });
+  93 |   expect(created.ok).toBe(true);
+  94 |   if (created.ok) expect(created.value.barcode).toBeNull();
+  95 | 
+  96 |   const imp = await api.bulkImportProducts([
+  97 |     { name: "Dup A", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: "DUP-X" },
+  98 |     { name: "Dup B", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: "DUP-X" },
+  99 |     { name: "Empty BC", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: "" as unknown as null },
+ 100 |   ]);
+ 101 |   expect(imp.ok).toBe(true);
+ 102 |   if (imp.ok) {
+ 103 |     expect(imp.value.imported).toBe(3);
+ 104 |     expect(imp.value.errors).toHaveLength(0);
+ 105 |   }
  106 | 
- 107 | // ---------- UI flows ----------
- 108 | 
- 109 | function mockB64Url(input: string | Uint8Array): string {
- 110 |   const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
- 111 |   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
- 112 | }
- 113 | function mockLicenseKey(): string {
- 114 |   const now = Date.now();
- 115 |   const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
- 116 |   const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
- 117 |   const sig = new Uint8Array(64).fill(7);
- 118 |   return `${mockB64Url(json)}.${mockB64Url(sig)}`;
- 119 | }
- 120 | async function seedMockLicense(page: Page) {
- 121 |   await page.evaluate((key: string) => {
- 122 |     const raw = localStorage.getItem("hal-khata-pos-v1");
- 123 |     const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
- 124 |     st.licenseKey = key;
- 125 |     delete st.lease;
- 126 |     localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
- 127 |   }, mockLicenseKey());
- 128 |   await page.reload();
- 129 | }
- 130 | 
- 131 | async function resetPage(page: Page) {
- 132 |   await page.goto("/");
- 133 |   await page.evaluate(() => localStorage.clear());
- 134 |   await page.reload();
- 135 |   await seedMockLicense(page);
- 136 |   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
- 137 |   await expect(page.getByLabel(/Search products/)).toBeVisible();
+ 107 |   expect((await api.addToCart(created.ok ? created.value.id : "", 1)).ok).toBe(true);
+ 108 |   const bad = await api.checkout({ paymentMode: "cash", roundOffPaise: 100 });
+ 109 |   expect(bad.ok).toBe(false);
+ 110 |   if (!bad.ok) expect(bad.error.code).toBe("invalid_amount");
+ 111 |   const good = await api.checkout({ paymentMode: "cash", roundOffPaise: 50 });
+ 112 |   expect(good.ok).toBe(true);
+ 113 |   if (good.ok) expect(good.value.totalPaise).toBe(1050);
+ 114 | });
+ 115 | 
+ 116 | // ---------- UI flows ----------
+ 117 | 
+ 118 | function mockB64Url(input: string | Uint8Array): string {
+ 119 |   const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+ 120 |   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+ 121 | }
+ 122 | function mockLicenseKey(): string {
+ 123 |   const now = Date.now();
+ 124 |   const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+ 125 |   const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+ 126 |   const sig = new Uint8Array(64).fill(7);
+ 127 |   return `${mockB64Url(json)}.${mockB64Url(sig)}`;
+ 128 | }
+ 129 | async function seedMockLicense(page: Page) {
+ 130 |   await page.evaluate((key: string) => {
+ 131 |     const raw = localStorage.getItem("hal-khata-pos-v1");
+ 132 |     const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+ 133 |     st.licenseKey = key;
+ 134 |     delete st.lease;
+ 135 |     localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
+ 136 |   }, mockLicenseKey());
+ 137 |   await page.reload();
  138 | }
  139 | 
- 140 | test.beforeEach(async ({ page }) => {
- 141 |   await resetPage(page);
- 142 | });
- 143 | 
- 144 | test("autocomplete: no Results heading, max 4 rows, footer, Escape dismisses", async ({ page }) => {
- 145 |   await page.getByLabel(/Search products/).fill("a");
- 146 |   await expect(page.getByRole("heading", { name: "Results" })).toHaveCount(0);
- 147 |   const rows = page.getByTestId("autocomplete-row");
- 148 |   await expect(rows.first()).toBeVisible();
- 149 |   expect(await rows.count()).toBeLessThanOrEqual(4);
- 150 |   await expect(page.getByText(/Showing top \d+ of \d+ — type to narrow/)).toBeVisible();
- 151 |   await page.keyboard.press("Escape");
- 152 |   await expect(rows.first()).toBeHidden();
- 153 | });
- 154 | 
- 155 | test("autocomplete add is 1-tap and clears search for the next item", async ({ page }) => {
- 156 |   await page.getByLabel(/Search products/).fill("Tata Salt");
- 157 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
- 158 |   await expect(page.getByText(/1 pcs • ₹28\.00/)).toBeVisible();
- 159 |   await expect(page.getByLabel(/Search products/)).toHaveValue("");
- 160 | });
- 161 | 
- 162 | test("roundOff: paise input 50 accepted signed, 100/0.5 rejected", async ({ page }) => {
- 163 |   await page.getByLabel(/Search products/).fill("Tata Salt");
- 164 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
- 165 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 166 |   await page.getByRole("radio", { name: "Off / Manual" }).click();
- 167 |   await expect(page.getByLabel(/Round-off \(paise\)/)).toBeVisible();
- 168 |   await page.getByLabel(/Round-off \(paise\)/).fill("100");
- 169 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 170 |   await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
- 171 |   await page.getByLabel(/Round-off \(paise\)/).fill("0.5");
- 172 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 173 |   await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
- 174 |   await page.getByLabel(/Round-off \(paise\)/).fill("50");
- 175 |   await expect(page.getByText(/Round-off ₹0\.50/)).toBeVisible();
- 176 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 177 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 178 |   await expect(page.getByText(/Round-off\s+₹0\.50/).first()).toBeVisible();
- 179 |   await expect(page.getByText(/Total\s+₹28\.50/).first()).toBeVisible();
- 180 | });
- 181 | 
- 182 | test("negative round-off -50 paise shows signed Round-off -₹0.50 in sheet and receipt", async ({ page }) => {
- 183 |   await page.getByLabel(/Search products/).fill("Tata Salt");
- 184 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
- 185 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 186 |   await page.getByRole("radio", { name: "Off / Manual" }).click();
- 187 |   await page.getByLabel(/Round-off \(paise\)/).fill("-50");
- 188 |   await expect(page.getByText(/Round-off -₹0\.50/)).toBeVisible();
- 189 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 190 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 191 |   await expect(page.getByText(/Round-off\s+-₹0\.50/).first()).toBeVisible();
- 192 |   await expect(page.getByText(/Total\s+₹27\.50/).first()).toBeVisible();
- 193 | });
- 194 | 
- 195 | test("backend row errors remap via validEntries[e.index]?.index and counts add (never hidden by 0)", () => {
- 196 |   // Client preview: rows 0,1 invalid; row 2 valid. validEntries = [row 2].
- 197 |   const parsed = parseImportInput(JSON.stringify([
- 198 |     { name: "", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: null },
- 199 |     { name: "Bad GST", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 7, barcode: null },
- 200 |     { name: "Good Row", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: null },
- 201 |   ]));
- 202 |   expect(parsed.ok).toBe(true);
- 203 |   if (!parsed.ok) return;
- 204 |   const importPreview = parsed.preview;
- 205 |   const validEntries = importPreview.rows.filter((r) => r.valid && r.product);
- 206 |   expect(validEntries).toHaveLength(1);
- 207 |   expect(validEntries[0].index).toBe(2);
- 208 | 
- 209 |   // Simulate a backend rejection of the first (only) submitted valid row:
- 210 |   // backend error index 0 is validEntries-relative and must map back to
- 211 |   // original preview row 2 via validEntries[e.index]?.index.
- 212 |   const backendErrors = [{ index: 0, valid: false, product: null, error: "duplicate sku" }];
- 213 |   const mappedRowIndex = validEntries[backendErrors[0].index]?.index;
- 214 |   expect(mappedRowIndex).toBe(2);
- 215 | 
- 216 |   // Total error count adds backend errors instead of hiding them behind a
- 217 |   // preview errorCount of 0: (preview.errorCount ?? 0) + errors.length.
- 218 |   expect((importPreview.errorCount ?? 0) + backendErrors.length).toBe(3);
- 219 |   const zeroPreview = { errorCount: 0 } as { errorCount?: number };
- 220 |   expect((zeroPreview.errorCount ?? 0) + backendErrors.length).toBe(1);
- 221 |   expect((undefined ?? 0) + backendErrors.length).toBe(1);
- 222 | });
- 223 | 
- 224 | test("checkout success auto-scrolls and focuses receipt heading", async ({ page }) => {
- 225 |   await page.getByLabel(/Search products/).fill("Tata Salt");
- 226 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
- 227 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 228 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 229 |   await expect(page.locator("#receipt-heading")).toBeVisible();
- 230 |   expect(await page.locator("#receipt-heading").getAttribute("tabindex")).toBe("-1");
- 231 |   await expect(page.locator("#receipt-heading")).toBeFocused();
- 232 | });
- 233 | 
- 234 | test("import result resets when import text is edited after a successful import", async ({ page }) => {
- 235 |   await page.goto("/inventory");
- 236 |   await page.getByRole("button", { name: "Import JSON" }).click();
- 237 |   const payload = JSON.stringify([{
- 238 |     name: "Reset Check Atta", sellingPriceRupees: 100, costPriceRupees: 80,
- 239 |     stockQty: 5, unit: "pcs", gstRatePercent: 0, barcode: "RESET-001",
- 240 |   }]);
- 241 |   await page.getByLabel(/Products JSON/).fill(payload);
- 242 |   await page.getByRole("button", { name: "Import 1 Valid Items" }).click();
- 243 |   await expect(page.getByText(/Imported 1 Valid Items, 0 row errors/).first()).toBeVisible();
- 244 |   // Editing the input clears the stale importResult banner.
- 245 |   await page.getByLabel(/Products JSON/).fill(payload.replace("Reset Check Atta", "Reset Check Atta 2"));
- 246 |   await expect(page.getByText(/Imported 1 Valid Items, 0 row errors/)).toHaveCount(0);
- 247 | });
- 248 | 
- 249 | test("Cancel buttons on Add Product and Bulk Import sheets", async ({ page }) => {
- 250 |   await page.goto("/inventory");
- 251 |   await page.getByRole("button", { name: "Add product" }).click();
- 252 |   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
- 253 |   await page.getByRole("button", { name: "Cancel", exact: true }).click();
- 254 |   await expect(page.getByRole("button", { name: "Save product" })).toBeHidden();
- 255 | 
- 256 |   await page.getByRole("button", { name: "Import JSON" }).click();
- 257 |   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
- 258 |   await page.getByRole("button", { name: "Cancel", exact: true }).click();
- 259 |   await expect(page.getByRole("button", { name: /^Import \d+ Valid Items/ })).toBeHidden();
- 260 | });
- 261 | 
- 262 | test("bottom nav: 4 tabs equal flex widths, labels never truncated", async ({ page }) => {
- 263 |   const labels = ["Bill", "Stock", "Khata", "Acc"];
- 264 |   const boxes = [];
- 265 |   for (const label of labels) {
- 266 |     const btn = page.getByRole("button", { name: label, exact: true });
- 267 |     await expect(btn).toBeVisible();
- 268 |     const box = await btn.boundingBox();
- 269 |     expect(box, `${label} box`).not.toBeNull();
- 270 |     boxes.push(box!);
- 271 |     expect(box!.height).toBeGreaterThanOrEqual(44);
- 272 |   }
- 273 |   const widths = boxes.map((b) => b.width);
- 274 |   expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(2);
- 275 | 
- 276 |   // Still equal (and untruncated) at 360px wide.
- 277 |   await page.setViewportSize({ width: 360, height: 740 });
- 278 |   const widths360 = [];
- 279 |   for (const label of labels) {
- 280 |     const box = await page.getByRole("button", { name: label, exact: true }).boundingBox();
- 281 |     expect(box, `${label} box @360`).not.toBeNull();
- 282 |     widths360.push(box!.width);
- 283 |   }
- 284 |   expect(Math.max(...widths360) - Math.min(...widths360)).toBeLessThanOrEqual(2);
- 285 | });
+ 140 | async function resetPage(page: Page) {
+ 141 |   await page.goto("/");
+ 142 |   await page.evaluate(() => localStorage.clear());
+ 143 |   await page.reload();
+ 144 |   await seedMockLicense(page);
+ 145 |   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
+ 146 |   await expect(page.getByLabel(/Search products/)).toBeVisible();
+ 147 | }
+ 148 | 
+ 149 | test.beforeEach(async ({ page }) => {
+ 150 |   await resetPage(page);
+ 151 | });
+ 152 | 
+ 153 | test("autocomplete: no Results heading, max 4 rows, footer, Escape dismisses", async ({ page }) => {
+ 154 |   await page.getByLabel(/Search products/).fill("a");
+ 155 |   await expect(page.getByRole("heading", { name: "Results" })).toHaveCount(0);
+ 156 |   const rows = page.getByTestId("autocomplete-row");
+ 157 |   await expect(rows.first()).toBeVisible();
+ 158 |   expect(await rows.count()).toBeLessThanOrEqual(4);
+ 159 |   await expect(page.getByText(/Showing top \d+ of \d+ — type to narrow/)).toBeVisible();
+ 160 |   await page.keyboard.press("Escape");
+ 161 |   await expect(rows.first()).toBeHidden();
+ 162 | });
+ 163 | 
+ 164 | test("autocomplete add is 1-tap and clears search for the next item", async ({ page }) => {
+ 165 |   await page.getByLabel(/Search products/).fill("Tata Salt");
+ 166 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
+ 167 |   await expect(page.getByText(/1 pcs • ₹28\.00/)).toBeVisible();
+ 168 |   await expect(page.getByLabel(/Search products/)).toHaveValue("");
+ 169 | });
+ 170 | 
+ 171 | test("roundOff: paise input 50 accepted signed, 100/0.5 rejected", async ({ page }) => {
+ 172 |   await page.getByLabel(/Search products/).fill("Tata Salt");
+ 173 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
+ 174 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 175 |   await page.getByRole("radio", { name: "Off / Manual" }).click();
+ 176 |   await expect(page.getByLabel(/Round-off \(paise\)/)).toBeVisible();
+ 177 |   await page.getByLabel(/Round-off \(paise\)/).fill("100");
+ 178 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 179 |   await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
+ 180 |   await page.getByLabel(/Round-off \(paise\)/).fill("0.5");
+ 181 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 182 |   await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
+ 183 |   await page.getByLabel(/Round-off \(paise\)/).fill("50");
+ 184 |   await expect(page.getByText(/Round-off ₹0\.50/)).toBeVisible();
+ 185 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 186 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 187 |   await expect(page.getByText(/Round-off\s+₹0\.50/).first()).toBeVisible();
+ 188 |   await expect(page.getByText(/Total\s+₹28\.50/).first()).toBeVisible();
+ 189 | });
+ 190 | 
+ 191 | test("negative round-off -50 paise shows signed Round-off -₹0.50 in sheet and receipt", async ({ page }) => {
+ 192 |   await page.getByLabel(/Search products/).fill("Tata Salt");
+ 193 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
+ 194 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 195 |   await page.getByRole("radio", { name: "Off / Manual" }).click();
+ 196 |   await page.getByLabel(/Round-off \(paise\)/).fill("-50");
+ 197 |   await expect(page.getByText(/Round-off -₹0\.50/)).toBeVisible();
+ 198 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 199 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 200 |   await expect(page.getByText(/Round-off\s+-₹0\.50/).first()).toBeVisible();
+ 201 |   await expect(page.getByText(/Total\s+₹27\.50/).first()).toBeVisible();
+ 202 | });
+ 203 | 
+ 204 | test("backend row errors remap via validEntries[e.index]?.index and counts add (never hidden by 0)", () => {
+ 205 |   // Client preview: rows 0,1 invalid; row 2 valid. validEntries = [row 2].
+ 206 |   const parsed = parseImportInput(JSON.stringify([
+ 207 |     { name: "", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: null },
+ 208 |     { name: "Bad GST", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 7, barcode: null },
+ 209 |     { name: "Good Row", sellingPriceRupees: 10, costPriceRupees: 5, stockQty: 1, unit: "pcs", gstRatePercent: 0, barcode: null },
+ 210 |   ]));
+ 211 |   expect(parsed.ok).toBe(true);
+ 212 |   if (!parsed.ok) return;
+ 213 |   const importPreview = parsed.preview;
+ 214 |   const validEntries = importPreview.rows.filter((r) => r.valid && r.product);
+ 215 |   expect(validEntries).toHaveLength(1);
+ 216 |   expect(validEntries[0].index).toBe(2);
+ 217 | 
+ 218 |   // Simulate a backend rejection of the first (only) submitted valid row:
+ 219 |   // backend error index 0 is validEntries-relative and must map back to
+ 220 |   // original preview row 2 via validEntries[e.index]?.index.
+ 221 |   const backendErrors = [{ index: 0, valid: false, product: null, error: "duplicate sku" }];
+ 222 |   const mappedRowIndex = validEntries[backendErrors[0].index]?.index;
+ 223 |   expect(mappedRowIndex).toBe(2);
+ 224 | 
+ 225 |   // Total error count adds backend errors instead of hiding them behind a
+ 226 |   // preview errorCount of 0: (preview.errorCount ?? 0) + errors.length.
+ 227 |   expect((importPreview.errorCount ?? 0) + backendErrors.length).toBe(3);
+ 228 |   const zeroPreview = { errorCount: 0 } as { errorCount?: number };
+ 229 |   expect((zeroPreview.errorCount ?? 0) + backendErrors.length).toBe(1);
+ 230 |   expect((undefined ?? 0) + backendErrors.length).toBe(1);
+ 231 | });
+ 232 | 
+ 233 | test("checkout success auto-scrolls and focuses receipt heading", async ({ page }) => {
+ 234 |   await page.getByLabel(/Search products/).fill("Tata Salt");
+ 235 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
+ 236 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 237 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 238 |   await expect(page.locator("#receipt-heading")).toBeVisible();
+ 239 |   expect(await page.locator("#receipt-heading").getAttribute("tabindex")).toBe("-1");
+ 240 |   await expect(page.locator("#receipt-heading")).toBeFocused();
+ 241 | });
+ 242 | 
+ 243 | test("import result resets when import text is edited after a successful import", async ({ page }) => {
+ 244 |   await page.goto("/inventory");
+ 245 |   await page.getByRole("button", { name: "Import JSON" }).click();
+ 246 |   const payload = JSON.stringify([{
+ 247 |     name: "Reset Check Atta", sellingPriceRupees: 100, costPriceRupees: 80,
+ 248 |     stockQty: 5, unit: "pcs", gstRatePercent: 0, barcode: "RESET-001",
+ 249 |   }]);
+ 250 |   await page.getByLabel(/Products JSON/).fill(payload);
+ 251 |   await page.getByRole("button", { name: "Import 1 Valid Items" }).click();
+ 252 |   await expect(page.getByText(/Imported 1 Valid Items, 0 row errors/).first()).toBeVisible();
+ 253 |   // Editing the input clears the stale importResult banner.
+ 254 |   await page.getByLabel(/Products JSON/).fill(payload.replace("Reset Check Atta", "Reset Check Atta 2"));
+ 255 |   await expect(page.getByText(/Imported 1 Valid Items, 0 row errors/)).toHaveCount(0);
+ 256 | });
+ 257 | 
+ 258 | test("Cancel buttons on Add Product and Bulk Import sheets", async ({ page }) => {
+ 259 |   await page.goto("/inventory");
+ 260 |   await page.getByRole("button", { name: "Add product" }).click();
+ 261 |   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+ 262 |   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+ 263 |   await expect(page.getByRole("button", { name: "Save product" })).toBeHidden();
+ 264 | 
+ 265 |   await page.getByRole("button", { name: "Import JSON" }).click();
+ 266 |   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+ 267 |   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+ 268 |   await expect(page.getByRole("button", { name: /^Import \d+ Valid Items/ })).toBeHidden();
+ 269 | });
+ 270 | 
+ 271 | test("bottom nav: 4 tabs equal flex widths, labels never truncated", async ({ page }) => {
+ 272 |   const labels = ["Bill", "Stock", "Khata", "Acc"];
+ 273 |   const boxes = [];
+ 274 |   for (const label of labels) {
+ 275 |     const btn = page.getByRole("button", { name: label, exact: true });
+ 276 |     await expect(btn).toBeVisible();
+ 277 |     const box = await btn.boundingBox();
+ 278 |     expect(box, `${label} box`).not.toBeNull();
+ 279 |     boxes.push(box!);
+ 280 |     expect(box!.height).toBeGreaterThanOrEqual(44);
+ 281 |   }
+ 282 |   const widths = boxes.map((b) => b.width);
+ 283 |   expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(2);
+ 284 | 
+ 285 |   // Still equal (and untruncated) at 360px wide.
+ 286 |   await page.setViewportSize({ width: 360, height: 740 });
+ 287 |   const widths360 = [];
+ 288 |   for (const label of labels) {
+ 289 |     const box = await page.getByRole("button", { name: label, exact: true }).boundingBox();
+ 290 |     expect(box, `${label} box @360`).not.toBeNull();
+ 291 |     widths360.push(box!.width);
+ 292 |   }
+ 293 |   expect(Math.max(...widths360) - Math.min(...widths360)).toBeLessThanOrEqual(2);
+ 294 | });
 ````
 
 ## apps/pos/tests/b04.spec.ts
@@ -12806,296 +12846,305 @@ Added regular file .agent/plan/b-10-audit-packet.md:
    1 | import { test, expect, type Page } from "@playwright/test";
    2 | import { MockPosApi, fyScopeKeyFromUtcMs, formatInvoiceNo } from "../src/services/posApi";
    3 | 
-   4 | function freshApi() {
-   5 |   const map = new Map<string, string>();
-   6 |   const fake = {
-   7 |     getItem: (k: string) => map.get(k) ?? null,
-   8 |     setItem: (k: string, v: string) => { map.set(k, v); },
-   9 |     removeItem: (k: string) => { map.delete(k); },
-  10 |     clear: () => { map.clear(); },
-  11 |   };
-  12 |   (globalThis as Record<string, unknown>).localStorage = fake;
-  13 |   return new MockPosApi();
-  14 | }
-  15 | 
-  16 | async function priced(api: MockPosApi, price = 1050) {
-  17 |   const r = await api.addProduct({
-  18 |     name: "B05 Widget 100g", sku: "", unit: "pcs", unitPricePaise: price, mrpPaise: price,
-  19 |     gstRateBps: 0, stockQty: 100, lowThreshold: 1, costPaise: 500, imagePath: null, barcode: null,
-  20 |   });
-  21 |   if (!r.ok) throw new Error(r.error.message);
-  22 |   return r.value;
+   4 | function seedValidLicense(map: Map<string, string>) {
+   5 |   new MockPosApi();
+   6 |   const st = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as Record<string, unknown>;
+   7 |   st.licenseKey = mockLicenseKey();
+   8 |   delete st.lease;
+   9 |   map.set("hal-khata-pos-v1", JSON.stringify(st));
+  10 | }
+  11 | 
+  12 | function freshApi() {
+  13 |   const map = new Map<string, string>();
+  14 |   const fake = {
+  15 |     getItem: (k: string) => map.get(k) ?? null,
+  16 |     setItem: (k: string, v: string) => { map.set(k, v); },
+  17 |     removeItem: (k: string) => { map.delete(k); },
+  18 |     clear: () => { map.clear(); },
+  19 |   };
+  20 |   (globalThis as Record<string, unknown>).localStorage = fake;
+  21 |   seedValidLicense(map);
+  22 |   return new MockPosApi();
   23 | }
   24 | 
-  25 | test("b05 Mock: round-off modes customer/shop/off + settings persistence + invalid mode", async () => {
-  26 |   const api = freshApi();
-  27 |   const settings0 = await api.getStoreSettings();
-  28 |   expect(settings0.ok && settings0.value.roundOffMode).toBe("customer");
-  29 |   const p = await priced(api);
-  30 | 
-  31 |   await api.addToCart(p.id, 1);
-  32 |   const cust = await api.checkout({ paymentMode: "cash", roundOffMode: "customer" });
-  33 |   expect(cust.ok && cust.value.totalPaise).toBe(1000);
-  34 |   expect(cust.ok && cust.value.roundOffPaise).toBe(-50);
-  35 | 
-  36 |   await api.addToCart(p.id, 1);
-  37 |   const shop = await api.checkout({ paymentMode: "cash", roundOffMode: "shop" });
-  38 |   expect(shop.ok && shop.value.totalPaise).toBe(1100);
+  25 | async function priced(api: MockPosApi, price = 1050) {
+  26 |   const r = await api.addProduct({
+  27 |     name: "B05 Widget 100g", sku: "", unit: "pcs", unitPricePaise: price, mrpPaise: price,
+  28 |     gstRateBps: 0, stockQty: 100, lowThreshold: 1, costPaise: 500, imagePath: null, barcode: null,
+  29 |   });
+  30 |   if (!r.ok) throw new Error(r.error.message);
+  31 |   return r.value;
+  32 | }
+  33 | 
+  34 | test("b05 Mock: round-off modes customer/shop/off + settings persistence + invalid mode", async () => {
+  35 |   const api = freshApi();
+  36 |   const settings0 = await api.getStoreSettings();
+  37 |   expect(settings0.ok && settings0.value.roundOffMode).toBe("customer");
+  38 |   const p = await priced(api);
   39 | 
   40 |   await api.addToCart(p.id, 1);
-  41 |   const off = await api.checkout({ paymentMode: "cash", roundOffMode: "off", roundOffPaise: 20 });
-  42 |   expect(off.ok && off.value.totalPaise).toBe(1070);
-  43 | 
-  44 |   const upd = await api.updateStoreSettings({ roundOffMode: "shop" });
-  45 |   expect(upd.ok && upd.value.roundOffMode).toBe("shop");
-  46 |   await api.addToCart(p.id, 1);
-  47 |   const persisted = await api.checkout({ paymentMode: "cash" });
-  48 |   expect(persisted.ok && persisted.value.totalPaise).toBe(1100);
-  49 | 
-  50 |   const bad = await api.updateStoreSettings({ roundOffMode: "bogus" as never });
-  51 |   expect(bad.ok).toBe(false);
-  52 |   if (!bad.ok) expect(bad.error.code).toBe("invalid_amount");
-  53 | });
-  54 | 
-  55 | test("b05 Mock: backup/preview/restore, GST+Khata reports, insights summary, Google Drive", async () => {
-  56 |   const api = freshApi();
-  57 |   const p = await priced(api, 2800);
-  58 |   await api.addToCart(p.id, 1);
-  59 |   const inv = await api.checkout({ paymentMode: "cash", discountPaise: 300, roundOffMode: "off", roundOffPaise: 0 });
-  60 |   expect(inv.ok).toBe(true);
-  61 | 
-  62 |   const summary = await api.getInsightsSummary();
-  63 |   expect(summary.ok).toBe(true);
-  64 |   if (summary.ok) {
-  65 |     expect(summary.value.expected_revenue_paise).toBe(2800);
-  66 |     expect(summary.value.collected_revenue_paise).toBe(2500);
-  67 |     expect(summary.value.total_discount_paise).toBe(300);
-  68 |     expect(summary.value.net_margin_after_discount_paise).toBeGreaterThan(0);
-  69 |   }
+  41 |   const cust = await api.checkout({ paymentMode: "cash", roundOffMode: "customer" });
+  42 |   expect(cust.ok && cust.value.totalPaise).toBe(1000);
+  43 |   expect(cust.ok && cust.value.roundOffPaise).toBe(-50);
+  44 | 
+  45 |   await api.addToCart(p.id, 1);
+  46 |   const shop = await api.checkout({ paymentMode: "cash", roundOffMode: "shop" });
+  47 |   expect(shop.ok && shop.value.totalPaise).toBe(1100);
+  48 | 
+  49 |   await api.addToCart(p.id, 1);
+  50 |   const off = await api.checkout({ paymentMode: "cash", roundOffMode: "off", roundOffPaise: 20 });
+  51 |   expect(off.ok && off.value.totalPaise).toBe(1070);
+  52 | 
+  53 |   const upd = await api.updateStoreSettings({ roundOffMode: "shop" });
+  54 |   expect(upd.ok && upd.value.roundOffMode).toBe("shop");
+  55 |   await api.addToCart(p.id, 1);
+  56 |   const persisted = await api.checkout({ paymentMode: "cash" });
+  57 |   expect(persisted.ok && persisted.value.totalPaise).toBe(1100);
+  58 | 
+  59 |   const bad = await api.updateStoreSettings({ roundOffMode: "bogus" as never });
+  60 |   expect(bad.ok).toBe(false);
+  61 |   if (!bad.ok) expect(bad.error.code).toBe("invalid_amount");
+  62 | });
+  63 | 
+  64 | test("b05 Mock: backup/preview/restore, GST+Khata reports, insights summary, Google Drive", async () => {
+  65 |   const api = freshApi();
+  66 |   const p = await priced(api, 2800);
+  67 |   await api.addToCart(p.id, 1);
+  68 |   const inv = await api.checkout({ paymentMode: "cash", discountPaise: 300, roundOffMode: "off", roundOffPaise: 0 });
+  69 |   expect(inv.ok).toBe(true);
   70 | 
-  71 |   const backup = await api.exportBackupFile();
-  72 |   expect(backup.ok).toBe(true);
-  73 |   if (!backup.ok) return;
-  74 |   expect(backup.value.fileName).toContain("hal-khata-backup-");
-  75 |   expect(backup.value.sha256.length).toBeGreaterThan(0);
-  76 |   const preview = await api.previewBackupFile(backup.value.path);
-  77 |   expect(preview.ok && preview.value.valid && preview.value.invoice_count).toBe(1);
-  78 |   const badPreview = await api.previewBackupFile("/nope/corrupt.halkhata.gz");
-  79 |   expect(badPreview.ok).toBe(false);
-  80 |   await priced(api, 9900);
-  81 |   const restored = await api.restoreBackupFile(backup.value.path);
-  82 |   expect(restored.ok && restored.value.restored).toBe(true);
-  83 |   const products = await api.listProducts();
-  84 |   expect(products.ok && products.value.some((x) => x.unitPricePaise === 9900)).toBe(false);
-  85 | 
-  86 |   const badMonth = await api.exportGstReportCsv("2026-13");
-  87 |   expect(badMonth.ok).toBe(false);
-  88 |   const ym = new Date().toISOString().slice(0, 7);
-  89 |   const gst = await api.exportGstReportCsv(ym);
-  90 |   expect(gst.ok && gst.value.record_count).toBe(1);
-  91 |   const ghost = await api.exportKhataStatementCsv("ghost-b05");
-  92 |   expect(ghost.ok).toBe(false);
-  93 |   if (!ghost.ok) expect(ghost.error.code).toBe("not_found");
-  94 |   const khata = await api.exportKhataStatementCsv();
-  95 |   expect(khata.ok && khata.value.mimeType).toBe("text/csv");
-  96 | 
-  97 |   const noClient = await api.googleDriveConnect("  ");
-  98 |   expect(noClient.ok).toBe(false);
-  99 |   if (!noClient.ok) {
- 100 |     expect(noClient.error.code).toBe("invalid_amount");
- 101 |     expect(noClient.error.message).toBe("Google Drive Client ID not configured");
- 102 |   }
- 103 |   const notConnected = await api.googleDriveBackupNow();
- 104 |   expect(notConnected.ok).toBe(false);
- 105 |   const connected = await api.googleDriveConnect("test-client-id");
- 106 |   expect(connected.ok && connected.value.connected).toBe(true);
- 107 |   const driveBackup = await api.googleDriveBackupNow();
- 108 |   expect(driveBackup.ok).toBe(true);
- 109 |   const list = await api.googleDriveListBackups();
- 110 |   expect(list.ok && list.value.length).toBe(1);
- 111 |   if (driveBackup.ok && list.ok) {
- 112 |     const restoredDrive = await api.googleDriveRestore(list.value[0].fileId);
- 113 |     expect(restoredDrive.ok && restoredDrive.value.restored).toBe(true);
- 114 |   }
- 115 |   const invoices = await api.listInvoices();
- 116 |   expect(invoices.ok && invoices.value.length).toBe(1);
- 117 | });
- 118 | 
- 119 | function mockB64Url(input: string | Uint8Array): string {
- 120 |   const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
- 121 |   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
- 122 | }
- 123 | function mockLicenseKey(): string {
- 124 |   const now = Date.now();
- 125 |   const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
- 126 |   const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
- 127 |   const sig = new Uint8Array(64).fill(7);
- 128 |   return `${mockB64Url(json)}.${mockB64Url(sig)}`;
- 129 | }
- 130 | async function seedMockLicense(page: Page) {
- 131 |   await page.evaluate((key: string) => {
- 132 |     const raw = localStorage.getItem("hal-khata-pos-v1");
- 133 |     const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
- 134 |     st.licenseKey = key;
- 135 |     delete st.lease;
- 136 |     localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
- 137 |   }, mockLicenseKey());
- 138 |   await page.reload();
- 139 | }
- 140 | 
- 141 | async function resetPage(page: Page) {
- 142 |   await page.goto("/");
- 143 |   await page.evaluate(() => localStorage.clear());
- 144 |   await page.reload();
- 145 |   await seedMockLicense(page);
- 146 |   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
- 147 | }
- 148 | test.beforeEach(async ({ page }) => { await resetPage(page); });
+  71 |   const summary = await api.getInsightsSummary();
+  72 |   expect(summary.ok).toBe(true);
+  73 |   if (summary.ok) {
+  74 |     expect(summary.value.expected_revenue_paise).toBe(2800);
+  75 |     expect(summary.value.collected_revenue_paise).toBe(2500);
+  76 |     expect(summary.value.total_discount_paise).toBe(300);
+  77 |     expect(summary.value.net_margin_after_discount_paise).toBeGreaterThan(0);
+  78 |   }
+  79 | 
+  80 |   const backup = await api.exportBackupFile();
+  81 |   expect(backup.ok).toBe(true);
+  82 |   if (!backup.ok) return;
+  83 |   expect(backup.value.fileName).toContain("hal-khata-backup-");
+  84 |   expect(backup.value.sha256.length).toBeGreaterThan(0);
+  85 |   const preview = await api.previewBackupFile(backup.value.path);
+  86 |   expect(preview.ok && preview.value.valid && preview.value.invoice_count).toBe(1);
+  87 |   const badPreview = await api.previewBackupFile("/nope/corrupt.halkhata.gz");
+  88 |   expect(badPreview.ok).toBe(false);
+  89 |   await priced(api, 9900);
+  90 |   const restored = await api.restoreBackupFile(backup.value.path);
+  91 |   expect(restored.ok && restored.value.restored).toBe(true);
+  92 |   const products = await api.listProducts();
+  93 |   expect(products.ok && products.value.some((x) => x.unitPricePaise === 9900)).toBe(false);
+  94 | 
+  95 |   const badMonth = await api.exportGstReportCsv("2026-13");
+  96 |   expect(badMonth.ok).toBe(false);
+  97 |   const ym = new Date().toISOString().slice(0, 7);
+  98 |   const gst = await api.exportGstReportCsv(ym);
+  99 |   expect(gst.ok && gst.value.record_count).toBe(1);
+ 100 |   const ghost = await api.exportKhataStatementCsv("ghost-b05");
+ 101 |   expect(ghost.ok).toBe(false);
+ 102 |   if (!ghost.ok) expect(ghost.error.code).toBe("not_found");
+ 103 |   const khata = await api.exportKhataStatementCsv();
+ 104 |   expect(khata.ok && khata.value.mimeType).toBe("text/csv");
+ 105 | 
+ 106 |   const noClient = await api.googleDriveConnect("  ");
+ 107 |   expect(noClient.ok).toBe(false);
+ 108 |   if (!noClient.ok) {
+ 109 |     expect(noClient.error.code).toBe("invalid_amount");
+ 110 |     expect(noClient.error.message).toBe("Google Drive Client ID not configured");
+ 111 |   }
+ 112 |   const notConnected = await api.googleDriveBackupNow();
+ 113 |   expect(notConnected.ok).toBe(false);
+ 114 |   const connected = await api.googleDriveConnect("test-client-id");
+ 115 |   expect(connected.ok && connected.value.connected).toBe(true);
+ 116 |   const driveBackup = await api.googleDriveBackupNow();
+ 117 |   expect(driveBackup.ok).toBe(true);
+ 118 |   const list = await api.googleDriveListBackups();
+ 119 |   expect(list.ok && list.value.length).toBe(1);
+ 120 |   if (driveBackup.ok && list.ok) {
+ 121 |     const restoredDrive = await api.googleDriveRestore(list.value[0].fileId);
+ 122 |     expect(restoredDrive.ok && restoredDrive.value.restored).toBe(true);
+ 123 |   }
+ 124 |   const invoices = await api.listInvoices();
+ 125 |   expect(invoices.ok && invoices.value.length).toBe(1);
+ 126 | });
+ 127 | 
+ 128 | function mockB64Url(input: string | Uint8Array): string {
+ 129 |   const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+ 130 |   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+ 131 | }
+ 132 | function mockLicenseKey(): string {
+ 133 |   const now = Date.now();
+ 134 |   const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+ 135 |   const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+ 136 |   const sig = new Uint8Array(64).fill(7);
+ 137 |   return `${mockB64Url(json)}.${mockB64Url(sig)}`;
+ 138 | }
+ 139 | async function seedMockLicense(page: Page) {
+ 140 |   await page.evaluate((key: string) => {
+ 141 |     const raw = localStorage.getItem("hal-khata-pos-v1");
+ 142 |     const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+ 143 |     st.licenseKey = key;
+ 144 |     delete st.lease;
+ 145 |     localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
+ 146 |   }, mockLicenseKey());
+ 147 |   await page.reload();
+ 148 | }
  149 | 
- 150 | test("b05 UI: History nav, checkout invoice in history, reprint feedback", async ({ page }) => {
- 151 |   await page.getByLabel(/Search products/).fill("Tata Salt");
- 152 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
- 153 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 154 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 155 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 156 |   await page.getByRole("button", { name: "History", exact: true }).click();
- 157 |   await expect(page.getByRole("heading", { name: "History", exact: true })).toBeVisible();
- 158 |   await page.getByRole("button", { name: "Open History page", exact: true }).click();
- 159 |   await expect(page.getByRole("heading", { name: "History", exact: true })).toBeVisible();
- 160 |   await expect(page.getByText(new RegExp(formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1))).first()).toBeVisible();
- 161 |   await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
- 162 |   await expect(page.getByText(/58mm Thermal Receipt/).first()).toBeVisible();
- 163 |   await page.getByRole("button", { name: new RegExp(`Reprint Receipt ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
- 164 |   await expect(page.getByText(/Printer not configured/).first()).toBeVisible();
- 165 | });
- 166 | 
- 167 | test("b05 UI: cart stock warning badge is non-blocking; fractional kg qty edit", async ({ page }) => {
- 168 |   // Amul Milk seeded stock 0 (ltr) -> badge, checkout still possible.
- 169 |   await page.getByLabel(/Search products/).fill("Amul Taaza");
- 170 |   await page.getByRole("button", { name: "Add Amul Taaza Milk 1ltr" }).click();
- 171 |   await expect(page.getByText("0 in stock")).toBeVisible();
- 172 |   await page.goto("/bill");
- 173 |   // Wheat Flour loose is kg seeded stock 2.
- 174 |   await page.getByLabel(/Search products/).fill("Wheat Flour");
- 175 |   await page.getByRole("button", { name: "Add Wheat Flour (loose)" }).click();
- 176 |   await expect(page.getByText(/1 kg •/).first()).toBeVisible();
- 177 |   await page.getByRole("button", { name: "Edit quantity of Wheat Flour (loose)" }).click();
- 178 |   await page.getByLabel(/Quantity/).fill("0.25");
- 179 |   await page.getByRole("button", { name: "Save quantity" }).click();
- 180 |   await expect(page.getByText(/0\.25 kg •/).first()).toBeVisible();
- 181 | });
- 182 | 
- 183 | test("b05 UI: Account flat rows, Drive connect, backup, reports, insights discount card", async ({ page }) => {
- 184 |   await page.getByRole("button", { name: "Account", exact: true }).click();
- 185 |   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
- 186 |   // b-10: flat rows + one default-closed accordion for Drive Sync + Offline Backup.
- 187 |   for (const row of ["Settings", "Insights", "CA Reports", "Dashboard", "Feedback", "Help"]) {
- 188 |     await expect(page.getByText(row, { exact: true }).first()).toBeVisible();
- 189 |   }
- 190 |   const acc = page.getByRole("button", { name: "Drive Sync & Offline Backup", exact: true });
- 191 |   await acc.click();
- 192 |   await expect(page.getByText("Google Drive Sync")).toBeVisible();
- 193 |   await expect(page.getByRole("heading", { name: "Offline Backup", exact: true })).toBeVisible();
- 194 |   await page.getByRole("button", { name: "Backup to Google Drive Now" }).click();
- 195 |   await expect(page.getByText(/Google Drive not connected/).first()).toBeVisible();
- 196 |   await page.getByLabel(/Google Client ID/).fill("test-client");
- 197 |   await page.getByRole("button", { name: "Connect Google Drive", exact: true }).click();
- 198 |   await expect(page.getByText(/Google Account:/)).toBeVisible();
- 199 |   await page.getByRole("button", { name: "Backup to Google Drive Now" }).click();
- 200 |   await expect(page.getByText(/Google Drive backup created/).first()).toBeVisible();
- 201 |   await page.getByRole("button", { name: "Export backup", exact: true }).click();
- 202 |   await expect(page.getByText(/Backup exported:/).first()).toBeVisible();
- 203 |   await page.getByRole("button", { name: "Restore backup", exact: true }).click();
- 204 |   await expect(page.getByText(/Backup restored/).first()).toBeVisible();
- 205 |   await page.getByRole("button", { name: "Open CA Reports", exact: true }).click();
- 206 |   await page.getByRole("button", { name: "Export GST Report" }).click();
- 207 |   await expect(page.getByText(/GST report exported:/).first()).toBeVisible();
- 208 |   await page.getByRole("button", { name: "View Insights", exact: true }).click();
- 209 |   await expect(page.getByRole("heading", { name: "Insights" }).first()).toBeVisible();
- 210 |   await expect(page.getByText(/Discount Impact/).first()).toBeVisible();
- 211 |   await expect(page.getByText(/Expected Revenue/).first()).toBeVisible();
- 212 |   await expect(page.getByText(/Net Margin After Discounts/).first()).toBeVisible();
- 213 | });
- 214 | 
- 215 | test("b05 UI: checkout round-off pill switches Customer-Favored default", async ({ page }) => {
- 216 |   await page.getByLabel(/Search products/).fill("Tata Salt");
- 217 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
- 218 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 219 |   await expect(page.getByRole("radio", { name: "Customer-Favored" })).toBeVisible();
- 220 |   await expect(page.getByRole("radio", { name: "Shop-Favored" })).toBeVisible();
- 221 |   await page.getByRole("radio", { name: "Off / Manual" }).click();
- 222 |   await expect(page.getByLabel(/Round-off \(paise\)/)).toBeVisible();
- 223 | });
- 224 | 
- 225 | test("b05 UI: History Share on WhatsApp copies invoice summary (mock fallback)", async ({ page }) => {
- 226 |   await page.evaluate(() => {
- 227 |     const w = window as unknown as { __copied?: string };
- 228 |     w.__copied = "";
- 229 |     Object.defineProperty(navigator, "clipboard", {
- 230 |       configurable: true,
- 231 |       value: { writeText: async (t: string) => { w.__copied = t; } },
- 232 |     });
- 233 |   });
- 234 |   await page.getByLabel(/Search products/).fill("Tata Salt");
- 235 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
- 236 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 237 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 238 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 239 |   await page.getByRole("button", { name: "History", exact: true }).click();
- 240 |   await page.getByRole("button", { name: "Open History page", exact: true }).click();
- 241 |   await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
- 242 |   await page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
- 243 |   await expect(page.getByText(/Invoice summary copied/).first()).toBeVisible();
- 244 |   const copied = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied ?? "");
- 245 |   expect(copied).toContain(formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1));
- 246 | });
- 247 | 
- 248 | test("b05 UI: Inventory header and Add/Import buttons not clipped at 360x800", async ({ page }) => {
- 249 |   await page.setViewportSize({ width: 360, height: 800 });
- 250 |   await page.goto("/inventory");
- 251 |   await expect(page.getByRole("heading", { name: "Inventory" })).toBeVisible();
- 252 |   const nav = page.getByRole("navigation", { name: "Main" });
- 253 |   const navBox = await nav.boundingBox();
- 254 |   expect(navBox).not.toBeNull();
- 255 |   for (const name of [/Add product/, /Import JSON/]) {
- 256 |     const btn = page.getByRole("button", { name }).first();
- 257 |     await expect(btn).toBeVisible();
- 258 |     const box = await btn.boundingBox();
- 259 |     expect(box).not.toBeNull();
- 260 |     expect(box!.y).toBeGreaterThanOrEqual(navBox!.y + navBox!.height - 1);
- 261 |     expect(box!.y + box!.height).toBeLessThanOrEqual(800);
- 262 |     expect(box!.x).toBeGreaterThanOrEqual(0);
- 263 |     expect(box!.x + box!.width).toBeLessThanOrEqual(360);
- 264 |   }
- 265 |   const headingBox = await page.getByRole("heading", { name: "Inventory" }).boundingBox();
- 266 |   expect(headingBox).not.toBeNull();
- 267 |   expect(headingBox!.y).toBeGreaterThanOrEqual(navBox!.y + navBox!.height - 1);
- 268 | });
- 269 | 
- 270 | test("b05 UI: Khata customer names not truncated at 360x800", async ({ page }) => {
- 271 |   await page.setViewportSize({ width: 360, height: 800 });
- 272 |   await page.goto("/customers");
- 273 |   await expect(page.getByRole("heading", { name: /Customers/ })).toBeVisible();
- 274 |   const untruncated = await page.evaluate(() => {
- 275 |     const results: Array<{ text: string; scrollWidth: number; clientWidth: number }> = [];
- 276 |     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
- 277 |     let node: Node | null;
- 278 |     while ((node = walker.nextNode())) {
- 279 |       const text = (node.textContent ?? "").trim();
- 280 |       if (["Ramesh Gupta", "Sunita Devi", "Imran Sheikh", "Priya Nair", "Arjun Patel"].includes(text)) {
- 281 |         const el = node.parentElement as HTMLElement;
- 282 |         results.push({ text, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
- 283 |       }
- 284 |     }
- 285 |     return results;
- 286 |   });
- 287 |   expect(untruncated.length).toBeGreaterThanOrEqual(3);
- 288 |   for (const r of untruncated) {
- 289 |     expect(r.scrollWidth, `${r.text} scrollWidth<=clientWidth`).toBeLessThanOrEqual(Math.max(r.clientWidth, 1) + 1);
- 290 |   }
- 291 |   await expect(page.getByRole("button", { name: "Record payment for Ramesh Gupta" })).toBeVisible();
- 292 |   await expect(page.getByRole("button", { name: "View khata for Ramesh Gupta" })).toBeVisible();
- 293 | });
+ 150 | async function resetPage(page: Page) {
+ 151 |   await page.goto("/");
+ 152 |   await page.evaluate(() => localStorage.clear());
+ 153 |   await page.reload();
+ 154 |   await seedMockLicense(page);
+ 155 |   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
+ 156 | }
+ 157 | test.beforeEach(async ({ page }) => { await resetPage(page); });
+ 158 | 
+ 159 | test("b05 UI: History nav, checkout invoice in history, reprint feedback", async ({ page }) => {
+ 160 |   await page.getByLabel(/Search products/).fill("Tata Salt");
+ 161 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
+ 162 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 163 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 164 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 165 |   await page.getByRole("button", { name: "History", exact: true }).click();
+ 166 |   await expect(page.getByRole("heading", { name: "History", exact: true })).toBeVisible();
+ 167 |   await page.getByRole("button", { name: "Open History page", exact: true }).click();
+ 168 |   await expect(page.getByRole("heading", { name: "History", exact: true })).toBeVisible();
+ 169 |   await expect(page.getByText(new RegExp(formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1))).first()).toBeVisible();
+ 170 |   await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
+ 171 |   await expect(page.getByText(/58mm Thermal Receipt/).first()).toBeVisible();
+ 172 |   await page.getByRole("button", { name: new RegExp(`Reprint Receipt ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
+ 173 |   await expect(page.getByText(/Printer not configured/).first()).toBeVisible();
+ 174 | });
+ 175 | 
+ 176 | test("b05 UI: cart stock warning badge is non-blocking; fractional kg qty edit", async ({ page }) => {
+ 177 |   // Amul Milk seeded stock 0 (ltr) -> badge, checkout still possible.
+ 178 |   await page.getByLabel(/Search products/).fill("Amul Taaza");
+ 179 |   await page.getByRole("button", { name: "Add Amul Taaza Milk 1ltr" }).click();
+ 180 |   await expect(page.getByText("0 in stock")).toBeVisible();
+ 181 |   await page.goto("/bill");
+ 182 |   // Wheat Flour loose is kg seeded stock 2.
+ 183 |   await page.getByLabel(/Search products/).fill("Wheat Flour");
+ 184 |   await page.getByRole("button", { name: "Add Wheat Flour (loose)" }).click();
+ 185 |   await expect(page.getByText(/1 kg •/).first()).toBeVisible();
+ 186 |   await page.getByRole("button", { name: "Edit quantity of Wheat Flour (loose)" }).click();
+ 187 |   await page.getByLabel(/Quantity/).fill("0.25");
+ 188 |   await page.getByRole("button", { name: "Save quantity" }).click();
+ 189 |   await expect(page.getByText(/0\.25 kg •/).first()).toBeVisible();
+ 190 | });
+ 191 | 
+ 192 | test("b05 UI: Account flat rows, Drive connect, backup, reports, insights discount card", async ({ page }) => {
+ 193 |   await page.getByRole("button", { name: "Account", exact: true }).click();
+ 194 |   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+ 195 |   // b-10: flat rows + one default-closed accordion for Drive Sync + Offline Backup.
+ 196 |   for (const row of ["Settings", "Insights", "CA Reports", "Dashboard", "Feedback", "Help"]) {
+ 197 |     await expect(page.getByText(row, { exact: true }).first()).toBeVisible();
+ 198 |   }
+ 199 |   const acc = page.getByRole("button", { name: "Drive Sync & Offline Backup", exact: true });
+ 200 |   await acc.click();
+ 201 |   await expect(page.getByText("Google Drive Sync")).toBeVisible();
+ 202 |   await expect(page.getByRole("heading", { name: "Offline Backup", exact: true })).toBeVisible();
+ 203 |   await page.getByRole("button", { name: "Backup to Google Drive Now" }).click();
+ 204 |   await expect(page.getByText(/Google Drive not connected/).first()).toBeVisible();
+ 205 |   await page.getByLabel(/Google Client ID/).fill("test-client");
+ 206 |   await page.getByRole("button", { name: "Connect Google Drive", exact: true }).click();
+ 207 |   await expect(page.getByText(/Google Account:/)).toBeVisible();
+ 208 |   await page.getByRole("button", { name: "Backup to Google Drive Now" }).click();
+ 209 |   await expect(page.getByText(/Google Drive backup created/).first()).toBeVisible();
+ 210 |   await page.getByRole("button", { name: "Export backup", exact: true }).click();
+ 211 |   await expect(page.getByText(/Backup exported:/).first()).toBeVisible();
+ 212 |   await page.getByRole("button", { name: "Restore backup", exact: true }).click();
+ 213 |   await expect(page.getByText(/Backup restored/).first()).toBeVisible();
+ 214 |   await page.getByRole("button", { name: "Open CA Reports", exact: true }).click();
+ 215 |   await page.getByRole("button", { name: "Export GST Report" }).click();
+ 216 |   await expect(page.getByText(/GST report exported:/).first()).toBeVisible();
+ 217 |   await page.getByRole("button", { name: "View Insights", exact: true }).click();
+ 218 |   await expect(page.getByRole("heading", { name: "Insights" }).first()).toBeVisible();
+ 219 |   await expect(page.getByText(/Discount Impact/).first()).toBeVisible();
+ 220 |   await expect(page.getByText(/Expected Revenue/).first()).toBeVisible();
+ 221 |   await expect(page.getByText(/Net Margin After Discounts/).first()).toBeVisible();
+ 222 | });
+ 223 | 
+ 224 | test("b05 UI: checkout round-off pill switches Customer-Favored default", async ({ page }) => {
+ 225 |   await page.getByLabel(/Search products/).fill("Tata Salt");
+ 226 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
+ 227 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 228 |   await expect(page.getByRole("radio", { name: "Customer-Favored" })).toBeVisible();
+ 229 |   await expect(page.getByRole("radio", { name: "Shop-Favored" })).toBeVisible();
+ 230 |   await page.getByRole("radio", { name: "Off / Manual" }).click();
+ 231 |   await expect(page.getByLabel(/Round-off \(paise\)/)).toBeVisible();
+ 232 | });
+ 233 | 
+ 234 | test("b05 UI: History Share on WhatsApp copies invoice summary (mock fallback)", async ({ page }) => {
+ 235 |   await page.evaluate(() => {
+ 236 |     const w = window as unknown as { __copied?: string };
+ 237 |     w.__copied = "";
+ 238 |     Object.defineProperty(navigator, "clipboard", {
+ 239 |       configurable: true,
+ 240 |       value: { writeText: async (t: string) => { w.__copied = t; } },
+ 241 |     });
+ 242 |   });
+ 243 |   await page.getByLabel(/Search products/).fill("Tata Salt");
+ 244 |   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
+ 245 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 246 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 247 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 248 |   await page.getByRole("button", { name: "History", exact: true }).click();
+ 249 |   await page.getByRole("button", { name: "Open History page", exact: true }).click();
+ 250 |   await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
+ 251 |   await page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
+ 252 |   await expect(page.getByText(/Invoice summary copied/).first()).toBeVisible();
+ 253 |   const copied = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied ?? "");
+ 254 |   expect(copied).toContain(formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1));
+ 255 | });
+ 256 | 
+ 257 | test("b05 UI: Inventory header and Add/Import buttons not clipped at 360x800", async ({ page }) => {
+ 258 |   await page.setViewportSize({ width: 360, height: 800 });
+ 259 |   await page.goto("/inventory");
+ 260 |   await expect(page.getByRole("heading", { name: "Inventory" })).toBeVisible();
+ 261 |   const nav = page.getByRole("navigation", { name: "Main" });
+ 262 |   const navBox = await nav.boundingBox();
+ 263 |   expect(navBox).not.toBeNull();
+ 264 |   for (const name of [/Add product/, /Import JSON/]) {
+ 265 |     const btn = page.getByRole("button", { name }).first();
+ 266 |     await expect(btn).toBeVisible();
+ 267 |     const box = await btn.boundingBox();
+ 268 |     expect(box).not.toBeNull();
+ 269 |     expect(box!.y).toBeGreaterThanOrEqual(navBox!.y + navBox!.height - 1);
+ 270 |     expect(box!.y + box!.height).toBeLessThanOrEqual(800);
+ 271 |     expect(box!.x).toBeGreaterThanOrEqual(0);
+ 272 |     expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+ 273 |   }
+ 274 |   const headingBox = await page.getByRole("heading", { name: "Inventory" }).boundingBox();
+ 275 |   expect(headingBox).not.toBeNull();
+ 276 |   expect(headingBox!.y).toBeGreaterThanOrEqual(navBox!.y + navBox!.height - 1);
+ 277 | });
+ 278 | 
+ 279 | test("b05 UI: Khata customer names not truncated at 360x800", async ({ page }) => {
+ 280 |   await page.setViewportSize({ width: 360, height: 800 });
+ 281 |   await page.goto("/customers");
+ 282 |   await expect(page.getByRole("heading", { name: /Customers/ })).toBeVisible();
+ 283 |   const untruncated = await page.evaluate(() => {
+ 284 |     const results: Array<{ text: string; scrollWidth: number; clientWidth: number }> = [];
+ 285 |     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+ 286 |     let node: Node | null;
+ 287 |     while ((node = walker.nextNode())) {
+ 288 |       const text = (node.textContent ?? "").trim();
+ 289 |       if (["Ramesh Gupta", "Sunita Devi", "Imran Sheikh", "Priya Nair", "Arjun Patel"].includes(text)) {
+ 290 |         const el = node.parentElement as HTMLElement;
+ 291 |         results.push({ text, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });
+ 292 |       }
+ 293 |     }
+ 294 |     return results;
+ 295 |   });
+ 296 |   expect(untruncated.length).toBeGreaterThanOrEqual(3);
+ 297 |   for (const r of untruncated) {
+ 298 |     expect(r.scrollWidth, `${r.text} scrollWidth<=clientWidth`).toBeLessThanOrEqual(Math.max(r.clientWidth, 1) + 1);
+ 299 |   }
+ 300 |   await expect(page.getByRole("button", { name: "Record payment for Ramesh Gupta" })).toBeVisible();
+ 301 |   await expect(page.getByRole("button", { name: "View khata for Ramesh Gupta" })).toBeVisible();
+ 302 | });
 ```
 
 ## apps/pos/tests/b07.spec.ts
@@ -13453,55 +13502,56 @@ Added regular file .agent/plan/b-10-audit-packet.md:
  351 |     clear: () => { map.clear(); },
  352 |   };
  353 |   const api = new MockPosApi();
- 354 |   await api.addToCart("p-2", 1);
- 355 |   const stale = await api.checkout({ paymentMode: "credit_khata", customerId: "ghost-customer" });
- 356 |   expect(stale.ok).toBe(false);
- 357 |   if (!stale.ok) expect(stale.error.code).toBe("not_found");
- 358 |   // Explicit Walk-in (no customerId) is the only null path and still succeeds.
- 359 |   const walkin = await api.checkout({ paymentMode: "cash" });
- 360 |   expect(walkin.ok).toBe(true);
- 361 | });
- 362 | 
- 363 | test("D15 history: Walk-in label, local date, no duplicate WhatsApp inside expanded receipt", async ({ page }) => {
- 364 |   await addProduct(page, "Tata Salt", "Tata Salt 1kg");
- 365 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 366 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 367 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 368 |   await page.getByRole("button", { name: "History", exact: true }).click();
- 369 |   await page.getByRole("button", { name: "Open History page", exact: true }).click();
- 370 |   await expect(page.getByText(/Walk-in/).first()).toBeVisible();
- 371 |   await expect(page.getByText(/\d{2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [AP]M • Walk-in • cash/).first()).toBeVisible();
- 372 |   await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
- 373 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" }).first()).toBeVisible();
- 374 |   await expect(page.getByRole("button", { name: "Share on WhatsApp", exact: true })).toHaveCount(0);
- 375 |   await expect(page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) })).toBeVisible();
- 376 | });
- 377 | 
- 378 | test("D16 account drawer: flat rows, one default-closed Drive/Backup accordion, Not connected badge, no Disconnect, no Invoice Settings", async ({ page }) => {
- 379 |   await page.getByRole("button", { name: "Account", exact: true }).click();
- 380 |   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
- 381 |   // b-10: flat rows + single default-closed accordion holding Drive Sync + Offline Backup.
- 382 |   for (const row of ["Settings", "Insights", "CA Reports", "Dashboard", "Feedback", "Help"]) {
- 383 |     await expect(page.getByText(row, { exact: true }).first()).toBeVisible();
- 384 |   }
- 385 |   await expect(page.getByText(/Legal:/)).toBeVisible();
- 386 |   await expect(page.getByText(/Invoice Settings/)).toHaveCount(0);
- 387 |   await expect(page.getByText("Not connected").first()).toBeVisible();
- 388 |   await expect(page.getByRole("button", { name: /Disconnect Google Drive/ })).toHaveCount(0);
- 389 |   // Accordion default closed: Drive + Offline Backup contents hidden.
- 390 |   const acc = page.getByRole("button", { name: "Drive Sync & Offline Backup", exact: true });
- 391 |   await expect(acc).toBeVisible();
- 392 |   await expect(page.getByRole("button", { name: "Export backup" })).toBeHidden();
- 393 |   await acc.click();
- 394 |   await expect(page.getByText("Google Drive Sync")).toBeVisible();
- 395 |   await expect(page.getByRole("heading", { name: "Offline Backup", exact: true })).toBeVisible();
- 396 |   await expect(page.getByRole("button", { name: "Export backup" })).toBeVisible();
- 397 |   // Single open accordion: clicking collapses again.
- 398 |   await acc.click();
- 399 |   await expect(page.getByRole("button", { name: "Export backup" })).toBeHidden();
- 400 |   await page.getByRole("button", { name: "Close account" }).click();
- 401 |   await expect(page.getByRole("heading", { name: "Account" })).toHaveCount(0);
- 402 | });
+ 354 |   await api.licenseVerify(mockLicenseKey());
+ 355 |   await api.addToCart("p-2", 1);
+ 356 |   const stale = await api.checkout({ paymentMode: "credit_khata", customerId: "ghost-customer" });
+ 357 |   expect(stale.ok).toBe(false);
+ 358 |   if (!stale.ok) expect(stale.error.code).toBe("not_found");
+ 359 |   // Explicit Walk-in (no customerId) is the only null path and still succeeds.
+ 360 |   const walkin = await api.checkout({ paymentMode: "cash" });
+ 361 |   expect(walkin.ok).toBe(true);
+ 362 | });
+ 363 | 
+ 364 | test("D15 history: Walk-in label, local date, no duplicate WhatsApp inside expanded receipt", async ({ page }) => {
+ 365 |   await addProduct(page, "Tata Salt", "Tata Salt 1kg");
+ 366 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 367 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 368 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 369 |   await page.getByRole("button", { name: "History", exact: true }).click();
+ 370 |   await page.getByRole("button", { name: "Open History page", exact: true }).click();
+ 371 |   await expect(page.getByText(/Walk-in/).first()).toBeVisible();
+ 372 |   await expect(page.getByText(/\d{2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [AP]M • Walk-in • cash/).first()).toBeVisible();
+ 373 |   await page.getByRole("button", { name: new RegExp(`View ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) }).click();
+ 374 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" }).first()).toBeVisible();
+ 375 |   await expect(page.getByRole("button", { name: "Share on WhatsApp", exact: true })).toHaveCount(0);
+ 376 |   await expect(page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) })).toBeVisible();
+ 377 | });
+ 378 | 
+ 379 | test("D16 account drawer: flat rows, one default-closed Drive/Backup accordion, Not connected badge, no Disconnect, no Invoice Settings", async ({ page }) => {
+ 380 |   await page.getByRole("button", { name: "Account", exact: true }).click();
+ 381 |   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+ 382 |   // b-10: flat rows + single default-closed accordion holding Drive Sync + Offline Backup.
+ 383 |   for (const row of ["Settings", "Insights", "CA Reports", "Dashboard", "Feedback", "Help"]) {
+ 384 |     await expect(page.getByText(row, { exact: true }).first()).toBeVisible();
+ 385 |   }
+ 386 |   await expect(page.getByText(/Legal:/)).toBeVisible();
+ 387 |   await expect(page.getByText(/Invoice Settings/)).toHaveCount(0);
+ 388 |   await expect(page.getByText("Not connected").first()).toBeVisible();
+ 389 |   await expect(page.getByRole("button", { name: /Disconnect Google Drive/ })).toHaveCount(0);
+ 390 |   // Accordion default closed: Drive + Offline Backup contents hidden.
+ 391 |   const acc = page.getByRole("button", { name: "Drive Sync & Offline Backup", exact: true });
+ 392 |   await expect(acc).toBeVisible();
+ 393 |   await expect(page.getByRole("button", { name: "Export backup" })).toBeHidden();
+ 394 |   await acc.click();
+ 395 |   await expect(page.getByText("Google Drive Sync")).toBeVisible();
+ 396 |   await expect(page.getByRole("heading", { name: "Offline Backup", exact: true })).toBeVisible();
+ 397 |   await expect(page.getByRole("button", { name: "Export backup" })).toBeVisible();
+ 398 |   // Single open accordion: clicking collapses again.
+ 399 |   await acc.click();
+ 400 |   await expect(page.getByRole("button", { name: "Export backup" })).toBeHidden();
+ 401 |   await page.getByRole("button", { name: "Close account" }).click();
+ 402 |   await expect(page.getByRole("heading", { name: "Account" })).toHaveCount(0);
+ 403 | });
 ```
 
 ## apps/pos/tests/b08.spec.ts
@@ -13807,205 +13857,207 @@ Added regular file .agent/plan/b-10-audit-packet.md:
   47 | // ---------- D1 round-off paise input ----------
   48 | 
   49 | test("D1 round-off manual paise: label + valid 50 / -50 / blocked 100 / 0.5 / abc", async ({ page }) => {
-  50 |   await addTataSalt(page);
-  51 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
-  52 |   await page.getByRole("radio", { name: "Off / Manual" }).click();
-  53 |   await expect(page.getByLabel(/Round-off \(paise\)/)).toBeVisible();
-  54 | 
-  55 |   await page.getByLabel(/Round-off \(paise\)/).fill("50");
-  56 |   await expect(page.getByText(/Round-off ₹0\.50/)).toBeVisible();
-  57 | 
-  58 |   await page.getByLabel(/Round-off \(paise\)/).fill("-50");
-  59 |   await expect(page.getByText(/Round-off -₹0\.50/)).toBeVisible();
-  60 | 
-  61 |   await page.getByLabel(/Round-off \(paise\)/).fill("100");
-  62 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
-  63 |   await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
-  64 | 
-  65 |   await page.getByLabel(/Round-off \(paise\)/).fill("0.5");
-  66 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
-  67 |   await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
-  68 | 
-  69 |   await page.getByLabel(/Round-off \(paise\)/).fill("abc");
-  70 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
-  71 |   await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
-  72 | });
-  73 | 
-  74 | test("D1 round-off 50 paise completes checkout, receipt shows ₹0.50 + Total ₹28.50", async ({ page }) => {
-  75 |   await addTataSalt(page);
-  76 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
-  77 |   await page.getByRole("radio", { name: "Off / Manual" }).click();
-  78 |   await page.getByLabel(/Round-off \(paise\)/).fill("50");
-  79 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
-  80 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
-  81 |   await expect(page.getByText(/Round-off\s+₹0\.50/).first()).toBeVisible();
-  82 |   await expect(page.getByText(/Total\s+₹28\.50/).first()).toBeVisible();
-  83 | });
-  84 | 
-  85 | // ---------- D2 GST Incl. labels ----------
-  86 | 
-  87 | test("D2 receipt shows Incl. CGST / Incl. SGST labels", async ({ page }) => {
-  88 |   await addTataSalt(page);
-  89 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
-  90 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
-  91 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
-  92 |   await expect(page.getByText(/Incl\. CGST/).first()).toBeVisible();
-  93 |   await expect(page.getByText(/Incl\. SGST/).first()).toBeVisible();
-  94 | });
-  95 | 
-  96 | // ---------- D3 khata readable invoice number ----------
-  97 | 
-  98 | test("D3 credit-khata checkout -> khata shows Invoice <invoiceNo>, no UUID", async ({ page }) => {
-  99 |   await addTataSalt(page);
- 100 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 101 |   await page.getByRole("combobox", { name: "Customer" }).click();
- 102 |   await page.getByRole("option", { name: /Ramesh Gupta/ }).click();
- 103 |   await page.getByRole("button", { name: "Credit-Khata" }).click();
- 104 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 105 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 106 |   await expect(page.getByText(/Invoice INV\/\d{2}-\d{2}\/AA01/)).toBeVisible();
- 107 |   await page.getByRole("button", { name: "Khata", exact: true }).click();
- 108 |   await page.getByRole("button", { name: /View khata for Ramesh Gupta/ }).click();
- 109 |   await expect(page.getByText(/Invoice INV\/\d{2}-\d{2}\/AA01/)).toBeVisible();
- 110 |   await expect(page.getByText(/Invoice [0-9a-f-]{36}/)).toHaveCount(0);
- 111 | });
- 112 | 
- 113 | // ---------- D4 FY-scoped invoice numbering ----------
- 114 | 
- 115 | test("D4 first checkout INV/<fy>/AA01, second AA02, prefix change continues seq", async ({ page }) => {
- 116 |   await addTataSalt(page);
- 117 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 118 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 119 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 120 |   await expect(page.getByText(new RegExp(`Invoice ${invNo()}`))).toBeVisible();
- 121 |   await page.keyboard.press("Escape");
- 122 |   await page.getByRole("button", { name: "New Bill" }).click();
- 123 | 
- 124 |   await addTataSalt(page);
- 125 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 126 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 127 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 128 |   await expect(page.getByText(new RegExp(`Invoice ${invNo("INV", 2)}`))).toBeVisible();
- 129 |   await page.keyboard.press("Escape");
- 130 | 
- 131 |   // Change prefix via localStorage + reload (avoids flaky Account drawer)
- 132 |   await page.evaluate(() => {
- 133 |     const raw = localStorage.getItem("hal-khata-pos-v1");
- 134 |     const parsed = JSON.parse(raw);
- 135 |     parsed.storeSettings.invoicePrefix = "RKSTO";
- 136 |     localStorage.setItem("hal-khata-pos-v1", JSON.stringify(parsed));
- 137 |   });
- 138 |   await page.reload();
- 139 |   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
- 140 | 
- 141 |   await addTataSalt(page);
- 142 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 143 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 144 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 145 |   await expect(page.getByText(new RegExp(`Invoice ${invNo("RKSTO", 3)}`))).toBeVisible();
- 146 | });
- 147 | 
- 148 | // ---------- D5 settings prefix live preview + save/reload ----------
- 149 | 
- 150 | test("D5 settings prefix preview INV/RKST/RKSTO + invalid rejected", async ({ page }) => {
- 151 |   await page.getByRole("button", { name: "Account" }).click();
- 152 |   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
- 153 |   const prefix = page.getByLabel(/Invoice Prefix/);
- 154 |   await expect(prefix).toHaveValue("INV");
- 155 |   await expect(page.getByText(new RegExp(`Preview: ${invNo("INV", 1)}`))).toBeVisible();
- 156 | 
- 157 |   await prefix.fill("rkst");
- 158 |   await expect(page.getByText(new RegExp(`Preview: ${invNo("RKST", 1)}`))).toBeVisible();
- 159 | 
- 160 |   await prefix.fill("RKSTO");
- 161 |   await page.getByRole("button", { name: "Save settings" }).click();
- 162 |   await page.keyboard.press("Escape");
- 163 | 
- 164 |   await page.getByRole("button", { name: "Account" }).click();
- 165 |   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
- 166 |   await expect(prefix).toHaveValue("RKSTO");
- 167 |   await expect(page.getByText(new RegExp(`Preview: ${invNo("RKSTO", 1)}`))).toBeVisible();
- 168 |   await page.keyboard.press("Escape");
- 169 | 
- 170 |   await page.getByRole("button", { name: "Account" }).click();
- 171 |   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
- 172 |   await prefix.fill("BAD_PREFIX!");
- 173 |   await page.getByRole("button", { name: "Save settings" }).click();
- 174 |   await expect(page.getByText(/Invoice prefix must be 1-5 uppercase letters or digits/)).toBeVisible();
- 175 | });
- 176 | 
- 177 | // ---------- H2: exhaustion must not mutate stock ----------
- 178 | test("H2 invoice_sequence_exhausted leaves stock/batch/invoice count unchanged", async () => {
- 179 |   const map = new Map<string, string>();
- 180 |   (globalThis as Record<string, unknown>).localStorage = {
- 181 |     getItem: (k: string) => map.get(k) ?? null,
- 182 |     setItem: (k: string, v: string) => { map.set(k, v); },
- 183 |     removeItem: (k: string) => { map.delete(k); },
- 184 |     clear: () => { map.clear(); },
- 185 |   };
- 186 |   try {
- 187 |   const fyKey = fyScopeKeyFromUtcMs(Date.now());
- 188 |   map.set("hal-khata-pos-v1", JSON.stringify({
- 189 |     storeSettings: { invoicePrefix: "INV" },
- 190 |     invoiceSequences: { [fyKey]: MAX_INVOICE_SEQ_PER_FY },
- 191 |   }));
- 192 |   const api = new MockPosApi();
- 193 |   const created = await api.addProduct({
- 194 |     name: "H2 Widget", sku: "H2-1", unit: "pcs", unitPricePaise: 1000, mrpPaise: 1000,
- 195 |     gstRateBps: 0, stockQty: 5, lowThreshold: 0, costPaise: 500, imagePath: null, barcode: null,
- 196 |   });
- 197 |   expect(created.ok).toBe(true);
- 198 |   await api.addToCart(created.ok ? created.value.id : "", 1);
- 199 |   const res = await api.checkout({ paymentMode: "cash" });
- 200 |   expect(res.ok).toBe(false);
- 201 |   if (!res.ok) {
- 202 |     expect(res.error.code).toBe("invoice_sequence_exhausted");
- 203 |     expect(res.error.message).toBe("Invoice sequence exhausted for fiscal year");
- 204 |   }
- 205 |   const products = await api.listProducts();
- 206 |   expect(products.ok && products.value[0].stockQty).toBe(5);
- 207 |   const batches = await api.listProductBatches(created.ok ? created.value.id : "");
- 208 |   expect(batches.ok && batches.value[0].qtyRemaining).toBe(5);
- 209 |   const invoices = await api.listInvoices();
- 210 |   expect(invoices.ok && invoices.value.length).toBe(0);
- 211 |   } finally {
- 212 |     map.clear();
- 213 |   }
- 214 | });
- 215 | 
- 216 | // ---------- D2 GST Incl. labels in WhatsApp share text ----------
+  50 |   test.setTimeout(60_000);
+  51 |   await addTataSalt(page);
+  52 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+  53 |   await page.getByRole("radio", { name: "Off / Manual" }).click();
+  54 |   await expect(page.getByLabel(/Round-off \(paise\)/)).toBeVisible();
+  55 | 
+  56 |   await page.getByLabel(/Round-off \(paise\)/).fill("50");
+  57 |   await expect(page.getByText(/Round-off ₹0\.50/)).toBeVisible();
+  58 | 
+  59 |   await page.getByLabel(/Round-off \(paise\)/).fill("-50");
+  60 |   await expect(page.getByText(/Round-off -₹0\.50/)).toBeVisible();
+  61 | 
+  62 |   await page.getByLabel(/Round-off \(paise\)/).fill("100");
+  63 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+  64 |   await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
+  65 | 
+  66 |   await page.getByLabel(/Round-off \(paise\)/).fill("0.5");
+  67 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+  68 |   await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
+  69 | 
+  70 |   await page.getByLabel(/Round-off \(paise\)/).fill("abc");
+  71 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+  72 |   await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
+  73 | });
+  74 | 
+  75 | test("D1 round-off 50 paise completes checkout, receipt shows ₹0.50 + Total ₹28.50", async ({ page }) => {
+  76 |   await addTataSalt(page);
+  77 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+  78 |   await page.getByRole("radio", { name: "Off / Manual" }).click();
+  79 |   await page.getByLabel(/Round-off \(paise\)/).fill("50");
+  80 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+  81 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+  82 |   await expect(page.getByText(/Round-off\s+₹0\.50/).first()).toBeVisible();
+  83 |   await expect(page.getByText(/Total\s+₹28\.50/).first()).toBeVisible();
+  84 | });
+  85 | 
+  86 | // ---------- D2 GST Incl. labels ----------
+  87 | 
+  88 | test("D2 receipt shows Incl. CGST / Incl. SGST labels", async ({ page }) => {
+  89 |   await addTataSalt(page);
+  90 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+  91 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+  92 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+  93 |   await expect(page.getByText(/Incl\. CGST/).first()).toBeVisible();
+  94 |   await expect(page.getByText(/Incl\. SGST/).first()).toBeVisible();
+  95 | });
+  96 | 
+  97 | // ---------- D3 khata readable invoice number ----------
+  98 | 
+  99 | test("D3 credit-khata checkout -> khata shows Invoice <invoiceNo>, no UUID", async ({ page }) => {
+ 100 |   await addTataSalt(page);
+ 101 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 102 |   await page.getByRole("combobox", { name: "Customer" }).click();
+ 103 |   await page.getByRole("option", { name: /Ramesh Gupta/ }).click();
+ 104 |   await page.getByRole("button", { name: "Credit-Khata" }).click();
+ 105 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 106 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 107 |   await expect(page.getByText(/Invoice INV\/\d{2}-\d{2}\/AA01/)).toBeVisible();
+ 108 |   await page.getByRole("button", { name: "Khata", exact: true }).click();
+ 109 |   await page.getByRole("button", { name: /View khata for Ramesh Gupta/ }).click();
+ 110 |   await expect(page.getByText(/Invoice INV\/\d{2}-\d{2}\/AA01/)).toBeVisible();
+ 111 |   await expect(page.getByText(/Invoice [0-9a-f-]{36}/)).toHaveCount(0);
+ 112 | });
+ 113 | 
+ 114 | // ---------- D4 FY-scoped invoice numbering ----------
+ 115 | 
+ 116 | test("D4 first checkout INV/<fy>/AA01, second AA02, prefix change continues seq", async ({ page }) => {
+ 117 |   await addTataSalt(page);
+ 118 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 119 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 120 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 121 |   await expect(page.getByText(new RegExp(`Invoice ${invNo()}`))).toBeVisible();
+ 122 |   await page.keyboard.press("Escape");
+ 123 |   await page.getByRole("button", { name: "New Bill" }).click();
+ 124 | 
+ 125 |   await addTataSalt(page);
+ 126 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 127 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 128 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 129 |   await expect(page.getByText(new RegExp(`Invoice ${invNo("INV", 2)}`))).toBeVisible();
+ 130 |   await page.keyboard.press("Escape");
+ 131 | 
+ 132 |   // Change prefix via localStorage + reload (avoids flaky Account drawer)
+ 133 |   await page.evaluate(() => {
+ 134 |     const raw = localStorage.getItem("hal-khata-pos-v1");
+ 135 |     const parsed = JSON.parse(raw);
+ 136 |     parsed.storeSettings.invoicePrefix = "RKSTO";
+ 137 |     localStorage.setItem("hal-khata-pos-v1", JSON.stringify(parsed));
+ 138 |   });
+ 139 |   await page.reload();
+ 140 |   await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
+ 141 | 
+ 142 |   await addTataSalt(page);
+ 143 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 144 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 145 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 146 |   await expect(page.getByText(new RegExp(`Invoice ${invNo("RKSTO", 3)}`))).toBeVisible();
+ 147 | });
+ 148 | 
+ 149 | // ---------- D5 settings prefix live preview + save/reload ----------
+ 150 | 
+ 151 | test("D5 settings prefix preview INV/RKST/RKSTO + invalid rejected", async ({ page }) => {
+ 152 |   await page.getByRole("button", { name: "Account" }).click();
+ 153 |   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
+ 154 |   const prefix = page.getByLabel(/Invoice Prefix/);
+ 155 |   await expect(prefix).toHaveValue("INV");
+ 156 |   await expect(page.getByText(new RegExp(`Preview: ${invNo("INV", 1)}`))).toBeVisible();
+ 157 | 
+ 158 |   await prefix.fill("rkst");
+ 159 |   await expect(page.getByText(new RegExp(`Preview: ${invNo("RKST", 1)}`))).toBeVisible();
+ 160 | 
+ 161 |   await prefix.fill("RKSTO");
+ 162 |   await page.getByRole("button", { name: "Save settings" }).click();
+ 163 |   await page.keyboard.press("Escape");
+ 164 | 
+ 165 |   await page.getByRole("button", { name: "Account" }).click();
+ 166 |   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
+ 167 |   await expect(prefix).toHaveValue("RKSTO");
+ 168 |   await expect(page.getByText(new RegExp(`Preview: ${invNo("RKSTO", 1)}`))).toBeVisible();
+ 169 |   await page.keyboard.press("Escape");
+ 170 | 
+ 171 |   await page.getByRole("button", { name: "Account" }).click();
+ 172 |   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
+ 173 |   await prefix.fill("BAD_PREFIX!");
+ 174 |   await page.getByRole("button", { name: "Save settings" }).click();
+ 175 |   await expect(page.getByText(/Invoice prefix must be 1-5 uppercase letters or digits/)).toBeVisible();
+ 176 | });
+ 177 | 
+ 178 | // ---------- H2: exhaustion must not mutate stock ----------
+ 179 | test("H2 invoice_sequence_exhausted leaves stock/batch/invoice count unchanged", async () => {
+ 180 |   const map = new Map<string, string>();
+ 181 |   (globalThis as Record<string, unknown>).localStorage = {
+ 182 |     getItem: (k: string) => map.get(k) ?? null,
+ 183 |     setItem: (k: string, v: string) => { map.set(k, v); },
+ 184 |     removeItem: (k: string) => { map.delete(k); },
+ 185 |     clear: () => { map.clear(); },
+ 186 |   };
+ 187 |   try {
+ 188 |   const fyKey = fyScopeKeyFromUtcMs(Date.now());
+ 189 |   map.set("hal-khata-pos-v1", JSON.stringify({
+ 190 |     licenseKey: mockLicenseKey(),
+ 191 |     storeSettings: { invoicePrefix: "INV" },
+ 192 |     invoiceSequences: { [fyKey]: MAX_INVOICE_SEQ_PER_FY },
+ 193 |   }));
+ 194 |   const api = new MockPosApi();
+ 195 |   const created = await api.addProduct({
+ 196 |     name: "H2 Widget", sku: "H2-1", unit: "pcs", unitPricePaise: 1000, mrpPaise: 1000,
+ 197 |     gstRateBps: 0, stockQty: 5, lowThreshold: 0, costPaise: 500, imagePath: null, barcode: null,
+ 198 |   });
+ 199 |   expect(created.ok).toBe(true);
+ 200 |   await api.addToCart(created.ok ? created.value.id : "", 1);
+ 201 |   const res = await api.checkout({ paymentMode: "cash" });
+ 202 |   expect(res.ok).toBe(false);
+ 203 |   if (!res.ok) {
+ 204 |     expect(res.error.code).toBe("invoice_sequence_exhausted");
+ 205 |     expect(res.error.message).toBe("Invoice sequence exhausted for fiscal year");
+ 206 |   }
+ 207 |   const products = await api.listProducts();
+ 208 |   expect(products.ok && products.value[0].stockQty).toBe(5);
+ 209 |   const batches = await api.listProductBatches(created.ok ? created.value.id : "");
+ 210 |   expect(batches.ok && batches.value[0].qtyRemaining).toBe(5);
+ 211 |   const invoices = await api.listInvoices();
+ 212 |   expect(invoices.ok && invoices.value.length).toBe(0);
+ 213 |   } finally {
+ 214 |     map.clear();
+ 215 |   }
+ 216 | });
  217 | 
- 218 | test("D2 WhatsApp share text contains Incl. CGST / Incl. SGST", async ({ page }) => {
- 219 |   await page.evaluate(() => {
- 220 |     const w = window as unknown as { __copied?: string };
- 221 |     w.__copied = "";
- 222 |     Object.defineProperty(navigator, "clipboard", {
- 223 |       configurable: true,
- 224 |       value: { writeText: async (t: string) => { w.__copied = t; } },
- 225 |     });
- 226 |   });
- 227 |   await addTataSalt(page);
- 228 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
- 229 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
- 230 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
- 231 |   const invoiceText = await page.locator('text=/Invoice [A-Z0-9/]+/').first().textContent();
- 232 |   const invoiceNo = invoiceText!.replace("Invoice ", "").trim();
- 233 |   await page.getByRole("button", { name: "History", exact: true }).click();
- 234 |   await page.getByRole("button", { name: "Open History page", exact: true }).click();
- 235 |   await page.getByRole("button", { name: new RegExp(`View ${invoiceNo}`) }).click();
- 236 |   await page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${invoiceNo}`) }).click();
- 237 |   await expect(page.getByText(/Invoice summary copied/).first()).toBeVisible();
- 238 |   const copied = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied ?? "");
- 239 |   expect(copied).toContain("Incl. CGST");
- 240 |   expect(copied).toContain("Incl. SGST");
- 241 | });
+ 218 | // ---------- D2 GST Incl. labels in WhatsApp share text ----------
+ 219 | 
+ 220 | test("D2 WhatsApp share text contains Incl. CGST / Incl. SGST", async ({ page }) => {
+ 221 |   await page.evaluate(() => {
+ 222 |     const w = window as unknown as { __copied?: string };
+ 223 |     w.__copied = "";
+ 224 |     Object.defineProperty(navigator, "clipboard", {
+ 225 |       configurable: true,
+ 226 |       value: { writeText: async (t: string) => { w.__copied = t; } },
+ 227 |     });
+ 228 |   });
+ 229 |   await addTataSalt(page);
+ 230 |   await page.getByRole("button", { name: "Checkout", exact: true }).click();
+ 231 |   await page.getByRole("button", { name: "Confirm checkout" }).click();
+ 232 |   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+ 233 |   const invoiceText = await page.locator('text=/Invoice [A-Z0-9/]+/').first().textContent();
+ 234 |   const invoiceNo = invoiceText!.replace("Invoice ", "").trim();
+ 235 |   await page.getByRole("button", { name: "History", exact: true }).click();
+ 236 |   await page.getByRole("button", { name: "Open History page", exact: true }).click();
+ 237 |   await page.getByRole("button", { name: new RegExp(`View ${invoiceNo}`) }).click();
+ 238 |   await page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${invoiceNo}`) }).click();
+ 239 |   await expect(page.getByText(/Invoice summary copied/).first()).toBeVisible();
+ 240 |   const copied = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied ?? "");
+ 241 |   expect(copied).toContain("Incl. CGST");
+ 242 |   expect(copied).toContain("Incl. SGST");
+ 243 | });
 ```
 
 ## apps/pos/tests/b10.spec.ts
 ```
    1 | import { test, expect, type Page } from "@playwright/test";
    2 | import {
-   3 |   MockPosApi, LICENSE_EXPIRED, ENTITLEMENT_REQUIRED, CLOCK_ROLLBACK, LICENSE_GRACE_DAYS,
+   3 |   MockPosApi, TauriPosApi, LICENSE_EXPIRED, ENTITLEMENT_REQUIRED, CLOCK_ROLLBACK, LICENSE_GRACE_DAYS,
    4 | } from "../src/services/posApi";
    5 | 
    6 | const MSG_ENTITLEMENT = "No license key installed; visit the account manager for more info.";
@@ -14365,6 +14417,537 @@ Added regular file .agent/plan/b-10-audit-packet.md:
  360 |   await expect(page.getByText(/Incl\. CGST/).first()).toBeVisible();
  361 |   await expect(page.getByText(/Incl\. SGST/).first()).toBeVisible();
  362 | });
+ 363 | 
+ 364 | // ---------- B1-B4 nidana regression pins (audit b-10 B1-B4) ----------
+ 365 | 
+ 366 | async function withStubbedNow<T>(nowMs: number, fn: () => Promise<T>): Promise<T> {
+ 367 |   const original = Date.now;
+ 368 |   Date.now = () => nowMs;
+ 369 |   try {
+ 370 |     return await fn();
+ 371 |   } finally {
+ 372 |     Date.now = original;
+ 373 |   }
+ 374 | }
+ 375 | 
+ 376 | test("B1 TauriPosApi persists maxHeldBills in localStorage and reads it back; default 3", async () => {
+ 377 |   await withFakeStorage(null, async () => {
+ 378 |     const rustSettings = {
+ 379 |       id: "1", shop_name: "Hal-Khata", upi_id: null, phone: null, address: null, gstin: null,
+ 380 |       updated_at: "2026-01-01T00:00:00Z", invoice_prefix: "INV",
+ 381 |       printer_type: "none", printer_name: "", printer_address: "", paper_width_mm: 58, auto_print: false,
+ 382 |     };
+ 383 |     const invokeStub = async () => ({ ok: true, value: rustSettings });
+ 384 |     const api = new TauriPosApi(invokeStub as never);
+ 385 | 
+ 386 |     const def = await api.getStoreSettings();
+ 387 |     expect(def.ok && def.value.maxHeldBills).toBe(3);
+ 388 |     expect(def.ok && def.value.max_held_bills).toBe(3);
+ 389 | 
+ 390 |     const upd = await api.updateStoreSettings({ maxHeldBills: 5 });
+ 391 |     expect(upd.ok && upd.value.maxHeldBills).toBe(5);
+ 392 |     expect(upd.ok && upd.value.max_held_bills).toBe(5);
+ 393 | 
+ 394 |     // Fresh instance (App refresh) must read back the persisted value.
+ 395 |     const refreshed = new TauriPosApi(invokeStub as never);
+ 396 |     const got = await refreshed.getStoreSettings();
+ 397 |     expect(got.ok && got.value.maxHeldBills).toBe(5);
+ 398 |     expect(got.ok && got.value.max_held_bills).toBe(5);
+ 399 |   });
+ 400 | });
+ 401 | 
+ 402 | test("B3 max_held_bills bounds: 0 rejected, 1 accepted, 10 accepted, 11 rejected (Mock + Tauri)", async () => {
+ 403 |   await withFakeStorage(null, async () => {
+ 404 |     const api = new MockPosApi();
+ 405 |     const zero = await api.updateStoreSettings({ maxHeldBills: 0 });
+ 406 |     expect(zero.ok).toBe(false);
+ 407 |     if (!zero.ok) expect(zero.error).toEqual({ code: "invalid_amount", message: "maxHeldBills must be an integer between 1 and 10" });
+ 408 | 
+ 409 |     const one = await api.updateStoreSettings({ maxHeldBills: 1 });
+ 410 |     expect(one.ok && one.value.maxHeldBills).toBe(1);
+ 411 |     expect(one.ok && one.value.max_held_bills).toBe(1);
+ 412 | 
+ 413 |     const ten = await api.updateStoreSettings({ maxHeldBills: 10 });
+ 414 |     expect(ten.ok && ten.value.maxHeldBills).toBe(10);
+ 415 |     expect(ten.ok && ten.value.max_held_bills).toBe(10);
+ 416 | 
+ 417 |     const eleven = await api.updateStoreSettings({ maxHeldBills: 11 });
+ 418 |     expect(eleven.ok).toBe(false);
+ 419 |     if (!eleven.ok) expect(eleven.error).toEqual({ code: "invalid_amount", message: "maxHeldBills must be an integer between 1 and 10" });
+ 420 | 
+ 421 |     const after = await api.getStoreSettings();
+ 422 |     expect(after.ok && after.value.maxHeldBills).toBe(10);
+ 423 |   });
+ 424 | 
+ 425 |   await withFakeStorage(null, async () => {
+ 426 |     const rustSettings = {
+ 427 |       id: "1", shop_name: "Hal-Khata", upi_id: null, phone: null, address: null, gstin: null,
+ 428 |       updated_at: "2026-01-01T00:00:00Z", invoice_prefix: "INV",
+ 429 |       printer_type: "none", printer_name: "", printer_address: "", paper_width_mm: 58, auto_print: false,
+ 430 |     };
+ 431 |     const invokeStub = async () => ({ ok: true, value: rustSettings });
+ 432 |     const api = new TauriPosApi(invokeStub as never);
+ 433 | 
+ 434 |     const zero = await api.updateStoreSettings({ maxHeldBills: 0 });
+ 435 |     expect(zero.ok).toBe(false);
+ 436 |     if (!zero.ok) expect(zero.error).toEqual({ code: "invalid_amount", message: "maxHeldBills must be an integer between 1 and 10" });
+ 437 | 
+ 438 |     const one = await api.updateStoreSettings({ maxHeldBills: 1 });
+ 439 |     expect(one.ok && one.value.maxHeldBills).toBe(1);
+ 440 | 
+ 441 |     const ten = await api.updateStoreSettings({ maxHeldBills: 10 });
+ 442 |     expect(ten.ok && ten.value.maxHeldBills).toBe(10);
+ 443 | 
+ 444 |     const eleven = await api.updateStoreSettings({ maxHeldBills: 11 });
+ 445 |     expect(eleven.ok).toBe(false);
+ 446 |     if (!eleven.ok) expect(eleven.error).toEqual({ code: "invalid_amount", message: "maxHeldBills must be an integer between 1 and 10" });
+ 447 | 
+ 448 |     const got = await api.getStoreSettings();
+ 449 |     expect(got.ok && got.value.maxHeldBills).toBe(10);
+ 450 |   });
+ 451 | });
+ 452 | 
+ 453 | test("B2 Mock checkout gate: missing/expired/rollback fail before mutation; valid passes", async () => {
+ 454 |   async function seededCheckout(
+ 455 |     patch: (st: Record<string, unknown>) => void,
+ 456 |     input: { paymentMode: "cash" | "credit_khata"; customerId?: string },
+ 457 |   ) {
+ 458 |     return withFakeStorage(null, async (map) => {
+ 459 |       new MockPosApi();
+ 460 |       const st = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as Record<string, unknown>;
+ 461 |       patch(st);
+ 462 |       map.set("hal-khata-pos-v1", JSON.stringify(st));
+ 463 |       const api = new MockPosApi();
+ 464 |       await api.addToCart("p-2", 1);
+ 465 |       const res = await api.checkout(input);
+ 466 |       const products = await api.listProducts();
+ 467 |       const invoices = await api.listInvoices();
+ 468 |       const cart = await api.listCart();
+ 469 |       const customers = await api.listCustomers();
+ 470 |       const khata = await api.listKhata("c-1");
+ 471 |       return { res, products, invoices, cart, customers, khata };
+ 472 |     });
+ 473 |   }
+ 474 | 
+ 475 |   const missing = await seededCheckout(() => {}, { paymentMode: "credit_khata", customerId: "c-1" });
+ 476 |   expect(missing.res.ok).toBe(false);
+ 477 |   if (!missing.res.ok) expect(missing.res.error).toEqual({ code: "entitlement_required", message: MSG_ENTITLEMENT });
+ 478 |   expect(missing.invoices.ok && missing.invoices.value.length).toBe(0);
+ 479 |   expect(missing.products.ok && missing.products.value.find((p) => p.id === "p-2")?.stockQty).toBe(120);
+ 480 |   expect(missing.cart.ok && missing.cart.value.length).toBe(1);
+ 481 |   expect(missing.khata.ok && missing.khata.value.length).toBe(1);
+ 482 |   expect(missing.customers.ok && missing.customers.value.find((c) => c.id === "c-1")?.creditBalancePaise).toBe(245000);
+ 483 | 
+ 484 |   const expired = await seededCheckout((st) => { st.licenseKey = expiredKey(); delete st.lease; }, { paymentMode: "cash" });
+ 485 |   expect(expired.res.ok).toBe(false);
+ 486 |   if (!expired.res.ok) expect(expired.res.error).toEqual({ code: "license_expired", message: MSG_EXPIRED });
+ 487 |   expect(expired.invoices.ok && expired.invoices.value.length).toBe(0);
+ 488 |   expect(expired.products.ok && expired.products.value.find((p) => p.id === "p-2")?.stockQty).toBe(120);
+ 489 |   expect(expired.cart.ok && expired.cart.value.length).toBe(1);
+ 490 | 
+ 491 |   const rollbackKey = validKey();
+ 492 |   const rollback = await seededCheckout((st) => {
+ 493 |     st.licenseKey = rollbackKey;
+ 494 |     st.lease = {
+ 495 |       license_key: rollbackKey,
+ 496 |       last_seen: toIsoSec(Date.now() + 3_600_000),
+ 497 |       expires_at: toIsoSec(Date.now() + (LICENSE_GRACE_DAYS - 1) * 86_400_000),
+ 498 |     };
+ 499 |   }, { paymentMode: "cash" });
+ 500 |   expect(rollback.res.ok).toBe(false);
+ 501 |   if (!rollback.res.ok) expect(rollback.res.error).toEqual({ code: "clock_rollback", message: MSG_ROLLBACK });
+ 502 |   expect(rollback.invoices.ok && rollback.invoices.value.length).toBe(0);
+ 503 |   expect(rollback.products.ok && rollback.products.value.find((p) => p.id === "p-2")?.stockQty).toBe(120);
+ 504 | 
+ 505 |   const valid = await seededCheckout((st) => { st.licenseKey = validKey(); delete st.lease; }, { paymentMode: "cash" });
+ 506 |   expect(valid.res.ok && valid.res.value.totalPaise).toBe(2800);
+ 507 |   expect(valid.invoices.ok && valid.invoices.value.length).toBe(1);
+ 508 |   expect(valid.products.ok && valid.products.value.find((p) => p.id === "p-2")?.stockQty).toBe(119);
+ 509 | });
+ 510 | 
+ 511 | test("B4 fixed-epoch clock boundaries: t0 valid, t0+14d expired, t0+14d+1s expired, last_seen-1s rollback, forward valid", async () => {
+ 512 |   const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
+ 513 |   const dayMs = 86_400_000;
+ 514 |   const expiresMs = t0 + LICENSE_GRACE_DAYS * dayMs;
+ 515 |   const key = makeKey(t0, expiresMs);
+ 516 |   const expires = toIsoSec(expiresMs);
+ 517 | 
+ 518 |   async function checkAt(nowMs: number, lastSeenMs: number) {
+ 519 |     return withStubbedNow(nowMs, () => withFakeStorage({
+ 520 |       licenseKey: key,
+ 521 |       lease: { license_key: key, last_seen: toIsoSec(lastSeenMs), expires_at: expires },
+ 522 |     }, async (map) => {
+ 523 |       const api = new MockPosApi();
+ 524 |       const check = await api.licenseCheck();
+ 525 |       const raw = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as { lease?: { last_seen?: string } };
+ 526 |       return { check, raw };
+ 527 |     }));
+ 528 |   }
+ 529 | 
+ 530 |   const atT0 = await checkAt(t0, t0);
+ 531 |   expect(atT0.check.ok && atT0.check.value).toEqual({ status: "valid", message: "License key is valid." });
+ 532 | 
+ 533 |   const atExpiry = await checkAt(expiresMs, t0);
+ 534 |   expect(atExpiry.check.ok && atExpiry.check.value).toEqual({
+ 535 |     status: "expired", errorCode: LICENSE_EXPIRED, message: MSG_EXPIRED,
+ 536 |   });
+ 537 | 
+ 538 |   const afterExpiry = await checkAt(expiresMs + 1000, t0);
+ 539 |   expect(afterExpiry.check.ok && afterExpiry.check.value).toEqual({
+ 540 |     status: "expired", errorCode: LICENSE_EXPIRED, message: MSG_EXPIRED,
+ 541 |   });
+ 542 | 
+ 543 |   const lastSeen = t0 + dayMs;
+ 544 |   const beforeLastSeen = await checkAt(lastSeen - 1000, lastSeen);
+ 545 |   expect(beforeLastSeen.check.ok && beforeLastSeen.check.value).toEqual({
+ 546 |     status: "clock_rollback", errorCode: CLOCK_ROLLBACK, message: MSG_ROLLBACK,
+ 547 |   });
+ 548 | 
+ 549 |   const forward = await checkAt(t0 + dayMs, t0);
+ 550 |   expect(forward.check.ok && forward.check.value).toEqual({ status: "valid", message: "License key is valid." });
+ 551 |   expect(forward.raw.lease?.last_seen).toBe("2026-01-02T00:00:00Z");
+ 552 | });
+ 553 | 
+ 554 | test("B6 real valid check writes last_seen then stepping clock back 1s -> CLOCK_ROLLBACK on check, verify, and lease", async () => {
+ 555 |   const base = Date.UTC(2026, 0, 1, 0, 0, 0);
+ 556 |   const dayMs = 86_400_000;
+ 557 |   const tValid = base + 123;
+ 558 |   const key = makeKey(base, base + LICENSE_GRACE_DAYS * dayMs);
+ 559 |   let nowMs = tValid;
+ 560 |   const original = Date.now;
+ 561 |   Date.now = () => nowMs;
+ 562 |   try {
+ 563 |     await withFakeStorage({ licenseKey: key }, async (map) => {
+ 564 |       const api = new MockPosApi();
+ 565 | 
+ 566 |       const first = await api.licenseCheck();
+ 567 |       expect(first.ok && first.value.status).toBe("valid");
+ 568 |       const stored = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as { lease?: { last_seen?: string } };
+ 569 |       expect(stored.lease?.last_seen).toBeTruthy();
+ 570 | 
+ 571 |       nowMs = tValid - 1000;
+ 572 |       const rolledCheck = await api.licenseCheck();
+ 573 |       expect(rolledCheck.ok && rolledCheck.value).toEqual({
+ 574 |         status: "clock_rollback", errorCode: CLOCK_ROLLBACK, message: MSG_ROLLBACK,
+ 575 |       });
+ 576 | 
+ 577 |       nowMs = tValid;
+ 578 |       const ver = await api.licenseVerify(key);
+ 579 |       expect(ver.ok && ver.value.status).toBe("valid");
+ 580 |       nowMs = tValid - 1000;
+ 581 |       const rolledVerify = await api.licenseVerify(key);
+ 582 |       expect(rolledVerify.ok && rolledVerify.value).toEqual({
+ 583 |         status: "clock_rollback", errorCode: CLOCK_ROLLBACK, message: MSG_ROLLBACK,
+ 584 |       });
+ 585 | 
+ 586 |       nowMs = tValid;
+ 587 |       const lease1 = await api.licenseLease({ license_key: key });
+ 588 |       expect(lease1.ok).toBe(true);
+ 589 |       nowMs = tValid - 1000;
+ 590 |       const rolledLease = await api.licenseLease({ license_key: key });
+ 591 |       expect(rolledLease.ok).toBe(false);
+ 592 |       if (!rolledLease.ok) expect(rolledLease.error).toEqual({ code: "clock_rollback", message: MSG_ROLLBACK });
+ 593 | 
+ 594 |       const legacy = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as Record<string, unknown>;
+ 595 |       legacy.lease = {
+ 596 |         license_key: key,
+ 597 |         last_seen: "2026-01-01T00:00:00.123Z",
+ 598 |         expires_at: toIsoSec(base + LICENSE_GRACE_DAYS * dayMs),
+ 599 |       };
+ 600 |       map.set("hal-khata-pos-v1", JSON.stringify(legacy));
+ 601 |       const legacyApi = new MockPosApi();
+ 602 |       const rolledLegacy = await legacyApi.licenseCheck();
+ 603 |       expect(rolledLegacy.ok && rolledLegacy.value).toEqual({
+ 604 |         status: "clock_rollback", errorCode: CLOCK_ROLLBACK, message: MSG_ROLLBACK,
+ 605 |       });
+ 606 |     });
+ 607 |   } finally {
+ 608 |     Date.now = original;
+ 609 |   }
+ 610 | });
+```
+
+## apps/pos/tests/bridge.spec.ts
+```
+   1 | import { expect, test } from "@playwright/test";
+   2 | import { TauriPosApi } from "../src/services/posApi";
+   3 | 
+   4 | test("TauriPosApi maps all PosApi methods to command names and IPC payloads", async () => {
+   5 |   const lsMap = new Map<string, string>();
+   6 |   (globalThis as Record<string, unknown>).localStorage = {
+   7 |     getItem: (k: string) => lsMap.get(k) ?? null,
+   8 |     setItem: (k: string, v: string) => { lsMap.set(k, v); },
+   9 |     removeItem: (k: string) => { lsMap.delete(k); },
+  10 |     clear: () => { lsMap.clear(); },
+  11 |   };
+  12 |   const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+  13 |   const snakeSettings = {
+  14 |     id: "1", shop_name: "Hal-Khata", upi_id: "shop@okicici", phone: null,
+  15 |     address: null, gstin: null, updated_at: "2026-01-01T00:00:00Z",
+  16 |     invoice_prefix: "INV",
+  17 |     printer_type: "usb", printer_name: "USB Printer (Mock)", printer_address: "/dev/ttyUSB0",
+  18 |     paper_width_mm: 80, auto_print: true,
+  19 |   };
+  20 |   const snakeBatch = {
+  21 |     id: "b1", product_id: "p1", batch_code: "TS1K-0001-B01", cost_price_paise: 2400,
+  22 |     qty_received: 10, qty_remaining: 8, expiry_date: null, created_at: "2026-01-01T00:00:00Z",
+  23 |   };
+  24 |   // Rust extended structs are snake_case (b-03 spec §4.2).
+  25 |   const snakeProduct = {
+  26 |     id: "p1", name: "Tea", sku: "TEA-0001", unit: "pcs",
+  27 |     unit_price_paise: 100, mrp_paise: 120, gst_rate_bps: 500,
+  28 |     stock_qty: 4, low_threshold: 1, cost_paise: 80,
+  29 |     image_path: "product_images/p1.webp", barcode: "890111",
+  30 |     updated_at: "2026-01-01T00:00:00Z", device_id: "local-device",
+  31 |   };
+  32 |   const snakeCartItem = {
+  33 |     product_id: "p1", qty: 2, unit_price_paise: 100, batch_id: "b1", cost_price_paise: 80,
+  34 |   };
+  35 |   const snakeHeldBill = {
+  36 |     id: "h1", label: "Table 1", items: [snakeCartItem], createdAt: "2026-01-01T00:00:00Z",
+  37 |   };
+  38 |   const snakeInvoice = {
+  39 |     id: "inv1", invoice_no: "INV-0001", items: [snakeCartItem],
+  40 |     subtotal_paise: 200, gst_paise: 10, cgst_paise: 5, sgst_paise: 5,
+  41 |     total_paise: 210, round_off_paise: 0, discount_paise: 0,
+  42 |     payment_mode: "cash", created_at: "2026-01-01T00:00:00Z",
+  43 |   };
+  44 |   const okVal = (value: unknown) => ({ ok: true, value });
+  45 |   const invokeStub = async <T>(
+  46 |     command: string,
+  47 |     args?: Record<string, unknown>,
+  48 |   ): Promise<T> => {
+  49 |     calls.push({ command, args: args ?? {} });
+  50 |     switch (command) {
+  51 |       case "store_settings_get":
+  52 |       case "store_settings_update":
+  53 |         return okVal(snakeSettings) as T;
+  54 |       case "bulk_import_products":
+  55 |         return okVal({ imported: 1, errors: [] }) as T;
+  56 |       case "save_product_image":
+  57 |         return okVal("product_images/p1.webp") as T;
+  58 |       case "list_product_batches":
+  59 |         return okVal([snakeBatch]) as T;
+  60 |       case "resolve_scan_code":
+  61 |         return okVal({
+  62 |           type: "batch", productId: "p1", productName: "Tata Salt 1kg",
+  63 |           sku: "TS1K-0001", batchId: "b1", batchCode: "TS1K-0001-B01",
+  64 |         }) as T;
+  65 |       case "product_list":
+  66 |         return okVal([snakeProduct]) as T;
+  67 |       case "product_add":
+  68 |       case "product_update":
+  69 |       case "product_get":
+  70 |       case "stock_in":
+  71 |         return okVal(
+  72 |           command === "product_get" ? snakeProduct : snakeProduct,
+  73 |         ) as T;
+  74 |       case "cart_list":
+  75 |       case "cart_add":
+  76 |       case "cart_update":
+  77 |       case "cart_remove":
+  78 |         return okVal([snakeCartItem]) as T;
+  79 |       case "held_bill_list":
+  80 |         return okVal([snakeHeldBill]) as T;
+  81 |       case "held_bill_hold":
+  82 |       case "held_bill_recall":
+  83 |         return okVal(snakeHeldBill) as T;
+  84 |       case "checkout":
+  85 |         return okVal(snakeInvoice) as T;
+  86 |       case "list_printers":
+  87 |         return okVal([{
+  88 |           id: "bt-00:11:22:33:44:55", name: "RPP02N", type: "bluetooth",
+  89 |           address: "00:11:22:33:44:55", paperWidth: 58,
+  90 |         }]) as T;
+  91 |       case "print_receipt":
+  92 |       case "print_test_receipt":
+  93 |         return okVal({ success: true, message: null }) as T;
+  94 |       default:
+  95 |         return okVal(undefined) as T;
+  96 |     }
+  97 |   };
+  98 |   const api = new TauriPosApi(invokeStub);
+  99 |   const product = {
+ 100 |     name: "Tea",
+ 101 |     sku: "tea",
+ 102 |     unit: "pcs" as const,
+ 103 |     unitPricePaise: 100,
+ 104 |     mrpPaise: 120,
+ 105 |     gstRateBps: 500 as const,
+ 106 |     stockQty: 4,
+ 107 |     lowThreshold: 1,
+ 108 |     costPaise: 80,
+ 109 |     imagePath: "product_images/p1.webp",
+ 110 |     barcode: "890111",
+ 111 |   };
+ 112 |   const patch = { unitPricePaise: 90, barcode: "890222" };
+ 113 |   const input = { paymentMode: "cash" as const, roundOffPaise: -1 };
+ 114 | 
+ 115 |   const importItem = {
+ 116 |     name: "Tea 250g", sellingPriceRupees: 28.5, costPriceRupees: 24, stockQty: 40,
+ 117 |     unit: "pcs" as const, gstRatePercent: 5 as const, barcode: "IMP-1",
+ 118 |   };
+ 119 |   const results = await Promise.all([
+ 120 |     api.listProducts(),
+ 121 |     api.addProduct(product),
+ 122 |     api.updateProduct("p1", patch),
+ 123 |     api.getProduct("p1"),
+ 124 |     api.stockIn("p1", 2),
+ 125 |     api.listCustomers(),
+ 126 |     api.recordPayment("c1", 100, "note"),
+ 127 |     api.listKhata("c1"),
+ 128 |     api.listCart(),
+ 129 |     api.addToCart("p1", 2),
+ 130 |     api.updateCartItem("p1", 3),
+ 131 |     api.removeCartItem("p1"),
+ 132 |     api.clearCart(),
+ 133 |     api.listHeldBills(),
+ 134 |     api.holdBill("Table 1"),
+ 135 |     api.recallHeldBill("h1"),
+ 136 |     api.deleteHeldBill("h1"),
+ 137 |     api.checkout(input),
+ 138 |     api.listInsights(),
+ 139 |     api.getStoreSettings(),
+ 140 |     api.updateStoreSettings({ shopName: "Hal-Khata", upiId: "shop@okicici" }),
+ 141 |     api.bulkImportProducts([importItem]),
+ 142 |     api.saveProductImage("p1", "aGVsbG8="),
+ 143 |     api.listProductBatches("p1"),
+ 144 |     api.resolveScanCode("TS1K-0001-B01"),
+ 145 |     api.listPrinters(),
+ 146 |     api.printReceipt("inv1"),
+ 147 |     api.printTestReceipt(),
+ 148 |     api.updateStoreSettings({ hardware: { printerType: "usb", printerName: "USB Printer (Mock)", printerAddress: "/dev/ttyUSB0", paperWidth: 80, autoPrint: true } }),
+ 149 |     api.addToCart("p1", 1, "b1"),
+ 150 |   ]);
+ 151 | 
+ 152 |   // Extended-struct mappers: snake_case (Rust) -> camelCase (TS), §4.2 fields.
+ 153 |   const camelProduct = {
+ 154 |     id: "p1", name: "Tea", sku: "TEA-0001", unit: "pcs",
+ 155 |     unitPricePaise: 100, mrpPaise: 120, gstRateBps: 500,
+ 156 |     stockQty: 4, lowThreshold: 1, costPaise: 80,
+ 157 |     imagePath: "product_images/p1.webp", barcode: "890111",
+ 158 |   };
+ 159 |   const listRes = results[0];
+ 160 |   expect(listRes.ok && listRes.value).toEqual([camelProduct]);
+ 161 |   const addRes = results[1];
+ 162 |   expect(addRes.ok && addRes.value).toEqual(camelProduct);
+ 163 |   const cartRes = results[8];
+ 164 |   expect(cartRes.ok && cartRes.value).toEqual([
+ 165 |     { productId: "p1", qty: 2, unitPricePaise: 100, batchId: "b1", costPricePaise: 80 },
+ 166 |   ]);
+ 167 |   const heldRes = results[13];
+ 168 |   expect(heldRes.ok && heldRes.value).toEqual([{
+ 169 |     id: "h1", label: "Table 1",
+ 170 |     items: [{ productId: "p1", qty: 2, unitPricePaise: 100, batchId: "b1", costPricePaise: 80 }],
+ 171 |     createdAt: "2026-01-01T00:00:00Z",
+ 172 |   }]);
+ 173 |   const invRes = results[17];
+ 174 |   expect(invRes.ok && invRes.value).toEqual({
+ 175 |     id: "inv1", invoiceNo: "INV-0001",
+ 176 |     items: [{ productId: "p1", qty: 2, unitPricePaise: 100, batchId: "b1", costPricePaise: 80 }],
+ 177 |     subtotalPaise: 200, gstPaise: 10, cgstPaise: 5, sgstPaise: 5,
+ 178 |     totalPaise: 210, roundOffPaise: 0, discountPaise: 0,
+ 179 |     paymentMode: "cash", createdAt: "2026-01-01T00:00:00Z",
+ 180 |   });
+ 181 | 
+ 182 |   // snake_case (Rust) -> camelCase (TS) mapping for the 6 new methods.
+ 183 |   const settingsRes = results[19];
+ 184 |   expect(settingsRes.ok && settingsRes.value).toEqual({
+ 185 |     id: "1", shopName: "Hal-Khata", upiId: "shop@okicici", phone: null,
+ 186 |     address: null, gstin: null, updatedAt: "2026-01-01T00:00:00Z", invoicePrefix: "INV",
+ 187 |     hardware: { printerType: "usb", printerName: "USB Printer (Mock)", printerAddress: "/dev/ttyUSB0", paperWidth: 80, autoPrint: true },
+ 188 |     roundOffMode: "customer", round_off_mode: "customer",
+ 189 |     googleEmail: null, googleRefreshToken: null, googleClientId: null, lastDriveBackupAt: null, lastDriveBackupSizeBytes: null,
+ 190 |     maxHeldBills: 3, max_held_bills: 3,
+ 191 |   });
+ 192 |   const importRes = results[21];
+ 193 |   expect(importRes.ok && importRes.value).toEqual({ imported: 1, errors: [] });
+ 194 |   const batchesRes = results[23];
+ 195 |   expect(batchesRes.ok && batchesRes.value).toEqual([{
+ 196 |     id: "b1", productId: "p1", batchCode: "TS1K-0001-B01", costPricePaise: 2400,
+ 197 |     qtyReceived: 10, qtyRemaining: 8, expiryDate: null, createdAt: "2026-01-01T00:00:00Z",
+ 198 |   }]);
+ 199 |   // b-04 printer IPC: camelCase wire passes through 1:1.
+ 200 |   const printersRes = results[25];
+ 201 |   expect(printersRes.ok && printersRes.value).toEqual([{
+ 202 |     id: "bt-00:11:22:33:44:55", name: "RPP02N", type: "bluetooth",
+ 203 |     address: "00:11:22:33:44:55", paperWidth: 58,
+ 204 |   }]);
+ 205 |   const printRes = results[26];
+ 206 |   expect(printRes.ok && printRes.value).toEqual({ success: true, message: null });
+ 207 |   const testPrintRes = results[27];
+ 208 |   expect(testPrintRes.ok && testPrintRes.value).toEqual({ success: true, message: null });
+ 209 |   const hwSettingsRes = results[28];
+ 210 |   expect(hwSettingsRes.ok && hwSettingsRes.value.hardware).toEqual({
+ 211 |     printerType: "usb", printerName: "USB Printer (Mock)", printerAddress: "/dev/ttyUSB0", paperWidth: 80, autoPrint: true,
+ 212 |   });
+ 213 |   const scanRes = results[24];
+ 214 |   expect(scanRes.ok && scanRes.value).toEqual({
+ 215 |     type: "batch", productId: "p1", productName: "Tata Salt 1kg",
+ 216 |     sku: "TS1K-0001", batchId: "b1", batchCode: "TS1K-0001-B01",
+ 217 |   });
+ 218 | 
+ 219 |   expect(calls).toEqual([
+ 220 |     { command: "product_list", args: {} },
+ 221 |     {
+ 222 |       command: "product_add",
+ 223 |       args: {
+ 224 |         p: {
+ 225 |           name: "Tea", sku: "tea", unit: "pcs",
+ 226 |           unit_price_paise: 100, mrp_paise: 120, gst_rate_bps: 500,
+ 227 |           stock_qty: 4, low_threshold: 1, cost_paise: 80, barcode: "890111",
+ 228 |         },
+ 229 |       },
+ 230 |     },
+ 231 |     {
+ 232 |       command: "product_update",
+ 233 |       args: { id: "p1", patch: { unit_price_paise: 90, barcode: "890222" } },
+ 234 |     },
+ 235 |     { command: "product_get", args: { id: "p1" } },
+ 236 |     { command: "stock_in", args: { productId: "p1", qty: 2 } },
+ 237 |     { command: "customer_list", args: {} },
+ 238 |     { command: "payment_record", args: { customerId: "c1", amountPaise: 100, note: "note" } },
+ 239 |     { command: "khata_list", args: { customerId: "c1" } },
+ 240 |     { command: "cart_list", args: {} },
+ 241 |     { command: "cart_add", args: { productId: "p1", qty: 2, batchId: null } },
+ 242 |     { command: "cart_update", args: { productId: "p1", qty: 3 } },
+ 243 |     { command: "cart_remove", args: { productId: "p1" } },
+ 244 |     { command: "cart_clear", args: {} },
+ 245 |     { command: "held_bill_list", args: {} },
+ 246 |     { command: "held_bill_hold", args: { label: "Table 1", customerId: null } },
+ 247 |     { command: "held_bill_recall", args: { id: "h1" } },
+ 248 |     { command: "held_bill_delete", args: { id: "h1" } },
+ 249 |     { command: "checkout", args: { input } },
+ 250 |     { command: "insights_list", args: {} },
+ 251 |     { command: "store_settings_get", args: {} },
+ 252 |     { command: "store_settings_update", args: { input: { shop_name: "Hal-Khata", upi_id: "shop@okicici" } } },
+ 253 |     {
+ 254 |       command: "bulk_import_products",
+ 255 |       args: {
+ 256 |         items: [{
+ 257 |           name: "Tea 250g", selling_price_rupees: 28.5, cost_price_rupees: 24, stock_qty: 40,
+ 258 |           unit: "pcs", gst_rate_percent: 5, barcode: "IMP-1",
+ 259 |         }],
+ 260 |       },
+ 261 |     },
+ 262 |     { command: "save_product_image", args: { productId: "p1", base64Webp: "aGVsbG8=" } },
+ 263 |     { command: "list_product_batches", args: { productId: "p1" } },
+ 264 |     { command: "resolve_scan_code", args: { code: "TS1K-0001-B01" } },
+ 265 |     { command: "list_printers", args: {} },
+ 266 |     { command: "print_receipt", args: { invoiceId: "inv1" } },
+ 267 |     { command: "print_test_receipt", args: {} },
+ 268 |     {
+ 269 |       command: "store_settings_update",
+ 270 |       args: {
+ 271 |         input: {
+ 272 |           printer_type: "usb", printer_name: "USB Printer (Mock)", printer_address: "/dev/ttyUSB0",
+ 273 |           paper_width_mm: 80, auto_print: true,
+ 274 |         },
+ 275 |       },
+ 276 |     },
+ 277 |     { command: "cart_add", args: { productId: "p1", qty: 1, batchId: "b1" } },
+ 278 |   ]);
+ 279 | });
 ```
 
 ## apps/pos/tests/pos.spec.ts
@@ -14581,501 +15164,520 @@ Added regular file .agent/plan/b-10-audit-packet.md:
    7 | 
    8 | const GST = [0, 500, 1200, 1800, 2800] as const;
    9 | 
-  10 | // Fresh isolated MockPosApi state per test via the localStorage seam
-  11 | // (storageGet prefers localStorage when present, so a fresh fake reseeds).
-  12 | function freshApi() {
-  13 |   const map = new Map<string, string>();
-  14 |   const fake = {
-  15 |     getItem: (k: string) => map.get(k) ?? null,
-  16 |     setItem: (k: string, v: string) => { map.set(k, v); },
-  17 |     removeItem: (k: string) => { map.delete(k); },
-  18 |     clear: () => { map.clear(); },
-  19 |   };
-  20 |   (globalThis as Record<string, unknown>).localStorage = fake;
-  21 |   return { api: new MockPosApi(), storage: fake, map };
-  22 | }
-  23 | 
-  24 | const fractionalQty = fc.float({ min: Math.fround(0.25), max: 50, noNaN: true }).filter((v) => !Number.isInteger(v));
-  25 | const productArb: fc.Arbitrary<Product> = fc.record({
-  26 |   id: fc.integer({ min: 0, max: 1_000_000 }).map((n) => `prop-${n}`),
-  27 |   name: fc.string({ minLength: 1, maxLength: 20 }),
-  28 |   sku: fc.string({ minLength: 1, maxLength: 10 }),
-  29 |   unit: fc.constantFrom("pcs" as const, "kg" as const, "g" as const, "ltr" as const),
-  30 |   unitPricePaise: fc.integer({ min: 0, max: 1_000_000 }),
-  31 |   gstRateBps: fc.constantFrom(...GST),
-  32 |   stockQty: fc.integer({ min: 0, max: 1000 }),
-  33 |   lowThreshold: fc.integer({ min: 0, max: 100 }),
-  34 |   costPaise: fc.integer({ min: 0, max: 1_000_000 }),
-  35 | }).map((p) => ({ ...p, mrpPaise: p.unitPricePaise + 100 }));
-  36 | 
-  37 | test("locked paise formulas hold for arbitrary carts", async () => {
-  38 |   fc.assert(fc.property(
-  39 |     fc.array(productArb, { maxLength: 8 }),
-  40 |     fc.array(fc.record({
-  41 |       qty: fc.float({ min: Math.fround(0.01), max: 100, noNaN: true }),
-  42 |       discountPaise: fc.integer({ min: 0, max: 500000 }),
-  43 |       roundOffPaise: fc.integer({ min: -1000, max: 1000 }),
-  44 |     }), { maxLength: 8 }),
-  45 |     (products, lines) => {
-  46 |       const seen = new Set<string>();
-  47 |       const items: CartItem[] = [];
-  48 |       for (const [i, line] of lines.entries()) {
-  49 |         const p = products[i % Math.max(1, products.length)];
-  50 |         if (!p || seen.has(p.id)) continue;
-  51 |         seen.add(p.id);
-  52 |         items.push({ productId: p.id, qty: line.qty, unitPricePaise: p.unitPricePaise });
-  53 |       }
-  54 |       const discountPaise = lines[0]?.discountPaise ?? 0;
-  55 |       const roundOffPaise = lines[0]?.roundOffPaise ?? 0;
-  56 |       const t = previewInvoiceTotals(items, products, discountPaise, roundOffPaise);
-  57 |       let subtotal = 0; let gst = 0;
-  58 |       for (const item of items) {
-  59 |         const p = products.find((x) => x.id === item.productId)!;
-  60 |         const gross = Math.round(item.unitPricePaise * item.qty);
-  61 |         expect(lineGrossPaise(item)).toBe(gross);
-  62 |         expect(lineGstPaiseFor(gross, p.gstRateBps)).toBe(Math.round((gross * p.gstRateBps) / (10000 + p.gstRateBps)));
-  63 |         subtotal += gross;
-  64 |         gst += lineGstPaiseFor(gross, p.gstRateBps);
-  65 |       }
-  66 |       expect(t.subtotalPaise).toBe(subtotal);
-  67 |       expect(t.gstPaise).toBe(gst);
-  68 |       expect(t.cgstPaise + t.sgstPaise).toBe(t.gstPaise);
-  69 |       expect(t.cgstPaise).toBe(Math.floor(t.gstPaise / 2));
-  70 |       expect(t.totalPaise).toBe(Math.max(0, subtotal - discountPaise + roundOffPaise));
-  71 |       expect(t.totalPaise).toBeGreaterThanOrEqual(0);
-  72 |     },
-  73 |   ), { numRuns: 200 });
-  74 | });
-  75 | 
-  76 | test("MockPosApi checkout invariants hold for arbitrary valid sales", async () => {
-  77 |   const api = new MockPosApi();
-  78 |   await fc.assert(fc.asyncProperty(
-  79 |     fc.record({
-  80 |       price: fc.integer({ min: 1, max: 100000 }),
-  81 |       gstRateBps: fc.constantFrom(...GST),
-  82 |       qty: fc.integer({ min: 1, max: 20 }),
-  83 |       discountPaise: fc.integer({ min: 0, max: 5000 }),
-  84 |       roundOffPaise: fc.integer({ min: -99, max: 99 }),
-  85 |     }),
-  86 |     async (sale) => {
-  87 |       const created = await api.addProduct({
-  88 |         name: "Prop Item", sku: `PROP-${sale.price}-${sale.qty}-${sale.gstRateBps}`,
-  89 |         unit: "pcs", unitPricePaise: sale.price, mrpPaise: sale.price,
-  90 |         gstRateBps: sale.gstRateBps, stockQty: 1000, lowThreshold: 1,
-  91 |         costPaise: Math.min(sale.price, 1000),
-  92 |       });
-  93 |       expect(created.ok).toBe(true);
-  94 |       if (!created.ok) return;
-  95 |       const added = await api.addToCart(created.value.id, sale.qty);
-  96 |       expect(added.ok).toBe(true);
-  97 |       const inv = await api.checkout({ paymentMode: "cash", discountPaise: sale.discountPaise, roundOffPaise: sale.roundOffPaise });
-  98 |       const gross = Math.round(sale.price * sale.qty);
-  99 |       // b-03.1 airlocks: discount > subtotal or negative total -> invalid_amount.
- 100 |       if (sale.discountPaise > gross || gross - sale.discountPaise + sale.roundOffPaise < 0) {
- 101 |         expect(inv.ok).toBe(false);
- 102 |         if (!inv.ok) expect(inv.error.code).toBe("invalid_amount");
- 103 |         await api.clearCart();
- 104 |         return;
- 105 |       }
- 106 |       expect(inv.ok).toBe(true);
- 107 |       if (!inv.ok) return;
- 108 |       const gst = Math.round((gross * sale.gstRateBps) / (10000 + sale.gstRateBps));
- 109 |       expect(inv.value.subtotalPaise).toBe(gross);
- 110 |       expect(inv.value.gstPaise).toBe(gst);
- 111 |       expect(inv.value.cgstPaise + inv.value.sgstPaise).toBe(inv.value.gstPaise);
- 112 |       expect(inv.value.totalPaise).toBe(gross - sale.discountPaise + sale.roundOffPaise);
- 113 |     },
- 114 |   ), { numRuns: 50 });
- 115 | });
- 116 | 
- 117 | test("MockPosApi rejects invalid paise and empty-cart checkout without throwing", async () => {
- 118 |   const api = new MockPosApi();
- 119 |   const bad = await api.recordPayment("c-1", 10.5);
- 120 |   expect(bad.ok).toBe(false);
- 121 |   if (!bad.ok) expect(bad.error.code).toBe("invalid_amount");
- 122 |   const empty = await api.checkout({ paymentMode: "cash" });
- 123 |   expect(empty.ok).toBe(false);
- 124 |   if (!empty.ok) expect(empty.error.code).toBe("empty_cart");
- 125 |   const hold = await api.holdBill("Empty");
- 126 |   expect(hold.ok).toBe(false);
- 127 |   if (!hold.ok) expect(hold.error.code).toBe("empty_cart");
- 128 | });
- 129 | 
- 130 | test("qty rules: pcs rejects fractional, kg/g/ltr accept fractional (fast-check)", async () => {
- 131 |   await fc.assert(fc.asyncProperty(
- 132 |     fc.constantFrom("kg" as const, "g" as const, "ltr" as const),
- 133 |     fractionalQty,
- 134 |     async (unit, qty) => {
- 135 |       const { api } = freshApi();
- 136 |       const seeded = await api.listProducts();
- 137 |       expect(seeded.ok).toBe(true);
- 138 |       if (!seeded.ok) return;
- 139 |       let product = seeded.value.find((p) => p.unit === unit);
- 140 |       if (!product) {
- 141 |         const created = await api.addProduct({
- 142 |           name: `Qty ${unit}`, sku: `QTY-${unit}`, unit, unitPricePaise: 1000, mrpPaise: 1000,
- 143 |           gstRateBps: 0, stockQty: 10000, lowThreshold: 0, costPaise: 500,
- 144 |         });
- 145 |         expect(created.ok).toBe(true);
- 146 |         if (!created.ok) return;
- 147 |         product = created.value;
- 148 |       }
- 149 |       const added = await api.addToCart(product.id, qty);
- 150 |       expect(added.ok).toBe(true);
- 151 |       const stocked = await api.stockIn(product.id, qty);
- 152 |       expect(stocked.ok).toBe(true);
- 153 |       // pcs rejects fractional qty on cart add, cart update, and stock-in.
- 154 |       const pcs = seeded.value.find((p) => p.unit === "pcs")!;
- 155 |       expect((await api.addToCart(pcs.id, qty)).ok).toBe(false);
- 156 |       const badAdd = await api.addToCart(pcs.id, qty);
- 157 |       if (!badAdd.ok) expect(badAdd.error.code).toBe("invalid_qty");
- 158 |       await api.addToCart(pcs.id, 1);
- 159 |       const badUpdate = await api.updateCartItem(pcs.id, qty);
- 160 |       expect(badUpdate.ok).toBe(false);
- 161 |       if (!badUpdate.ok) expect(badUpdate.error.code).toBe("invalid_qty");
- 162 |       const badStock = await api.stockIn(pcs.id, qty);
- 163 |       expect(badStock.ok).toBe(false);
- 164 |       if (!badStock.ok) expect(badStock.error.code).toBe("invalid_qty");
- 165 |     },
- 166 |   ), { numRuns: 30 });
- 167 | });
- 168 | 
- 169 | test("unitPricePaise > mrpPaise rejected on addProduct and updateProduct (fast-check)", async () => {
- 170 |   const { api } = freshApi();
- 171 |   await fc.assert(fc.asyncProperty(
- 172 |     fc.integer({ min: 1, max: 500000 }),
- 173 |     fc.integer({ min: 1, max: 500000 }),
- 174 |     async (price, over) => {
- 175 |       const badAdd = await api.addProduct({
- 176 |         name: "Over MRP", sku: "OVER-MRP", unit: "pcs",
- 177 |         unitPricePaise: price + over, mrpPaise: price, gstRateBps: 1200,
- 178 |         stockQty: 1, lowThreshold: 0, costPaise: 1,
- 179 |       });
- 180 |       expect(badAdd.ok).toBe(false);
- 181 |       if (!badAdd.ok) expect(badAdd.error.code).toBe("invalid_amount");
- 182 |     },
- 183 |   ), { numRuns: 30 });
- 184 |   const created = await api.addProduct({
- 185 |     name: "Patch Me", sku: "PATCH-ME", unit: "pcs",
- 186 |     unitPricePaise: 10000, mrpPaise: 12000, gstRateBps: 0, stockQty: 5, lowThreshold: 1, costPaise: 5000,
- 187 |   });
- 188 |   expect(created.ok).toBe(true);
- 189 |   if (!created.ok) return;
+  10 | function b64url(input: string | Uint8Array): string {
+  11 |   const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+  12 |   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  13 | }
+  14 | function validMockLicenseKey(): string {
+  15 |   const now = Date.now();
+  16 |   const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  17 |   const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+  18 |   return `${b64url(json)}.${b64url(new Uint8Array(64).fill(7))}`;
+  19 | }
+  20 | function seedValidLicense(map: Map<string, string>) {
+  21 |   new MockPosApi();
+  22 |   const st = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as Record<string, unknown>;
+  23 |   st.licenseKey = validMockLicenseKey();
+  24 |   delete st.lease;
+  25 |   map.set("hal-khata-pos-v1", JSON.stringify(st));
+  26 | }
+  27 | 
+  28 | // Fresh isolated MockPosApi state per test via the localStorage seam
+  29 | // (storageGet prefers localStorage when present, so a fresh fake reseeds).
+  30 | function freshApi() {
+  31 |   const map = new Map<string, string>();
+  32 |   const fake = {
+  33 |     getItem: (k: string) => map.get(k) ?? null,
+  34 |     setItem: (k: string, v: string) => { map.set(k, v); },
+  35 |     removeItem: (k: string) => { map.delete(k); },
+  36 |     clear: () => { map.clear(); },
+  37 |   };
+  38 |   (globalThis as Record<string, unknown>).localStorage = fake;
+  39 |   seedValidLicense(map);
+  40 |   return { api: new MockPosApi(), storage: fake, map };
+  41 | }
+  42 | 
+  43 | const fractionalQty = fc.float({ min: Math.fround(0.25), max: 50, noNaN: true }).filter((v) => !Number.isInteger(v));
+  44 | const productArb: fc.Arbitrary<Product> = fc.record({
+  45 |   id: fc.integer({ min: 0, max: 1_000_000 }).map((n) => `prop-${n}`),
+  46 |   name: fc.string({ minLength: 1, maxLength: 20 }),
+  47 |   sku: fc.string({ minLength: 1, maxLength: 10 }),
+  48 |   unit: fc.constantFrom("pcs" as const, "kg" as const, "g" as const, "ltr" as const),
+  49 |   unitPricePaise: fc.integer({ min: 0, max: 1_000_000 }),
+  50 |   gstRateBps: fc.constantFrom(...GST),
+  51 |   stockQty: fc.integer({ min: 0, max: 1000 }),
+  52 |   lowThreshold: fc.integer({ min: 0, max: 100 }),
+  53 |   costPaise: fc.integer({ min: 0, max: 1_000_000 }),
+  54 | }).map((p) => ({ ...p, mrpPaise: p.unitPricePaise + 100 }));
+  55 | 
+  56 | test("locked paise formulas hold for arbitrary carts", async () => {
+  57 |   fc.assert(fc.property(
+  58 |     fc.array(productArb, { maxLength: 8 }),
+  59 |     fc.array(fc.record({
+  60 |       qty: fc.float({ min: Math.fround(0.01), max: 100, noNaN: true }),
+  61 |       discountPaise: fc.integer({ min: 0, max: 500000 }),
+  62 |       roundOffPaise: fc.integer({ min: -1000, max: 1000 }),
+  63 |     }), { maxLength: 8 }),
+  64 |     (products, lines) => {
+  65 |       const seen = new Set<string>();
+  66 |       const items: CartItem[] = [];
+  67 |       for (const [i, line] of lines.entries()) {
+  68 |         const p = products[i % Math.max(1, products.length)];
+  69 |         if (!p || seen.has(p.id)) continue;
+  70 |         seen.add(p.id);
+  71 |         items.push({ productId: p.id, qty: line.qty, unitPricePaise: p.unitPricePaise });
+  72 |       }
+  73 |       const discountPaise = lines[0]?.discountPaise ?? 0;
+  74 |       const roundOffPaise = lines[0]?.roundOffPaise ?? 0;
+  75 |       const t = previewInvoiceTotals(items, products, discountPaise, roundOffPaise);
+  76 |       let subtotal = 0; let gst = 0;
+  77 |       for (const item of items) {
+  78 |         const p = products.find((x) => x.id === item.productId)!;
+  79 |         const gross = Math.round(item.unitPricePaise * item.qty);
+  80 |         expect(lineGrossPaise(item)).toBe(gross);
+  81 |         expect(lineGstPaiseFor(gross, p.gstRateBps)).toBe(Math.round((gross * p.gstRateBps) / (10000 + p.gstRateBps)));
+  82 |         subtotal += gross;
+  83 |         gst += lineGstPaiseFor(gross, p.gstRateBps);
+  84 |       }
+  85 |       expect(t.subtotalPaise).toBe(subtotal);
+  86 |       expect(t.gstPaise).toBe(gst);
+  87 |       expect(t.cgstPaise + t.sgstPaise).toBe(t.gstPaise);
+  88 |       expect(t.cgstPaise).toBe(Math.floor(t.gstPaise / 2));
+  89 |       expect(t.totalPaise).toBe(Math.max(0, subtotal - discountPaise + roundOffPaise));
+  90 |       expect(t.totalPaise).toBeGreaterThanOrEqual(0);
+  91 |     },
+  92 |   ), { numRuns: 200 });
+  93 | });
+  94 | 
+  95 | test("MockPosApi checkout invariants hold for arbitrary valid sales", async () => {
+  96 |   const { api } = freshApi();
+  97 |   await fc.assert(fc.asyncProperty(
+  98 |     fc.record({
+  99 |       price: fc.integer({ min: 1, max: 100000 }),
+ 100 |       gstRateBps: fc.constantFrom(...GST),
+ 101 |       qty: fc.integer({ min: 1, max: 20 }),
+ 102 |       discountPaise: fc.integer({ min: 0, max: 5000 }),
+ 103 |       roundOffPaise: fc.integer({ min: -99, max: 99 }),
+ 104 |     }),
+ 105 |     async (sale) => {
+ 106 |       const created = await api.addProduct({
+ 107 |         name: "Prop Item", sku: `PROP-${sale.price}-${sale.qty}-${sale.gstRateBps}`,
+ 108 |         unit: "pcs", unitPricePaise: sale.price, mrpPaise: sale.price,
+ 109 |         gstRateBps: sale.gstRateBps, stockQty: 1000, lowThreshold: 1,
+ 110 |         costPaise: Math.min(sale.price, 1000),
+ 111 |       });
+ 112 |       expect(created.ok).toBe(true);
+ 113 |       if (!created.ok) return;
+ 114 |       const added = await api.addToCart(created.value.id, sale.qty);
+ 115 |       expect(added.ok).toBe(true);
+ 116 |       const inv = await api.checkout({ paymentMode: "cash", discountPaise: sale.discountPaise, roundOffPaise: sale.roundOffPaise });
+ 117 |       const gross = Math.round(sale.price * sale.qty);
+ 118 |       // b-03.1 airlocks: discount > subtotal or negative total -> invalid_amount.
+ 119 |       if (sale.discountPaise > gross || gross - sale.discountPaise + sale.roundOffPaise < 0) {
+ 120 |         expect(inv.ok).toBe(false);
+ 121 |         if (!inv.ok) expect(inv.error.code).toBe("invalid_amount");
+ 122 |         await api.clearCart();
+ 123 |         return;
+ 124 |       }
+ 125 |       expect(inv.ok).toBe(true);
+ 126 |       if (!inv.ok) return;
+ 127 |       const gst = Math.round((gross * sale.gstRateBps) / (10000 + sale.gstRateBps));
+ 128 |       expect(inv.value.subtotalPaise).toBe(gross);
+ 129 |       expect(inv.value.gstPaise).toBe(gst);
+ 130 |       expect(inv.value.cgstPaise + inv.value.sgstPaise).toBe(inv.value.gstPaise);
+ 131 |       expect(inv.value.totalPaise).toBe(gross - sale.discountPaise + sale.roundOffPaise);
+ 132 |     },
+ 133 |   ), { numRuns: 50 });
+ 134 | });
+ 135 | 
+ 136 | test("MockPosApi rejects invalid paise and empty-cart checkout without throwing", async () => {
+ 137 |   const { api } = freshApi();
+ 138 |   const bad = await api.recordPayment("c-1", 10.5);
+ 139 |   expect(bad.ok).toBe(false);
+ 140 |   if (!bad.ok) expect(bad.error.code).toBe("invalid_amount");
+ 141 |   const empty = await api.checkout({ paymentMode: "cash" });
+ 142 |   expect(empty.ok).toBe(false);
+ 143 |   if (!empty.ok) expect(empty.error.code).toBe("empty_cart");
+ 144 |   const hold = await api.holdBill("Empty");
+ 145 |   expect(hold.ok).toBe(false);
+ 146 |   if (!hold.ok) expect(hold.error.code).toBe("empty_cart");
+ 147 | });
+ 148 | 
+ 149 | test("qty rules: pcs rejects fractional, kg/g/ltr accept fractional (fast-check)", async () => {
+ 150 |   await fc.assert(fc.asyncProperty(
+ 151 |     fc.constantFrom("kg" as const, "g" as const, "ltr" as const),
+ 152 |     fractionalQty,
+ 153 |     async (unit, qty) => {
+ 154 |       const { api } = freshApi();
+ 155 |       const seeded = await api.listProducts();
+ 156 |       expect(seeded.ok).toBe(true);
+ 157 |       if (!seeded.ok) return;
+ 158 |       let product = seeded.value.find((p) => p.unit === unit);
+ 159 |       if (!product) {
+ 160 |         const created = await api.addProduct({
+ 161 |           name: `Qty ${unit}`, sku: `QTY-${unit}`, unit, unitPricePaise: 1000, mrpPaise: 1000,
+ 162 |           gstRateBps: 0, stockQty: 10000, lowThreshold: 0, costPaise: 500,
+ 163 |         });
+ 164 |         expect(created.ok).toBe(true);
+ 165 |         if (!created.ok) return;
+ 166 |         product = created.value;
+ 167 |       }
+ 168 |       const added = await api.addToCart(product.id, qty);
+ 169 |       expect(added.ok).toBe(true);
+ 170 |       const stocked = await api.stockIn(product.id, qty);
+ 171 |       expect(stocked.ok).toBe(true);
+ 172 |       // pcs rejects fractional qty on cart add, cart update, and stock-in.
+ 173 |       const pcs = seeded.value.find((p) => p.unit === "pcs")!;
+ 174 |       expect((await api.addToCart(pcs.id, qty)).ok).toBe(false);
+ 175 |       const badAdd = await api.addToCart(pcs.id, qty);
+ 176 |       if (!badAdd.ok) expect(badAdd.error.code).toBe("invalid_qty");
+ 177 |       await api.addToCart(pcs.id, 1);
+ 178 |       const badUpdate = await api.updateCartItem(pcs.id, qty);
+ 179 |       expect(badUpdate.ok).toBe(false);
+ 180 |       if (!badUpdate.ok) expect(badUpdate.error.code).toBe("invalid_qty");
+ 181 |       const badStock = await api.stockIn(pcs.id, qty);
+ 182 |       expect(badStock.ok).toBe(false);
+ 183 |       if (!badStock.ok) expect(badStock.error.code).toBe("invalid_qty");
+ 184 |     },
+ 185 |   ), { numRuns: 30 });
+ 186 | });
+ 187 | 
+ 188 | test("unitPricePaise > mrpPaise rejected on addProduct and updateProduct (fast-check)", async () => {
+ 189 |   const { api } = freshApi();
  190 |   await fc.assert(fc.asyncProperty(
  191 |     fc.integer({ min: 1, max: 500000 }),
- 192 |     async (over) => {
- 193 |       const badPrice = await api.updateProduct(created.value.id, { unitPricePaise: 12000 + over });
- 194 |       expect(badPrice.ok).toBe(false);
- 195 |       if (!badPrice.ok) expect(badPrice.error.code).toBe("invalid_amount");
- 196 |       const badMrp = await api.updateProduct(created.value.id, { mrpPaise: 10000 - 1 });
- 197 |       expect(badMrp.ok).toBe(false);
- 198 |       if (!badMrp.ok) expect(badMrp.error.code).toBe("invalid_amount");
- 199 |       void over;
- 200 |     },
- 201 |   ), { numRuns: 20 });
- 202 | });
- 203 | 
- 204 | test("signed roundOffPaise accepted (negative/zero/positive), discountPaise < 0 rejected (fast-check)", async () => {
- 205 |   const { api } = freshApi();
- 206 |   const created = await api.addProduct({
- 207 |     name: "RoundOff Item", sku: "RO-1", unit: "pcs",
- 208 |     unitPricePaise: 100000, mrpPaise: 100000, gstRateBps: 0, stockQty: 100, lowThreshold: 0, costPaise: 1,
- 209 |   });
- 210 |   expect(created.ok).toBe(true);
- 211 |   if (!created.ok) return;
- 212 |   const id = created.value.id;
- 213 |   await fc.assert(fc.asyncProperty(
- 214 |     fc.record({
- 215 |       roundOffPaise: fc.integer({ min: -100000, max: 100000 }),
- 216 |       negDiscount: fc.integer({ min: -100000, max: -1 }),
- 217 |     }),
- 218 |     async ({ roundOffPaise, negDiscount }) => {
- 219 |       expect((await api.addToCart(id, 1)).ok).toBe(true);
- 220 |       const badDiscount = await api.checkout({ paymentMode: "cash", discountPaise: negDiscount });
- 221 |       expect(badDiscount.ok).toBe(false);
- 222 |       if (!badDiscount.ok) expect(badDiscount.error.code).toBe("invalid_amount");
- 223 |       const nonSafe = await api.checkout({ paymentMode: "cash", roundOffPaise: Number.MAX_SAFE_INTEGER + 1 });
- 224 |       expect(nonSafe.ok).toBe(false);
- 225 |       if (!nonSafe.ok) expect(nonSafe.error.code).toBe("invalid_amount");
- 226 |       const fractional = await api.checkout({ paymentMode: "cash", roundOffPaise: 1.5 });
- 227 |       expect(fractional.ok).toBe(false);
- 228 |       if (!fractional.ok) expect(fractional.error.code).toBe("invalid_amount");
- 229 |       const inv = await api.checkout({ paymentMode: "cash", roundOffPaise });
- 230 |       // b-03.1 D4: only |roundOffPaise| <= 99 is accepted.
- 231 |       if (Math.abs(roundOffPaise) <= 99) {
- 232 |         expect(inv.ok).toBe(true);
- 233 |         if (inv.ok) expect(inv.value.totalPaise).toBe(100000 + roundOffPaise);
- 234 |       } else {
- 235 |         expect(inv.ok).toBe(false);
- 236 |         if (!inv.ok) expect(inv.error.code).toBe("invalid_amount");
- 237 |         await api.clearCart();
- 238 |       }
- 239 |     },
- 240 |   ), { numRuns: 30 });
- 241 |   // Explicit zero round-off.
- 242 |   expect((await api.addToCart(id, 1)).ok).toBe(true);
- 243 |   const zero = await api.checkout({ paymentMode: "cash", roundOffPaise: 0 });
- 244 |   expect(zero.ok).toBe(true);
- 245 |   if (zero.ok) expect(zero.value.totalPaise).toBe(100000);
- 246 | });
- 247 | 
- 248 | test("max_held_bills = 3: 4th hold returns max_held_bills", async () => {
- 249 |   const { api } = freshApi();
- 250 |   const products = await api.listProducts();
- 251 |   expect(products.ok).toBe(true);
- 252 |   if (!products.ok) return;
- 253 |   const product = products.value.find((p) => p.unit === "pcs")!;
- 254 |   for (let i = 0; i < 3; i++) {
- 255 |     expect((await api.addToCart(product.id, 1)).ok).toBe(true);
- 256 |     const held = await api.holdBill(`Held ${i}`);
- 257 |     expect(held.ok).toBe(true);
- 258 |   }
- 259 |   expect((await api.addToCart(product.id, 1)).ok).toBe(true);
- 260 |   const fourth = await api.holdBill("Held 4th");
- 261 |   expect(fourth.ok).toBe(false);
- 262 |   if (!fourth.ok) expect(fourth.error.code).toBe("max_held_bills");
- 263 |   const held = await api.listHeldBills();
- 264 |   expect(held.ok).toBe(true);
- 265 |   if (held.ok) expect(held.value).toHaveLength(3);
- 266 | });
- 267 | 
- 268 | test("max_cart_items = 200: 201st distinct line returns max_cart_items", async () => {
- 269 |   const { api } = freshApi();
- 270 |   const seeded = await api.listProducts();
- 271 |   expect(seeded.ok).toBe(true);
- 272 |   if (!seeded.ok) return;
- 273 |   const ids = seeded.value.map((p) => p.id);
- 274 |   let n = 0;
- 275 |   while (ids.length < 201) {
- 276 |     const created = await api.addProduct({
- 277 |       name: `CartCap ${n}`, sku: `CAP-${n}`, unit: "pcs",
- 278 |       unitPricePaise: 100, mrpPaise: 100, gstRateBps: 0, stockQty: 10, lowThreshold: 0, costPaise: 50,
- 279 |     });
- 280 |     expect(created.ok).toBe(true);
- 281 |     if (!created.ok) return;
- 282 |     ids.push(created.value.id); n++;
- 283 |   }
- 284 |   for (let i = 0; i < 200; i++) {
- 285 |     expect((await api.addToCart(ids[i], 1)).ok).toBe(true);
- 286 |   }
- 287 |   const over = await api.addToCart(ids[200], 1);
- 288 |   expect(over.ok).toBe(false);
- 289 |   if (!over.ok) expect(over.error.code).toBe("max_cart_items");
- 290 |   const cart = await api.listCart();
- 291 |   expect(cart.ok).toBe(true);
- 292 |   if (cart.ok) expect(cart.value).toHaveLength(200);
- 293 | });
- 294 | 
- 295 | test("max_invoices = 1000: FIFO evicts oldest, counter billing never blocks", async () => {
- 296 |   test.setTimeout(300000);
- 297 |   const { api } = freshApi();
- 298 |   const mk = async (name: string, price: number) => {
- 299 |     const created = await api.addProduct({
- 300 |       name, sku: name, unit: "pcs", unitPricePaise: price, mrpPaise: price,
- 301 |       gstRateBps: 0, stockQty: 100000, lowThreshold: 0, costPaise: 1,
- 302 |     });
- 303 |     expect(created.ok).toBe(true);
- 304 |     return created.ok ? created.value.id : "";
- 305 |   };
- 306 |   const aId = await mk("FIFO-A", 1000);
- 307 |   const bId = await mk("FIFO-B", 2000);
- 308 |   expect((await api.addToCart(aId, 1)).ok).toBe(true);
- 309 |   const first = await api.checkout({ paymentMode: "cash" });
- 310 |   expect(first.ok).toBe(true);
- 311 |   for (let i = 0; i < 1000; i++) {
- 312 |     expect((await api.addToCart(bId, 1)).ok).toBe(true);
- 313 |     const inv = await api.checkout({ paymentMode: "cash" });
- 314 |     expect(inv.ok).toBe(true);
- 315 |   }
- 316 |   const insights = await api.listInsights();
- 317 |   expect(insights.ok).toBe(true);
- 318 |   if (!insights.ok) return;
- 319 |   const a = insights.value.find((i) => i.productId === aId)!;
- 320 |   const b = insights.value.find((i) => i.productId === bId)!;
- 321 |   expect(a.revenuePaise).toBe(0);
- 322 |   expect(b.revenuePaise).toBe(1000 * 2000);
- 323 | });
- 324 | 
- 325 | test("max_products = 10000: addProduct at cap returns max_products", async () => {
- 326 |   test.setTimeout(300000);
- 327 |   const { api, storage } = freshApi();
- 328 |   // Seed the persistence seam at 9999 products, then reach the cap via addProduct.
- 329 |   const products = Array.from({ length: 9999 }, (_, i) => ({
- 330 |     id: `seed-${i}`, name: `Seed ${i}`, sku: `SEED-${i}`, unit: "pcs",
- 331 |     unitPricePaise: 100, mrpPaise: 100, gstRateBps: 0, stockQty: 1, lowThreshold: 0, costPaise: 50,
- 332 |   }));
- 333 |   storage.setItem("hal-khata-pos-v1", JSON.stringify({
- 334 |     products, customers: [], khata: [], cart: [], heldBills: [], invoices: [],
- 335 |   }));
- 336 |   const capped = new MockPosApi();
- 337 |   const atCap = await capped.addProduct({
- 338 |     name: "Cap", sku: "CAP-10000", unit: "pcs", unitPricePaise: 100, mrpPaise: 100,
- 339 |     gstRateBps: 0, stockQty: 1, lowThreshold: 0, costPaise: 50,
- 340 |   });
- 341 |   expect(atCap.ok).toBe(true);
- 342 |   const over = await capped.addProduct({
- 343 |     name: "Over", sku: "CAP-10001", unit: "pcs", unitPricePaise: 100, mrpPaise: 100,
- 344 |     gstRateBps: 0, stockQty: 1, lowThreshold: 0, costPaise: 50,
- 345 |   });
- 346 |   expect(over.ok).toBe(false);
- 347 |   if (!over.ok) expect(over.error.code).toBe("max_products");
- 348 |   const list = await capped.listProducts();
- 349 |   expect(list.ok).toBe(true);
- 350 |   if (list.ok) expect(list.value).toHaveLength(10000);
- 351 |   void api;
- 352 | });
- 353 | 
- 354 | const invalidGst = fc.constantFrom(-500, -1, 1, 100, 499, 501, 1199, 1201, 1799, 2799, 9999, 100000);
- 355 | const invalidPaise = fc.constantFrom(NaN, Infinity, -Infinity, 1.5, -2.5, 0.1);
- 356 | const missingId = fc.integer({ min: 0, max: 1_000_000 }).map((n) => `missing-${n}`);
- 357 | const validProduct = (over: Partial<Product> = {}): Omit<Product, "id"> => ({
- 358 |   name: "Boundary Item", sku: "BOUNDARY-1", unit: "pcs",
- 359 |   unitPricePaise: 1000, mrpPaise: 1000, gstRateBps: 0,
- 360 |   stockQty: 100, lowThreshold: 1, costPaise: 500, ...over,
- 361 | });
- 362 | 
- 363 | test("invalid_gst_rate on addProduct and updateProduct (bounded fast-check)", async () => {
- 364 |   const { api } = freshApi();
- 365 |   await fc.assert(fc.asyncProperty(invalidGst, async (gst) => {
- 366 |     const bad = await api.addProduct(validProduct({ gstRateBps: gst as Product["gstRateBps"] }));
- 367 |     expect(bad.ok).toBe(false);
- 368 |     if (!bad.ok) expect(bad.error.code).toBe("invalid_gst_rate");
- 369 |   }), { numRuns: 40 });
- 370 |   const created = await api.addProduct(validProduct());
- 371 |   expect(created.ok).toBe(true);
- 372 |   if (!created.ok) return;
- 373 |   await fc.assert(fc.asyncProperty(invalidGst, async (gst) => {
- 374 |     const bad = await api.updateProduct(created.value.id, { gstRateBps: gst as Product["gstRateBps"] });
- 375 |     expect(bad.ok).toBe(false);
- 376 |     if (!bad.ok) expect(bad.error.code).toBe("invalid_gst_rate");
- 377 |   }), { numRuns: 40 });
- 378 |   for (const gst of GST) {
- 379 |     expect((await api.updateProduct(created.value.id, { gstRateBps: gst })).ok).toBe(true);
- 380 |   }
- 381 | });
- 382 | 
- 383 | test("invalid_payment_mode, customer_required, and credit not_found at checkout", async () => {
- 384 |   const { api } = freshApi();
- 385 |   const products = await api.listProducts();
- 386 |   expect(products.ok).toBe(true);
- 387 |   if (!products.ok) return;
- 388 |   const product = products.value.find((p) => p.unit === "pcs")!;
- 389 |   await fc.assert(fc.asyncProperty(
- 390 |     fc.constantFrom("card", "cheque", "", "CASH", "credit"),
- 391 |     async (mode) => {
- 392 |       expect((await api.addToCart(product.id, 1)).ok).toBe(true);
- 393 |       const bad = await api.checkout({ paymentMode: mode as Product["gstRateBps"] as never });
- 394 |       expect(bad.ok).toBe(false);
- 395 |       if (!bad.ok) expect(bad.error.code).toBe("invalid_payment_mode");
- 396 |       // Failed checkout leaves the cart intact; clear for the next run.
- 397 |       expect((await api.clearCart()).ok).toBe(true);
- 398 |     },
- 399 |   ), { numRuns: 20 });
- 400 |   expect((await api.addToCart(product.id, 1)).ok).toBe(true);
- 401 |   const noCustomer = await api.checkout({ paymentMode: "credit_khata" });
- 402 |   expect(noCustomer.ok).toBe(false);
- 403 |   if (!noCustomer.ok) expect(noCustomer.error.code).toBe("customer_required");
- 404 |   await fc.assert(fc.asyncProperty(missingId, async (id) => {
- 405 |     const badCust = await api.checkout({ paymentMode: "credit_khata", customerId: id });
- 406 |     expect(badCust.ok).toBe(false);
- 407 |     if (!badCust.ok) expect(badCust.error.code).toBe("not_found");
- 408 |   }), { numRuns: 20 });
- 409 | });
- 410 | 
- 411 | test("not_found for unknown productId/customerId across the API (bounded fast-check)", async () => {
- 412 |   const { api } = freshApi();
- 413 |   await fc.assert(fc.asyncProperty(missingId, async (id) => {
- 414 |     const cases = [
- 415 |       await api.addToCart(id, 1),
- 416 |       await api.updateCartItem(id, 1),
- 417 |       await api.removeCartItem(id),
- 418 |       await api.stockIn(id, 1),
- 419 |       await api.updateProduct(id, { name: "Nope" }),
- 420 |       await api.recordPayment(id, 100),
- 421 |       await api.listKhata(id),
- 422 |       await api.recallHeldBill(id),
- 423 |       await api.deleteHeldBill(id),
- 424 |     ];
- 425 |     for (const res of cases) {
- 426 |       expect(res.ok).toBe(false);
- 427 |       if (!res.ok) expect(res.error.code).toBe("not_found");
- 428 |     }
- 429 |     const missing = await api.getProduct(id);
- 430 |     expect(missing.ok).toBe(true);
- 431 |     if (missing.ok) expect(missing.value).toBeNull();
- 432 |   }), { numRuns: 20 });
- 433 | });
- 434 | 
- 435 | test("holdBill on an empty cart returns empty_cart", async () => {
- 436 |   const { api } = freshApi();
- 437 |   const res = await api.holdBill("Nothing");
- 438 |   expect(res.ok).toBe(false);
- 439 |   if (!res.ok) expect(res.error.code).toBe("empty_cart");
- 440 | });
- 441 | 
- 442 | test("oversell: checkout with qty > stockQty succeeds, stock may go negative (fast-check)", async () => {
- 443 |   await fc.assert(fc.asyncProperty(
- 444 |     fc.integer({ min: 0, max: 5 }),
- 445 |     fc.integer({ min: 1, max: 50 }),
- 446 |     async (stock, extra) => {
- 447 |       const { api } = freshApi();
- 448 |       const created = await api.addProduct(validProduct({ stockQty: stock }));
- 449 |       expect(created.ok).toBe(true);
- 450 |       if (!created.ok) return;
- 451 |       const qty = stock + extra;
- 452 |       expect((await api.addToCart(created.value.id, qty)).ok).toBe(true);
- 453 |       const inv = await api.checkout({ paymentMode: "cash" });
- 454 |       expect(inv.ok).toBe(true);
- 455 |       const after = await api.getProduct(created.value.id);
- 456 |       expect(after.ok).toBe(true);
- 457 |       if (after.ok) expect(after.value?.stockQty).toBe(stock - qty);
- 458 |     },
- 459 |   ), { numRuns: 30 });
- 460 | });
- 461 | 
- 462 | test("recordPayment above credit balance leaves advance credit (negative balance) (fast-check)", async () => {
- 463 |   await fc.assert(fc.asyncProperty(
- 464 |     fc.integer({ min: 1, max: 500000 }),
- 465 |     async (over) => {
+ 192 |     fc.integer({ min: 1, max: 500000 }),
+ 193 |     async (price, over) => {
+ 194 |       const badAdd = await api.addProduct({
+ 195 |         name: "Over MRP", sku: "OVER-MRP", unit: "pcs",
+ 196 |         unitPricePaise: price + over, mrpPaise: price, gstRateBps: 1200,
+ 197 |         stockQty: 1, lowThreshold: 0, costPaise: 1,
+ 198 |       });
+ 199 |       expect(badAdd.ok).toBe(false);
+ 200 |       if (!badAdd.ok) expect(badAdd.error.code).toBe("invalid_amount");
+ 201 |     },
+ 202 |   ), { numRuns: 30 });
+ 203 |   const created = await api.addProduct({
+ 204 |     name: "Patch Me", sku: "PATCH-ME", unit: "pcs",
+ 205 |     unitPricePaise: 10000, mrpPaise: 12000, gstRateBps: 0, stockQty: 5, lowThreshold: 1, costPaise: 5000,
+ 206 |   });
+ 207 |   expect(created.ok).toBe(true);
+ 208 |   if (!created.ok) return;
+ 209 |   await fc.assert(fc.asyncProperty(
+ 210 |     fc.integer({ min: 1, max: 500000 }),
+ 211 |     async (over) => {
+ 212 |       const badPrice = await api.updateProduct(created.value.id, { unitPricePaise: 12000 + over });
+ 213 |       expect(badPrice.ok).toBe(false);
+ 214 |       if (!badPrice.ok) expect(badPrice.error.code).toBe("invalid_amount");
+ 215 |       const badMrp = await api.updateProduct(created.value.id, { mrpPaise: 10000 - 1 });
+ 216 |       expect(badMrp.ok).toBe(false);
+ 217 |       if (!badMrp.ok) expect(badMrp.error.code).toBe("invalid_amount");
+ 218 |       void over;
+ 219 |     },
+ 220 |   ), { numRuns: 20 });
+ 221 | });
+ 222 | 
+ 223 | test("signed roundOffPaise accepted (negative/zero/positive), discountPaise < 0 rejected (fast-check)", async () => {
+ 224 |   const { api } = freshApi();
+ 225 |   const created = await api.addProduct({
+ 226 |     name: "RoundOff Item", sku: "RO-1", unit: "pcs",
+ 227 |     unitPricePaise: 100000, mrpPaise: 100000, gstRateBps: 0, stockQty: 100, lowThreshold: 0, costPaise: 1,
+ 228 |   });
+ 229 |   expect(created.ok).toBe(true);
+ 230 |   if (!created.ok) return;
+ 231 |   const id = created.value.id;
+ 232 |   await fc.assert(fc.asyncProperty(
+ 233 |     fc.record({
+ 234 |       roundOffPaise: fc.integer({ min: -100000, max: 100000 }),
+ 235 |       negDiscount: fc.integer({ min: -100000, max: -1 }),
+ 236 |     }),
+ 237 |     async ({ roundOffPaise, negDiscount }) => {
+ 238 |       expect((await api.addToCart(id, 1)).ok).toBe(true);
+ 239 |       const badDiscount = await api.checkout({ paymentMode: "cash", discountPaise: negDiscount });
+ 240 |       expect(badDiscount.ok).toBe(false);
+ 241 |       if (!badDiscount.ok) expect(badDiscount.error.code).toBe("invalid_amount");
+ 242 |       const nonSafe = await api.checkout({ paymentMode: "cash", roundOffPaise: Number.MAX_SAFE_INTEGER + 1 });
+ 243 |       expect(nonSafe.ok).toBe(false);
+ 244 |       if (!nonSafe.ok) expect(nonSafe.error.code).toBe("invalid_amount");
+ 245 |       const fractional = await api.checkout({ paymentMode: "cash", roundOffPaise: 1.5 });
+ 246 |       expect(fractional.ok).toBe(false);
+ 247 |       if (!fractional.ok) expect(fractional.error.code).toBe("invalid_amount");
+ 248 |       const inv = await api.checkout({ paymentMode: "cash", roundOffPaise });
+ 249 |       // b-03.1 D4: only |roundOffPaise| <= 99 is accepted.
+ 250 |       if (Math.abs(roundOffPaise) <= 99) {
+ 251 |         expect(inv.ok).toBe(true);
+ 252 |         if (inv.ok) expect(inv.value.totalPaise).toBe(100000 + roundOffPaise);
+ 253 |       } else {
+ 254 |         expect(inv.ok).toBe(false);
+ 255 |         if (!inv.ok) expect(inv.error.code).toBe("invalid_amount");
+ 256 |         await api.clearCart();
+ 257 |       }
+ 258 |     },
+ 259 |   ), { numRuns: 30 });
+ 260 |   // Explicit zero round-off.
+ 261 |   expect((await api.addToCart(id, 1)).ok).toBe(true);
+ 262 |   const zero = await api.checkout({ paymentMode: "cash", roundOffPaise: 0 });
+ 263 |   expect(zero.ok).toBe(true);
+ 264 |   if (zero.ok) expect(zero.value.totalPaise).toBe(100000);
+ 265 | });
+ 266 | 
+ 267 | test("max_held_bills = 3: 4th hold returns max_held_bills", async () => {
+ 268 |   const { api } = freshApi();
+ 269 |   const products = await api.listProducts();
+ 270 |   expect(products.ok).toBe(true);
+ 271 |   if (!products.ok) return;
+ 272 |   const product = products.value.find((p) => p.unit === "pcs")!;
+ 273 |   for (let i = 0; i < 3; i++) {
+ 274 |     expect((await api.addToCart(product.id, 1)).ok).toBe(true);
+ 275 |     const held = await api.holdBill(`Held ${i}`);
+ 276 |     expect(held.ok).toBe(true);
+ 277 |   }
+ 278 |   expect((await api.addToCart(product.id, 1)).ok).toBe(true);
+ 279 |   const fourth = await api.holdBill("Held 4th");
+ 280 |   expect(fourth.ok).toBe(false);
+ 281 |   if (!fourth.ok) expect(fourth.error.code).toBe("max_held_bills");
+ 282 |   const held = await api.listHeldBills();
+ 283 |   expect(held.ok).toBe(true);
+ 284 |   if (held.ok) expect(held.value).toHaveLength(3);
+ 285 | });
+ 286 | 
+ 287 | test("max_cart_items = 200: 201st distinct line returns max_cart_items", async () => {
+ 288 |   const { api } = freshApi();
+ 289 |   const seeded = await api.listProducts();
+ 290 |   expect(seeded.ok).toBe(true);
+ 291 |   if (!seeded.ok) return;
+ 292 |   const ids = seeded.value.map((p) => p.id);
+ 293 |   let n = 0;
+ 294 |   while (ids.length < 201) {
+ 295 |     const created = await api.addProduct({
+ 296 |       name: `CartCap ${n}`, sku: `CAP-${n}`, unit: "pcs",
+ 297 |       unitPricePaise: 100, mrpPaise: 100, gstRateBps: 0, stockQty: 10, lowThreshold: 0, costPaise: 50,
+ 298 |     });
+ 299 |     expect(created.ok).toBe(true);
+ 300 |     if (!created.ok) return;
+ 301 |     ids.push(created.value.id); n++;
+ 302 |   }
+ 303 |   for (let i = 0; i < 200; i++) {
+ 304 |     expect((await api.addToCart(ids[i], 1)).ok).toBe(true);
+ 305 |   }
+ 306 |   const over = await api.addToCart(ids[200], 1);
+ 307 |   expect(over.ok).toBe(false);
+ 308 |   if (!over.ok) expect(over.error.code).toBe("max_cart_items");
+ 309 |   const cart = await api.listCart();
+ 310 |   expect(cart.ok).toBe(true);
+ 311 |   if (cart.ok) expect(cart.value).toHaveLength(200);
+ 312 | });
+ 313 | 
+ 314 | test("max_invoices = 1000: FIFO evicts oldest, counter billing never blocks", async () => {
+ 315 |   test.setTimeout(300000);
+ 316 |   const { api } = freshApi();
+ 317 |   const mk = async (name: string, price: number) => {
+ 318 |     const created = await api.addProduct({
+ 319 |       name, sku: name, unit: "pcs", unitPricePaise: price, mrpPaise: price,
+ 320 |       gstRateBps: 0, stockQty: 100000, lowThreshold: 0, costPaise: 1,
+ 321 |     });
+ 322 |     expect(created.ok).toBe(true);
+ 323 |     return created.ok ? created.value.id : "";
+ 324 |   };
+ 325 |   const aId = await mk("FIFO-A", 1000);
+ 326 |   const bId = await mk("FIFO-B", 2000);
+ 327 |   expect((await api.addToCart(aId, 1)).ok).toBe(true);
+ 328 |   const first = await api.checkout({ paymentMode: "cash" });
+ 329 |   expect(first.ok).toBe(true);
+ 330 |   for (let i = 0; i < 1000; i++) {
+ 331 |     expect((await api.addToCart(bId, 1)).ok).toBe(true);
+ 332 |     const inv = await api.checkout({ paymentMode: "cash" });
+ 333 |     expect(inv.ok).toBe(true);
+ 334 |   }
+ 335 |   const insights = await api.listInsights();
+ 336 |   expect(insights.ok).toBe(true);
+ 337 |   if (!insights.ok) return;
+ 338 |   const a = insights.value.find((i) => i.productId === aId)!;
+ 339 |   const b = insights.value.find((i) => i.productId === bId)!;
+ 340 |   expect(a.revenuePaise).toBe(0);
+ 341 |   expect(b.revenuePaise).toBe(1000 * 2000);
+ 342 | });
+ 343 | 
+ 344 | test("max_products = 10000: addProduct at cap returns max_products", async () => {
+ 345 |   test.setTimeout(300000);
+ 346 |   const { api, storage } = freshApi();
+ 347 |   // Seed the persistence seam at 9999 products, then reach the cap via addProduct.
+ 348 |   const products = Array.from({ length: 9999 }, (_, i) => ({
+ 349 |     id: `seed-${i}`, name: `Seed ${i}`, sku: `SEED-${i}`, unit: "pcs",
+ 350 |     unitPricePaise: 100, mrpPaise: 100, gstRateBps: 0, stockQty: 1, lowThreshold: 0, costPaise: 50,
+ 351 |   }));
+ 352 |   storage.setItem("hal-khata-pos-v1", JSON.stringify({
+ 353 |     products, customers: [], khata: [], cart: [], heldBills: [], invoices: [],
+ 354 |   }));
+ 355 |   const capped = new MockPosApi();
+ 356 |   const atCap = await capped.addProduct({
+ 357 |     name: "Cap", sku: "CAP-10000", unit: "pcs", unitPricePaise: 100, mrpPaise: 100,
+ 358 |     gstRateBps: 0, stockQty: 1, lowThreshold: 0, costPaise: 50,
+ 359 |   });
+ 360 |   expect(atCap.ok).toBe(true);
+ 361 |   const over = await capped.addProduct({
+ 362 |     name: "Over", sku: "CAP-10001", unit: "pcs", unitPricePaise: 100, mrpPaise: 100,
+ 363 |     gstRateBps: 0, stockQty: 1, lowThreshold: 0, costPaise: 50,
+ 364 |   });
+ 365 |   expect(over.ok).toBe(false);
+ 366 |   if (!over.ok) expect(over.error.code).toBe("max_products");
+ 367 |   const list = await capped.listProducts();
+ 368 |   expect(list.ok).toBe(true);
+ 369 |   if (list.ok) expect(list.value).toHaveLength(10000);
+ 370 |   void api;
+ 371 | });
+ 372 | 
+ 373 | const invalidGst = fc.constantFrom(-500, -1, 1, 100, 499, 501, 1199, 1201, 1799, 2799, 9999, 100000);
+ 374 | const invalidPaise = fc.constantFrom(NaN, Infinity, -Infinity, 1.5, -2.5, 0.1);
+ 375 | const missingId = fc.integer({ min: 0, max: 1_000_000 }).map((n) => `missing-${n}`);
+ 376 | const validProduct = (over: Partial<Product> = {}): Omit<Product, "id"> => ({
+ 377 |   name: "Boundary Item", sku: "BOUNDARY-1", unit: "pcs",
+ 378 |   unitPricePaise: 1000, mrpPaise: 1000, gstRateBps: 0,
+ 379 |   stockQty: 100, lowThreshold: 1, costPaise: 500, ...over,
+ 380 | });
+ 381 | 
+ 382 | test("invalid_gst_rate on addProduct and updateProduct (bounded fast-check)", async () => {
+ 383 |   const { api } = freshApi();
+ 384 |   await fc.assert(fc.asyncProperty(invalidGst, async (gst) => {
+ 385 |     const bad = await api.addProduct(validProduct({ gstRateBps: gst as Product["gstRateBps"] }));
+ 386 |     expect(bad.ok).toBe(false);
+ 387 |     if (!bad.ok) expect(bad.error.code).toBe("invalid_gst_rate");
+ 388 |   }), { numRuns: 40 });
+ 389 |   const created = await api.addProduct(validProduct());
+ 390 |   expect(created.ok).toBe(true);
+ 391 |   if (!created.ok) return;
+ 392 |   await fc.assert(fc.asyncProperty(invalidGst, async (gst) => {
+ 393 |     const bad = await api.updateProduct(created.value.id, { gstRateBps: gst as Product["gstRateBps"] });
+ 394 |     expect(bad.ok).toBe(false);
+ 395 |     if (!bad.ok) expect(bad.error.code).toBe("invalid_gst_rate");
+ 396 |   }), { numRuns: 40 });
+ 397 |   for (const gst of GST) {
+ 398 |     expect((await api.updateProduct(created.value.id, { gstRateBps: gst })).ok).toBe(true);
+ 399 |   }
+ 400 | });
+ 401 | 
+ 402 | test("invalid_payment_mode, customer_required, and credit not_found at checkout", async () => {
+ 403 |   const { api } = freshApi();
+ 404 |   const products = await api.listProducts();
+ 405 |   expect(products.ok).toBe(true);
+ 406 |   if (!products.ok) return;
+ 407 |   const product = products.value.find((p) => p.unit === "pcs")!;
+ 408 |   await fc.assert(fc.asyncProperty(
+ 409 |     fc.constantFrom("card", "cheque", "", "CASH", "credit"),
+ 410 |     async (mode) => {
+ 411 |       expect((await api.addToCart(product.id, 1)).ok).toBe(true);
+ 412 |       const bad = await api.checkout({ paymentMode: mode as Product["gstRateBps"] as never });
+ 413 |       expect(bad.ok).toBe(false);
+ 414 |       if (!bad.ok) expect(bad.error.code).toBe("invalid_payment_mode");
+ 415 |       // Failed checkout leaves the cart intact; clear for the next run.
+ 416 |       expect((await api.clearCart()).ok).toBe(true);
+ 417 |     },
+ 418 |   ), { numRuns: 20 });
+ 419 |   expect((await api.addToCart(product.id, 1)).ok).toBe(true);
+ 420 |   const noCustomer = await api.checkout({ paymentMode: "credit_khata" });
+ 421 |   expect(noCustomer.ok).toBe(false);
+ 422 |   if (!noCustomer.ok) expect(noCustomer.error.code).toBe("customer_required");
+ 423 |   await fc.assert(fc.asyncProperty(missingId, async (id) => {
+ 424 |     const badCust = await api.checkout({ paymentMode: "credit_khata", customerId: id });
+ 425 |     expect(badCust.ok).toBe(false);
+ 426 |     if (!badCust.ok) expect(badCust.error.code).toBe("not_found");
+ 427 |   }), { numRuns: 20 });
+ 428 | });
+ 429 | 
+ 430 | test("not_found for unknown productId/customerId across the API (bounded fast-check)", async () => {
+ 431 |   const { api } = freshApi();
+ 432 |   await fc.assert(fc.asyncProperty(missingId, async (id) => {
+ 433 |     const cases = [
+ 434 |       await api.addToCart(id, 1),
+ 435 |       await api.updateCartItem(id, 1),
+ 436 |       await api.removeCartItem(id),
+ 437 |       await api.stockIn(id, 1),
+ 438 |       await api.updateProduct(id, { name: "Nope" }),
+ 439 |       await api.recordPayment(id, 100),
+ 440 |       await api.listKhata(id),
+ 441 |       await api.recallHeldBill(id),
+ 442 |       await api.deleteHeldBill(id),
+ 443 |     ];
+ 444 |     for (const res of cases) {
+ 445 |       expect(res.ok).toBe(false);
+ 446 |       if (!res.ok) expect(res.error.code).toBe("not_found");
+ 447 |     }
+ 448 |     const missing = await api.getProduct(id);
+ 449 |     expect(missing.ok).toBe(true);
+ 450 |     if (missing.ok) expect(missing.value).toBeNull();
+ 451 |   }), { numRuns: 20 });
+ 452 | });
+ 453 | 
+ 454 | test("holdBill on an empty cart returns empty_cart", async () => {
+ 455 |   const { api } = freshApi();
+ 456 |   const res = await api.holdBill("Nothing");
+ 457 |   expect(res.ok).toBe(false);
+ 458 |   if (!res.ok) expect(res.error.code).toBe("empty_cart");
+ 459 | });
+ 460 | 
+ 461 | test("oversell: checkout with qty > stockQty succeeds, stock may go negative (fast-check)", async () => {
+ 462 |   await fc.assert(fc.asyncProperty(
+ 463 |     fc.integer({ min: 0, max: 5 }),
+ 464 |     fc.integer({ min: 1, max: 50 }),
+ 465 |     async (stock, extra) => {
  466 |       const { api } = freshApi();
- 467 |       const before = await api.listCustomers();
- 468 |       expect(before.ok).toBe(true);
- 469 |       if (!before.ok) return;
- 470 |       const customer = before.value.find((c) => c.id === "c-1")!;
- 471 |       const res = await api.recordPayment(customer.id, customer.creditBalancePaise + over);
- 472 |       expect(res.ok).toBe(true);
- 473 |       const after = await api.listCustomers();
- 474 |       expect(after.ok).toBe(true);
- 475 |       if (after.ok) expect(after.value.find((x) => x.id === customer.id)?.creditBalancePaise).toBe(-over);
- 476 |     },
- 477 |   ), { numRuns: 30 });
- 478 | });
- 479 | 
- 480 | test("paise rejection: NaN, Infinity, and non-integer floats are not safe integers", async () => {
- 481 |   const { api } = freshApi();
- 482 |   const products = await api.listProducts();
- 483 |   expect(products.ok).toBe(true);
- 484 |   if (!products.ok) return;
- 485 |   const product = products.value.find((p) => p.unit === "pcs")!;
- 486 |   await fc.assert(fc.asyncProperty(invalidPaise, async (bad) => {
- 487 |     const pay = await api.recordPayment("c-1", bad);
- 488 |     expect(pay.ok).toBe(false);
- 489 |     if (!pay.ok) expect(pay.error.code).toBe("invalid_amount");
- 490 |     for (const field of ["unitPricePaise", "mrpPaise", "costPaise"] as const) {
- 491 |       const res = await api.addProduct(validProduct({ [field]: bad }));
- 492 |       expect(res.ok).toBe(false);
- 493 |       if (!res.ok) expect(res.error.code).toBe("invalid_amount");
- 494 |     }
- 495 |     expect((await api.addToCart(product.id, 1)).ok).toBe(true);
- 496 |     const badDiscount = await api.checkout({ paymentMode: "cash", discountPaise: bad });
- 497 |     expect(badDiscount.ok).toBe(false);
- 498 |     if (!badDiscount.ok) expect(badDiscount.error.code).toBe("invalid_amount");
- 499 |     const badRoundOff = await api.checkout({ paymentMode: "cash", roundOffPaise: bad });
- 500 |     expect(badRoundOff.ok).toBe(false);
- 501 |     if (!badRoundOff.ok) expect(badRoundOff.error.code).toBe("invalid_amount");
- 502 |     expect((await api.clearCart()).ok).toBe(true);
- 503 |   }), { numRuns: 30 });
- 504 | });
+ 467 |       const created = await api.addProduct(validProduct({ stockQty: stock }));
+ 468 |       expect(created.ok).toBe(true);
+ 469 |       if (!created.ok) return;
+ 470 |       const qty = stock + extra;
+ 471 |       expect((await api.addToCart(created.value.id, qty)).ok).toBe(true);
+ 472 |       const inv = await api.checkout({ paymentMode: "cash" });
+ 473 |       expect(inv.ok).toBe(true);
+ 474 |       const after = await api.getProduct(created.value.id);
+ 475 |       expect(after.ok).toBe(true);
+ 476 |       if (after.ok) expect(after.value?.stockQty).toBe(stock - qty);
+ 477 |     },
+ 478 |   ), { numRuns: 30 });
+ 479 | });
+ 480 | 
+ 481 | test("recordPayment above credit balance leaves advance credit (negative balance) (fast-check)", async () => {
+ 482 |   await fc.assert(fc.asyncProperty(
+ 483 |     fc.integer({ min: 1, max: 500000 }),
+ 484 |     async (over) => {
+ 485 |       const { api } = freshApi();
+ 486 |       const before = await api.listCustomers();
+ 487 |       expect(before.ok).toBe(true);
+ 488 |       if (!before.ok) return;
+ 489 |       const customer = before.value.find((c) => c.id === "c-1")!;
+ 490 |       const res = await api.recordPayment(customer.id, customer.creditBalancePaise + over);
+ 491 |       expect(res.ok).toBe(true);
+ 492 |       const after = await api.listCustomers();
+ 493 |       expect(after.ok).toBe(true);
+ 494 |       if (after.ok) expect(after.value.find((x) => x.id === customer.id)?.creditBalancePaise).toBe(-over);
+ 495 |     },
+ 496 |   ), { numRuns: 30 });
+ 497 | });
+ 498 | 
+ 499 | test("paise rejection: NaN, Infinity, and non-integer floats are not safe integers", async () => {
+ 500 |   const { api } = freshApi();
+ 501 |   const products = await api.listProducts();
+ 502 |   expect(products.ok).toBe(true);
+ 503 |   if (!products.ok) return;
+ 504 |   const product = products.value.find((p) => p.unit === "pcs")!;
+ 505 |   await fc.assert(fc.asyncProperty(invalidPaise, async (bad) => {
+ 506 |     const pay = await api.recordPayment("c-1", bad);
+ 507 |     expect(pay.ok).toBe(false);
+ 508 |     if (!pay.ok) expect(pay.error.code).toBe("invalid_amount");
+ 509 |     for (const field of ["unitPricePaise", "mrpPaise", "costPaise"] as const) {
+ 510 |       const res = await api.addProduct(validProduct({ [field]: bad }));
+ 511 |       expect(res.ok).toBe(false);
+ 512 |       if (!res.ok) expect(res.error.code).toBe("invalid_amount");
+ 513 |     }
+ 514 |     expect((await api.addToCart(product.id, 1)).ok).toBe(true);
+ 515 |     const badDiscount = await api.checkout({ paymentMode: "cash", discountPaise: bad });
+ 516 |     expect(badDiscount.ok).toBe(false);
+ 517 |     if (!badDiscount.ok) expect(badDiscount.error.code).toBe("invalid_amount");
+ 518 |     const badRoundOff = await api.checkout({ paymentMode: "cash", roundOffPaise: bad });
+ 519 |     expect(badRoundOff.ok).toBe(false);
+ 520 |     if (!badRoundOff.ok) expect(badRoundOff.error.code).toBe("invalid_amount");
+ 521 |     expect((await api.clearCart()).ok).toBe(true);
+ 522 |   }), { numRuns: 30 });
+ 523 | });
 ```
 
 ## Verification Commands (raw exit codes + stdout/stderr)
@@ -15089,7 +15691,7 @@ transforming...
 ✓ 3087 modules transformed.
 rendering chunks...
 computing gzip size...
-dist/index.html                                                     0.49 kB │ gzip:   0.32 kB
+dist/index.html                                                     0.49 kB │ gzip:   0.31 kB
 dist/assets/jetbrains-mono-greek-400-normal-C190GLew.woff2          4.22 kB
 dist/assets/jetbrains-mono-greek-500-normal-JpySY46c.woff2          4.28 kB
 dist/assets/jetbrains-mono-greek-700-normal-C6CZE3T8.woff2          4.30 kB
@@ -15156,15 +15758,15 @@ dist/assets/poppins-devanagari-700-normal-O-jipLrW.woff2           39.25 kB
 dist/assets/poppins-devanagari-600-normal-STEjXBNN.woff2           39.29 kB
 dist/assets/poppins-devanagari-400-normal-CJDn6rn8.woff2           39.66 kB
 dist/assets/index-CRSyHARN.css                                    547.14 kB │ gzip: 103.67 kB
-dist/assets/MenuBottomSheet-B6hmXM_c.js                             0.70 kB │ gzip:   0.43 kB
-dist/assets/SelectorBottomSheetFrame-H0azN94X.js                    0.84 kB │ gzip:   0.50 kB
-dist/assets/cutText-Dohh9ur1.js                                     1.25 kB │ gzip:   0.70 kB
-dist/assets/MenuBottomSheetActionList-DNrLicTA.js                   2.76 kB │ gzip:   1.39 kB
-dist/assets/MobileNav-DdCV-znD.js                                   5.23 kB │ gzip:   2.67 kB
-dist/assets/SwipeActionsLayer-DLbds5v5.js                          22.69 kB │ gzip:   8.80 kB
-dist/assets/index-B3qY9UDd.js                                   1,397.67 kB │ gzip: 430.98 kB
+dist/assets/MenuBottomSheet-IDHW0jIP.js                             0.70 kB │ gzip:   0.43 kB
+dist/assets/SelectorBottomSheetFrame-B6sLm_oF.js                    0.84 kB │ gzip:   0.50 kB
+dist/assets/cutText-DosgkIi2.js                                     1.25 kB │ gzip:   0.69 kB
+dist/assets/MenuBottomSheetActionList-D-iAuSCL.js                   2.76 kB │ gzip:   1.39 kB
+dist/assets/MobileNav-DBALWDOm.js                                   5.23 kB │ gzip:   2.67 kB
+dist/assets/SwipeActionsLayer-CvPv7kBj.js                          22.69 kB │ gzip:   8.80 kB
+dist/assets/index-DuAZouav.js                                   1,398.21 kB │ gzip: 431.15 kB
 
-✓ built in 844ms
+✓ built in 916ms
 astryx doctor
 Each check: status, id, label, message (or brief), fix
 
@@ -15229,7 +15831,7 @@ Each check: status, id, label, message (or brief), fix
 [ok]    docs-progressive-disclosure - Documentation navigation and size - 121 topics: every section index and section
         fits in one 32 KB read.
 [ok]    built-astryx-usage - Built output uses Astryx - Read 0 source files and 9 built files: Astryx styles in
-        assets/index-B3qY9UDd.js, assets/index-CRSyHARN.css.
+        assets/index-CRSyHARN.css, assets/index-DuAZouav.js.
 [ok]    built-astryx-styles - Built output carries Core's component styles - Core's component styles are in
         assets/index-CRSyHARN.css.
 [info]  built-astryx-purity - Source uses Astryx well - Not inspected: 0 source files under dist and no JSX read among
@@ -15259,19 +15861,19 @@ exit=0
 stdout:
 running 81 tests
 test escpos::tests::test_58mm_header_wrapping ... ok
+test escpos::tests::test_58mm_vs_80mm_column_counts ... ok
 test escpos::tests::test_exact_byte_sequence_init_cut ... ok
 test escpos::tests::test_80mm_item_wrapping ... ok
-test escpos::tests::test_58mm_vs_80mm_column_counts ... ok
 test escpos::tests::test_rupee_symbol_fallback ... ok
 test printer::tests::bluetooth_unavailable_off_android ... ok
 test printer::tests::printer_address_sanitization ... ok
-test tests::auto_print_payload_unwraps_to_print_result ... ok
 test printer::tests::windows_com10_routes_to_serial_not_osraw ... ok
+test tests::auto_print_payload_unwraps_to_print_result ... ok
 test printer::tests::bounds_and_spp_uuid ... ok
 test tests::b03_canonical_sku_and_batch_codes ... ok
-test tests::b03_migration_rerun_on_same_file_is_idempotent ... ok
-test tests::all_19_core_handlers_smoke ... ok
 test tests::b031_roundoff_bound_formula_negative_airlock_and_barcode_normalization ... ok
+test tests::all_19_core_handlers_smoke ... ok
+test tests::b03_migration_rerun_on_same_file_is_idempotent ... ok
 test tests::b04_hardware_airlocks ... ok
 test tests::b031_migration_0003_idempotent_and_normalizes_empty_barcode ... ok
 test tests::b03_settings_import_image_scan_and_fifo ... ok
@@ -15280,17 +15882,17 @@ test tests::b05_backup_bounds_overflow_rejected ... ok
 test tests::b05_migration_0005_round_off_insert_and_update_triggers ... ok
 test tests::b03_overflow_bounds_and_batch_incrementing ... ok
 test tests::b05_oauth_loopback_and_drive_mock_flow ... ok
-test tests::b10_ed25519_roundtrip_and_compiled_key_verifies_fixture ... ok
-test tests::b10_iso_utc_parser_roundtrip_and_rejects_bad_dates ... ok
-test tests::b10_checkout_gate_blocks_without_key_and_allows_with_valid_license ... ok
-test tests::b10_license_check_api_wire_and_error_codes_serde ... ok
 test tests::b05_roundoff_backup_restore_reports_and_google_airlocks ... ok
+test tests::b10_iso_utc_parser_roundtrip_and_rejects_bad_dates ... ok
+test tests::b10_ed25519_roundtrip_and_compiled_key_verifies_fixture ... ok
+test tests::b10_license_check_api_wire_and_error_codes_serde ... ok
+test tests::b10_checkout_gate_blocks_without_key_and_allows_with_valid_license ... ok
+test tests::b10_lease_monotonic_update_and_errors ... ok
 test tests::b10_license_missing_returns_entitlement_required ... ok
 test tests::b10_migration_0010_idempotent_with_fk_and_unique ... ok
-test tests::b10_lease_monotonic_update_and_errors ... ok
 test tests::b10_verify_is_atomic_when_lease_insert_fails ... ok
-test tests::b10_license_verify_upserts_and_fixed_epoch_boundaries ... ok
 test tests::b10_verify_tampered_and_bound_errors_write_zero_rows ... ok
+test tests::b10_license_verify_upserts_and_fixed_epoch_boundaries ... ok
 test tests::backup_vacuum_into_and_restore_integrity ... ok
 test tests::boundary_error_codes ... ok
 test tests::cart_add_locks_batch_id_option_a ... ok
@@ -15304,10 +15906,10 @@ test tests::customer_add_core_success_guards_and_codepoint_count ... ok
 test tests::escpos_receipt_incl_gst_labels ... ok
 test tests::format_iso_known_epochs ... ok
 test tests::checkout_unknown_customer_rejected_any_mode ... ok
-test tests::held_bill_hold_rejects_serialization_failure_and_non_finite_qty ... ok
 test tests::gst_parity_credit_only_charge_and_stock_ledger ... ok
-test tests::insights_days_left_none_some_and_clamped_zero ... ok
+test tests::held_bill_hold_rejects_serialization_failure_and_non_finite_qty ... ok
 test tests::in_memory_init_no_wal_panic_and_fk_on_every_connection ... ok
+test tests::insights_days_left_none_some_and_clamped_zero ... ok
 test tests::invoice_fy_scope_boundary_ist ... ok
 test tests::invoice_prefix_checkout_seq_grows_past_9999 ... ok
 test tests::insights_exact_arithmetic_beyond_f64_integer_range ... ok
@@ -15322,9 +15924,9 @@ test tests::khata_charge_note_readable_and_backfill ... ok
 test tests::khata_supplier_debit_note_atomic_overreturn_and_overdues ... ok
 test tests::khata_supplier_payment_overpayment_rejected ... ok
 test tests::khata_supplier_po_atomic_and_dues_and_stock_delta ... ok
+test tests::khata_supplier_schema_constraints_and_fk_enforced ... ok
 test tests::khata_supplier_max_batches_per_product_enforced ... ok
 test tests::khata_supplier_po_validation_bounds_and_rollback ... ok
-test tests::khata_supplier_schema_constraints_and_fk_enforced ... ok
 test tests::legacy_db_ensure_columns_adds_invoice_prefix ... ok
 test tests::line_gross_rejects_unrepresentable_values ... ok
 test tests::legacy_db_ensure_columns_adds_khata_invoice_id ... ok
@@ -15335,14 +15937,14 @@ test tests::migrations_apply_with_pragmas_and_version_cap ... ok
 test tests::line_gross_rounds_half_away_from_zero ... ok
 test tests::scan_resolution_wire_casing_camel_case ... ok
 test tests::product_add_rolls_back_product_when_ledger_fails ... ok
-test tests::product_update_records_stock_ledger_delta_atomically ... ok
 test tests::stock_in_and_cart_add_reject_quantity_sum_overflow ... ok
+test tests::product_update_records_stock_ledger_delta_atomically ... ok
 test tests::stock_in_rolls_back_when_ledger_fails ... ok
 test tests::capacity_caps ... ok
 
-test result: ok. 81 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.05s
+test result: ok. 81 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.01s
 stderr:
-Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s
      Running unittests src/lib.rs (target/debug/build/app/96a786f2c82e56ce/out/app_lib-96a786f2c82e56ce)
 ```
 
@@ -15366,252 +15968,532 @@ npm notice run 'tsc' --noEmit
 
 ### task_verify_T5_b10_tests
 ```text
-cmd: bash -c 'cd apps/pos && VITE_POS_MODE=mock npx playwright test tests/b10.spec.ts'
+cmd: bash -c 'cd apps/pos && VITE_POS_MODE=mock npx playwright test tests/b09.spec.ts tests/b10.spec.ts'
 exit=0
 stdout:
-Running 22 tests using 2 workers
+Running 48 tests using 2 workers
 
-  ✓   1 [desktop-1280x800] › tests/b10.spec.ts:113:1 › D1 no license: Drive backup/restore and Offline Backup stay open (30.3s)
-  ✓   2 [mobile-390x844] › tests/b10.spec.ts:113:1 › D1 no license: Drive backup/restore and Offline Backup stay open (30.4s)
-  ✓   3 [desktop-1280x800] › tests/b10.spec.ts:136:1 › D2 /bill gate: missing key -> key entry; valid key -> bill creation works (3.8s)
-  ✓   4 [mobile-390x844] › tests/b10.spec.ts:136:1 › D2 /bill gate: missing key -> key entry; valid key -> bill creation works (3.7s)
-  ✓   6 [mobile-390x844] › tests/b10.spec.ts:155:1 › D3 tampered signature rejected with 0 install; expired key shows LICENSE_EXPIRED (2.4s)
-  ✓   7 [mobile-390x844] › tests/b10.spec.ts:169:1 › D3 API: valid key, invalid signature/dates, expired, exact messages (17ms)
-  ✓   5 [desktop-1280x800] › tests/b10.spec.ts:155:1 › D3 tampered signature rejected with 0 install; expired key shows LICENSE_EXPIRED (2.5s)
-  ✓   9 [desktop-1280x800] › tests/b10.spec.ts:169:1 › D3 API: valid key, invalid signature/dates, expired, exact messages (21ms)
-  ✓   8 [mobile-390x844] › tests/b10.spec.ts:211:1 › D4 rollback: seeded future last_seen -> CLOCK_ROLLBACK notice, bill blocked (2.7s)
-  ✓  11 [mobile-390x844] › tests/b10.spec.ts:224:1 › D4 API: rollback code on check and lease; normal forward time valid (6ms)
-  ✓  10 [desktop-1280x800] › tests/b10.spec.ts:211:1 › D4 rollback: seeded future last_seen -> CLOCK_ROLLBACK notice, bill blocked (2.7s)
-  ✓  13 [desktop-1280x800] › tests/b10.spec.ts:224:1 › D4 API: rollback code on check and lease; normal forward time valid (6ms)
-  ✓  12 [mobile-390x844] › tests/b10.spec.ts:254:1 › D5 inline typed errors: invalid signature and expired are rendered inline (2.5s)
-  ✓  14 [desktop-1280x800] › tests/b10.spec.ts:254:1 › D5 inline typed errors: invalid signature and expired are rendered inline (2.4s)
-  ✓  15 [mobile-390x844] › tests/b10.spec.ts:266:1 › D6 neutral copy: zero prices/URLs/CTA, no Free badge; expired copy neutral (2.2s)
-  ✓  16 [desktop-1280x800] › tests/b10.spec.ts:266:1 › D6 neutral copy: zero prices/URLs/CTA, no Free badge; expired copy neutral (2.3s)
-  ✓  17 [mobile-390x844] › tests/b10.spec.ts:289:1 › D7 no license: History/Stock/Khata/Account open; only bill creation gated (4.0s)
-  ✓  18 [desktop-1280x800] › tests/b10.spec.ts:289:1 › D7 no license: History/Stock/Khata/Account open; only bill creation gated (4.6s)
-  ✓  19 [mobile-390x844] › tests/b10.spec.ts:323:1 › D8 Settings max held bills 1-10 default 3 persists frontend-only; strip stays /3 (4.7s)
-  ✓  20 [desktop-1280x800] › tests/b10.spec.ts:323:1 › D8 Settings max held bills 1-10 default 3 persists frontend-only; strip stays /3 (4.4s)
-  ✓  21 [mobile-390x844] › tests/b10.spec.ts:346:1 › D9 receipt: On Khata + Credit-Khata + Incl. CGST/SGST labels preserved (4.5s)
-  ✓  22 [desktop-1280x800] › tests/b10.spec.ts:346:1 › D9 receipt: On Khata + Credit-Khata + Incl. CGST/SGST labels preserved (4.4s)
+  ✓   2 [mobile-390x844] › tests/b10.spec.ts:113:1 › D1 no license: Drive backup/restore and Offline Backup stay open (29.9s)
+  ✓   1 [mobile-390x844] › tests/b09.spec.ts:49:1 › D1 round-off manual paise: label + valid 50 / -50 / blocked 100 / 0.5 / abc (31.0s)
+  ✓   3 [mobile-390x844] › tests/b10.spec.ts:136:1 › D2 /bill gate: missing key -> key entry; valid key -> bill creation works (3.9s)
+  ✓   4 [mobile-390x844] › tests/b09.spec.ts:75:1 › D1 round-off 50 paise completes checkout, receipt shows ₹0.50 + Total ₹28.50 (4.3s)
+  ✓   5 [mobile-390x844] › tests/b10.spec.ts:155:1 › D3 tampered signature rejected with 0 install; expired key shows LICENSE_EXPIRED (2.0s)
+  ✓   7 [mobile-390x844] › tests/b10.spec.ts:169:1 › D3 API: valid key, invalid signature/dates, expired, exact messages (10ms)
+  ✓   8 [mobile-390x844] › tests/b10.spec.ts:211:1 › D4 rollback: seeded future last_seen -> CLOCK_ROLLBACK notice, bill blocked (2.2s)
+  ✓   9 [mobile-390x844] › tests/b10.spec.ts:224:1 › D4 API: rollback code on check and lease; normal forward time valid (6ms)
+  ✓   6 [mobile-390x844] › tests/b09.spec.ts:88:1 › D2 receipt shows Incl. CGST / Incl. SGST labels (3.8s)
+  ✓  10 [mobile-390x844] › tests/b10.spec.ts:254:1 › D5 inline typed errors: invalid signature and expired are rendered inline (2.2s)
+  ✓  12 [mobile-390x844] › tests/b10.spec.ts:266:1 › D6 neutral copy: zero prices/URLs/CTA, no Free badge; expired copy neutral (2.2s)
+  ✓  11 [mobile-390x844] › tests/b09.spec.ts:99:1 › D3 credit-khata checkout -> khata shows Invoice <invoiceNo>, no UUID (5.1s)
+  ✓  13 [mobile-390x844] › tests/b10.spec.ts:289:1 › D7 no license: History/Stock/Khata/Account open; only bill creation gated (4.0s)
+  ✓  15 [mobile-390x844] › tests/b10.spec.ts:323:1 › D8 Settings max held bills 1-10 default 3 persists frontend-only; strip stays /3 (4.0s)
+  ✓  14 [mobile-390x844] › tests/b09.spec.ts:116:1 › D4 first checkout INV/<fy>/AA01, second AA02, prefix change continues seq (7.5s)
+  ✓  16 [mobile-390x844] › tests/b10.spec.ts:346:1 › D9 receipt: On Khata + Credit-Khata + Incl. CGST/SGST labels preserved (4.6s)
+  ✓  18 [mobile-390x844] › tests/b10.spec.ts:376:1 › B1 TauriPosApi persists maxHeldBills in localStorage and reads it back; default 3 (4ms)
+  ✓  19 [mobile-390x844] › tests/b10.spec.ts:402:1 › B3 max_held_bills bounds: 0 rejected, 1 accepted, 10 accepted, 11 rejected (Mock + Tauri) (11ms)
+  ✓  20 [mobile-390x844] › tests/b10.spec.ts:453:1 › B2 Mock checkout gate: missing/expired/rollback fail before mutation; valid passes (16ms)
+  ✓  21 [mobile-390x844] › tests/b10.spec.ts:511:1 › B4 fixed-epoch clock boundaries: t0 valid, t0+14d expired, t0+14d+1s expired, last_seen-1s rollback, forward valid (4ms)
+  ✓  22 [mobile-390x844] › tests/b10.spec.ts:554:1 › B6 real valid check writes last_seen then stepping clock back 1s -> CLOCK_ROLLBACK on check, verify, and lease (6ms)
+  ✓  17 [mobile-390x844] › tests/b09.spec.ts:151:1 › D5 settings prefix preview INV/RKST/RKSTO + invalid rejected (6.5s)
+  ✓  24 [mobile-390x844] › tests/b09.spec.ts:179:1 › H2 invoice_sequence_exhausted leaves stock/batch/invoice count unchanged (2.5s)
+  ✓  23 [desktop-1280x800] › tests/b09.spec.ts:49:1 › D1 round-off manual paise: label + valid 50 / -50 / blocked 100 / 0.5 / abc (5.4s)
+  ✓  26 [desktop-1280x800] › tests/b09.spec.ts:75:1 › D1 round-off 50 paise completes checkout, receipt shows ₹0.50 + Total ₹28.50 (3.9s)
+  ✓  25 [mobile-390x844] › tests/b09.spec.ts:220:1 › D2 WhatsApp share text contains Incl. CGST / Incl. SGST (5.2s)
+  ✓  27 [desktop-1280x800] › tests/b09.spec.ts:88:1 › D2 receipt shows Incl. CGST / Incl. SGST labels (3.7s)
+  ✓  28 [desktop-1280x800] › tests/b10.spec.ts:113:1 › D1 no license: Drive backup/restore and Offline Backup stay open (3.2s)
+  ✓  30 [desktop-1280x800] › tests/b10.spec.ts:136:1 › D2 /bill gate: missing key -> key entry; valid key -> bill creation works (3.3s)
+  ✓  29 [desktop-1280x800] › tests/b09.spec.ts:99:1 › D3 credit-khata checkout -> khata shows Invoice <invoiceNo>, no UUID (4.7s)
+  ✓  31 [desktop-1280x800] › tests/b10.spec.ts:155:1 › D3 tampered signature rejected with 0 install; expired key shows LICENSE_EXPIRED (2.3s)
+  ✓  33 [desktop-1280x800] › tests/b10.spec.ts:169:1 › D3 API: valid key, invalid signature/dates, expired, exact messages (20ms)
+  ✓  34 [desktop-1280x800] › tests/b10.spec.ts:211:1 › D4 rollback: seeded future last_seen -> CLOCK_ROLLBACK notice, bill blocked (2.3s)
+  ✓  35 [desktop-1280x800] › tests/b10.spec.ts:224:1 › D4 API: rollback code on check and lease; normal forward time valid (5ms)
+  ✓  36 [desktop-1280x800] › tests/b10.spec.ts:254:1 › D5 inline typed errors: invalid signature and expired are rendered inline (2.1s)
+  ✓  32 [desktop-1280x800] › tests/b09.spec.ts:116:1 › D4 first checkout INV/<fy>/AA01, second AA02, prefix change continues seq (8.1s)
+  ✓  37 [desktop-1280x800] › tests/b10.spec.ts:266:1 › D6 neutral copy: zero prices/URLs/CTA, no Free badge; expired copy neutral (2.2s)
+  ✓  39 [desktop-1280x800] › tests/b10.spec.ts:289:1 › D7 no license: History/Stock/Khata/Account open; only bill creation gated (4.3s)
+  ✓  38 [desktop-1280x800] › tests/b09.spec.ts:151:1 › D5 settings prefix preview INV/RKST/RKSTO + invalid rejected (6.5s)
+  ✓  41 [desktop-1280x800] › tests/b09.spec.ts:179:1 › H2 invoice_sequence_exhausted leaves stock/batch/invoice count unchanged (2.4s)
+  ✓  40 [desktop-1280x800] › tests/b10.spec.ts:323:1 › D8 Settings max held bills 1-10 default 3 persists frontend-only; strip stays /3 (4.3s)
+  ✓  43 [desktop-1280x800] › tests/b10.spec.ts:346:1 › D9 receipt: On Khata + Credit-Khata + Incl. CGST/SGST labels preserved (4.7s)
+  ✓  44 [desktop-1280x800] › tests/b10.spec.ts:376:1 › B1 TauriPosApi persists maxHeldBills in localStorage and reads it back; default 3 (6ms)
+  ✓  45 [desktop-1280x800] › tests/b10.spec.ts:402:1 › B3 max_held_bills bounds: 0 rejected, 1 accepted, 10 accepted, 11 rejected (Mock + Tauri) (10ms)
+  ✓  46 [desktop-1280x800] › tests/b10.spec.ts:453:1 › B2 Mock checkout gate: missing/expired/rollback fail before mutation; valid passes (16ms)
+  ✓  47 [desktop-1280x800] › tests/b10.spec.ts:511:1 › B4 fixed-epoch clock boundaries: t0 valid, t0+14d expired, t0+14d+1s expired, last_seen-1s rollback, forward valid (4ms)
+  ✓  48 [desktop-1280x800] › tests/b10.spec.ts:554:1 › B6 real valid check writes last_seen then stepping clock back 1s -> CLOCK_ROLLBACK on check, verify, and lease (7ms)
+  ✓  42 [desktop-1280x800] › tests/b09.spec.ts:220:1 › D2 WhatsApp share text contains Incl. CGST / Incl. SGST (5.1s)
 
-  22 passed (59.0s)
+  48 passed (1.6m)
 stderr:
 npm notice run npx
-npm notice run 'playwright' test tests/b10.spec.ts
+npm notice run 'playwright' test tests/b09.spec.ts tests/b10.spec.ts
 [WebServer] npm notice run dev
 [WebServer] npm notice run vite --port 1420 --strictPort
-[WebServer] (node:92120) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (node:26784) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
 [WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
-(node:92156) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(node:26820) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
 (Use `node --trace-warnings ...` to show where the warning was created)
-(node:92155) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(node:26819) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
 (Use `node --trace-warnings ...` to show where the warning was created)
-[WebServer] 7:30:42 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:23 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:42 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:23 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:43 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:24 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:43 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:24 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:46 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:25 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:46 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:27 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:47 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:28 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:47 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:28 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:50 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:29 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:50 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:29 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:51 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:30 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:51 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:31 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:52 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:32 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:52 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:33 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:53 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:33 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:53 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:33 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:54 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:33 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:54 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:34 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:55 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:35 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:55 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:36 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:56 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:36 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:56 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:37 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:57 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:37 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:57 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:37 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:58 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:38 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:30:58 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:39 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:00 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:40 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:00 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:41 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:00 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:41 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:00 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:42 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:04 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:43 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:04 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:44 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:05 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:44 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:05 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:46 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:05 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:47 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:05 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:48 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:08 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:48 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:09 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:49 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:09 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:49 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:09 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:50 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:10 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+(node:27415) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 4:44:53 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
 [WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
-[WebServer] 7:31:10 PM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 4:44:55 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:44:55 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:44:56 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:44:56 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:44:57 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:44:58 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:44:59 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:44:59 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:00 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:00 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:00 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:03 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+(node:27671) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 4:45:03 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:04 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:04 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:05 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:06 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:07 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:07 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:07 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:08 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:11 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:11 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:11 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:12 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:12 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:13 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:14 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:14 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:15 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:16 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:16 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:18 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:18 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:19 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:20 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:20 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:20 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:21 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:24 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:24 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:25 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:26 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:26 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:28 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:29 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:29 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:30 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:30 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:30 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
+[WebServer] 
+[WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
+[WebServer] 
+[WebServer] and use the import lines it prints for the built .js and .css. A theme from an Astryx theme package ships both built: its /built entry and its theme.css (see the package README).
+[WebServer] 4:45:31 AM [vite] (client) [console.warn] Theme: "hal-khata-pos-stone" is using runtime style injection. For better performance, build the theme:
 [WebServer] 
 [WebServer]   npx @astryxdesign/cli theme build <the file that defines it> --detail full
 [WebServer] 
@@ -15628,7 +16510,7 @@ transforming...
 ✓ 3087 modules transformed.
 rendering chunks...
 computing gzip size...
-dist/index.html                                                     0.49 kB │ gzip:   0.32 kB
+dist/index.html                                                     0.49 kB │ gzip:   0.31 kB
 dist/assets/jetbrains-mono-greek-400-normal-C190GLew.woff2          4.22 kB
 dist/assets/jetbrains-mono-greek-500-normal-JpySY46c.woff2          4.28 kB
 dist/assets/jetbrains-mono-greek-700-normal-C6CZE3T8.woff2          4.30 kB
@@ -15695,15 +16577,15 @@ dist/assets/poppins-devanagari-700-normal-O-jipLrW.woff2           39.25 kB
 dist/assets/poppins-devanagari-600-normal-STEjXBNN.woff2           39.29 kB
 dist/assets/poppins-devanagari-400-normal-CJDn6rn8.woff2           39.66 kB
 dist/assets/index-CRSyHARN.css                                    547.14 kB │ gzip: 103.67 kB
-dist/assets/MenuBottomSheet-B6hmXM_c.js                             0.70 kB │ gzip:   0.43 kB
-dist/assets/SelectorBottomSheetFrame-H0azN94X.js                    0.84 kB │ gzip:   0.50 kB
-dist/assets/cutText-Dohh9ur1.js                                     1.25 kB │ gzip:   0.70 kB
-dist/assets/MenuBottomSheetActionList-DNrLicTA.js                   2.76 kB │ gzip:   1.39 kB
-dist/assets/MobileNav-DdCV-znD.js                                   5.23 kB │ gzip:   2.67 kB
-dist/assets/SwipeActionsLayer-DLbds5v5.js                          22.69 kB │ gzip:   8.80 kB
-dist/assets/index-B3qY9UDd.js                                   1,397.67 kB │ gzip: 430.98 kB
+dist/assets/MenuBottomSheet-IDHW0jIP.js                             0.70 kB │ gzip:   0.43 kB
+dist/assets/SelectorBottomSheetFrame-B6sLm_oF.js                    0.84 kB │ gzip:   0.50 kB
+dist/assets/cutText-DosgkIi2.js                                     1.25 kB │ gzip:   0.69 kB
+dist/assets/MenuBottomSheetActionList-D-iAuSCL.js                   2.76 kB │ gzip:   1.39 kB
+dist/assets/MobileNav-DBALWDOm.js                                   5.23 kB │ gzip:   2.67 kB
+dist/assets/SwipeActionsLayer-CvPv7kBj.js                          22.69 kB │ gzip:   8.80 kB
+dist/assets/index-DuAZouav.js                                   1,398.21 kB │ gzip: 431.15 kB
 
-✓ built in 943ms
+✓ built in 898ms
 astryx doctor
 Each check: status, id, label, message (or brief), fix
 
@@ -15768,7 +16650,7 @@ Each check: status, id, label, message (or brief), fix
 [ok]    docs-progressive-disclosure - Documentation navigation and size - 121 topics: every section index and section
         fits in one 32 KB read.
 [ok]    built-astryx-usage - Built output uses Astryx - Read 0 source files and 9 built files: Astryx styles in
-        assets/index-B3qY9UDd.js, assets/index-CRSyHARN.css.
+        assets/index-CRSyHARN.css, assets/index-DuAZouav.js.
 [ok]    built-astryx-styles - Built output carries Core's component styles - Core's component styles are in
         assets/index-CRSyHARN.css.
 [info]  built-astryx-purity - Source uses Astryx well - Not inspected: 0 source files under dist and no JSX read among
@@ -15784,7 +16666,7 @@ cd apps/pos && npx tsc --noEmit
 npm notice run npx
 npm notice run 'tsc' --noEmit
 cd apps/pos/src-tauri && cargo check
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.37s
 npm notice run build
 npm notice run vite build
 [plugin builtin:vite-reporter] 
@@ -15813,7 +16695,7 @@ cd apps/pos && npx tsc --noEmit
 npm notice run npx
 npm notice run 'tsc' --noEmit
 cd apps/pos/src-tauri && cargo check
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.30s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s
 ```
 
 ### type_ignore_grep

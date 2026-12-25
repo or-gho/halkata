@@ -2,6 +2,13 @@ import { expect, test } from "@playwright/test";
 import { TauriPosApi } from "../src/services/posApi";
 
 test("TauriPosApi maps all PosApi methods to command names and IPC payloads", async () => {
+  const lsMap = new Map<string, string>();
+  (globalThis as Record<string, unknown>).localStorage = {
+    getItem: (k: string) => lsMap.get(k) ?? null,
+    setItem: (k: string, v: string) => { lsMap.set(k, v); },
+    removeItem: (k: string) => { lsMap.delete(k); },
+    clear: () => { lsMap.clear(); },
+  };
   const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
   const snakeSettings = {
     id: "1", shop_name: "Hal-Khata", upi_id: "shop@okicici", phone: null,
@@ -180,6 +187,7 @@ test("TauriPosApi maps all PosApi methods to command names and IPC payloads", as
     hardware: { printerType: "usb", printerName: "USB Printer (Mock)", printerAddress: "/dev/ttyUSB0", paperWidth: 80, autoPrint: true },
     roundOffMode: "customer", round_off_mode: "customer",
     googleEmail: null, googleRefreshToken: null, googleClientId: null, lastDriveBackupAt: null, lastDriveBackupSizeBytes: null,
+    maxHeldBills: 3, max_held_bills: 3,
   });
   const importRes = results[21];
   expect(importRes.ok && importRes.value).toEqual({ imported: 1, errors: [] });

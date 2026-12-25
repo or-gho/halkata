@@ -58,6 +58,30 @@ impl EscPosBuilder {
         self.buffer.extend_from_slice(&[0x1D, 0x21, 0x00]); // GS ! 0x00
         self
     }
+    pub fn qr_code(&mut self, data: &str) -> &mut Self {
+        let bytes = data.as_bytes();
+        self.buffer.extend_from_slice(&[0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, 0x06]); // GS ( k fn67 module size
+        let len = (bytes.len() + 3) as u16;
+        self.buffer.extend_from_slice(&[0x1D, 0x28, 0x6B, (len & 0xFF) as u8, (len >> 8) as u8, 0x31, 0x50, 0x30]); // GS ( k fn80 store
+        self.buffer.extend_from_slice(bytes);
+        self.buffer.extend_from_slice(&[0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30]); // GS ( k fn81 print
+        self
+    }
+    pub fn raster_logo(&mut self, data: &[u8]) -> &mut Self {
+        let cols: usize = (self.cols() / 8).max(1);
+        let rows: Vec<&[u8]> = data.chunks(cols).collect();
+        let y = rows.len().max(1);
+        self.buffer.extend_from_slice(&[0x1D, 0x76, 0x30, 0x00]);
+        self.buffer.push((cols & 0xFF) as u8);
+        self.buffer.push(((cols >> 8) & 0xFF) as u8);
+        self.buffer.push((y & 0xFF) as u8);
+        self.buffer.push(((y >> 8) & 0xFF) as u8);
+        for row in &rows {
+            self.buffer.extend_from_slice(row);
+            for _ in row.len()..cols { self.buffer.push(0); }
+        }
+        self
+    }
     pub fn feed_lines(&mut self, n: u8) -> &mut Self {
         self.buffer.extend_from_slice(&[0x1B, 0x64, n]); // ESC d n
         self
@@ -137,18 +161,37 @@ fn rupees(paise: i64) -> String {
     format!("{sign}Rs.{}.{:02}", a / 100, a % 100)
 }
 
-pub fn format_invoice_receipt(builder: &mut EscPosBuilder, invoice: &Invoice, store: &StoreSettings, products: &[Product]) -> Vec<u8> {
+fn logo_bytes(store: &StoreSettings) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let url = store.shop_logo_data_url.as_deref()?.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let b64 = url.split_once(',')?.1.trim();
+    if b64.is_empty() {
+        return None;
+    }
+    base64::engine::general_purpose::STANDARD.decode(b64).ok().filter(|b| !b.is_empty())
+}
+
+pub fn format_invoice_receipt(builder: &mut EscPosBuilder, invoice: &Invoice, store: &StoreSettings, products: &[Product], customer_name: Option<&str>, upi_payment_uri: Option<&str>) -> Vec<u8> {
     let mut b = builder.clone();
     b.init();
+    if let Some(logo) = logo_bytes(store) {
+        b.align_center();
+        b.raster_logo(&logo);
+    }
     b.align_center();
     b.bold_on();
     b.double_height_on();
     b.text(&store.shop_name);
     b.double_height_off();
     b.bold_off();
+    if let Some(phone) = &store.phone { if !phone.trim().is_empty() { b.text(phone); } }
+    if let Some(address) = &store.address { if !address.trim().is_empty() { b.text(address); } }
+    if let Some(gstin) = &store.gstin { if !gstin.trim().is_empty() { b.text(&format!("GSTIN {}", gstin.trim())); } }
     b.text(&format!("Invoice {}", invoice.invoice_no));
-    if let Some(phone) = &store.phone { if !phone.is_empty() { b.text(phone); } }
-    if let Some(gstin) = &store.gstin { if !gstin.is_empty() { b.text(&format!("GSTIN {}", gstin)); } }
+    b.text(&format!("Date {}", invoice.created_at));
     b.feed_lines(1);
     b.align_left();
     for item in &invoice.items {
@@ -158,14 +201,27 @@ pub fn format_invoice_receipt(builder: &mut EscPosBuilder, invoice: &Invoice, st
     }
     b.feed_lines(1);
     b.text(&format!("Subtotal {}", rupees(invoice.subtotal_paise)));
-    b.text(&format!("Incl. CGST {}", rupees(invoice.cgst_paise)));
-    b.text(&format!("Incl. SGST {}", rupees(invoice.sgst_paise)));
+    if let Some(br) = crate::b11_pure::compute_gst_breakup(invoice.total_paise, invoice.round_off_paise, invoice.cgst_paise, invoice.sgst_paise, store.gstin.as_deref()) {
+        b.text(&format!("Taxable Value {}", rupees(br.taxable_paise)));
+        b.text(&format!("CGST {}", rupees(br.cgst_paise)));
+        b.text(&format!("SGST {}", rupees(br.sgst_paise)));
+    }
     if invoice.discount_paise != 0 { b.text(&format!("Discount {}", rupees(invoice.discount_paise))); }
     if invoice.round_off_paise != 0 { b.text(&format!("Round-off {}", rupees(invoice.round_off_paise))); }
     b.bold_on();
     b.text(&format!("Total {}", rupees(invoice.total_paise)));
     b.bold_off();
     b.text(&format!("Payment {}", match invoice.payment_mode { crate::PaymentMode::Cash => "cash", crate::PaymentMode::Upi => "upi", crate::PaymentMode::CreditKhata => "credit_khata" }));
+    if invoice.payment_mode == crate::PaymentMode::CreditKhata {
+        if let Some(name) = customer_name { if !name.trim().is_empty() { b.text(&format!("Customer {}", name.trim())); } }
+    }
+    if invoice.payment_mode != crate::PaymentMode::Cash {
+        if let Some(uri) = upi_payment_uri { if !uri.trim().is_empty() {
+            b.align_center();
+            b.qr_code(uri.trim());
+            b.align_left();
+        } }
+    }
     b.feed_lines(2);
     b.align_center();
     b.text("Thank you!");

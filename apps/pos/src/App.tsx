@@ -37,12 +37,15 @@ import { useMediaQuery } from "@astryxdesign/core/hooks";
 import {
   getPosApi, previewInvoiceTotals, lineGrossPaise, generateSku, MAX_HELD_BILLS,
   normalizeStoredInvoicePrefix, fyScopeKeyFromUtcMs, formatInvoiceNo,
+  buildUpiUri, computeGstBreakup,
   type Product, type Customer, type CartItem, type HeldBill, type Invoice,
   type StockInsight, type KhataEntry, type Unit, type PosApi, type Result,
   type StoreSettings, type ProductBatch, type ImportProduct, type ImportResult,
   type PrintResult, type PrinterInfo, type StoreSettingsHardware, type ScanVariantItem,
   type RoundOffMode, type InsightsReport, type BackupArtifact, type GoogleDriveBackupInfo,
   type LicenseCheckResult,
+  type Supplier, type PurchaseOrder, type SupplierSettlementPreview, type SupplierPaymentVoucher,
+  type SupplierPaymentAllocationInput, type SupplierCreditDashboard,
 } from "./services/posApi";
 
 // Bottom tab bar (b-03 D12/D13 + b-07 D1/D2): 1-word labels, custom SVG icons.
@@ -64,7 +67,8 @@ export function usePosTheme() {
 export type SvgIconName =
   | "bill" | "history" | "stock" | "khata" | "scan" | "account"
   | "pause" | "qr" | "camera" | "file" | "message" | "check" | "trash"
-  | "sun" | "moon" | "chevron-down" | "close";
+  | "sun" | "moon" | "chevron-down" | "close"
+  | "settings" | "analytics" | "drive-sync" | "offline-backup";
 
 const ICON_PATHS: Record<SvgIconName, ReactElement> = {
   bill: (<><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></>),
@@ -84,6 +88,10 @@ const ICON_PATHS: Record<SvgIconName, ReactElement> = {
   moon: (<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />),
   "chevron-down": (<polyline points="6 9 12 15 18 9" />),
   close: (<><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>),
+  settings: (<><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></>),
+  analytics: (<><path d="M3 3v16a2 2 0 0 0 2 2h16" /><path d="M7 15v3" /><path d="M12 10v8" /><path d="M17 6v12" /></>),
+  "drive-sync": (<><path d="M17.5 19a4.5 4.5 0 0 0 0-9h-1.8A7 7 0 0 0 4 12.9 4 4 0 0 0 6 19z" /><path d="m9 15 3 3 3-3" /><path d="M12 12v6" /></>),
+  "offline-backup": (<><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" /><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" /></>),
 };
 
 export function SvgIcon({ name }: { name: SvgIconName }) {
@@ -117,9 +125,10 @@ const ROUTES = [
   { path: "/customers", label: "Khata", icon: "khata" as SvgIconName },
 ] as const;
 type RoutePath = (typeof ROUTES)[number]["path"];
-// /insights is reachable from the Account drawer (Stats moved off bottom nav).
-type AnyRoute = RoutePath | "/insights";
-const ALL_PATHS: readonly AnyRoute[] = [...ROUTES.map((r) => r.path), "/insights"] as AnyRoute[];
+// /insights, /dashboard, /account and /suppliers are reached from /account and tab flows.
+type AnyRoute = RoutePath | "/insights" | "/dashboard" | "/account" | "/suppliers";
+const ALL_PATHS: readonly AnyRoute[] = [...ROUTES.map((r) => r.path), "/insights", "/dashboard", "/account", "/suppliers"] as AnyRoute[];
+const FULL_WIDTH_ROUTES: readonly AnyRoute[] = ["/inventory", "/insights", "/customers", "/dashboard", "/account", "/suppliers"];
 
 // b-10 D5/D6: exact neutral anti-steering copy (zero prices/URLs/CTAs).
 const LICENSE_MSG_ENTITLEMENT_REQUIRED = "No license key installed; visit the account manager for more info.";
@@ -148,14 +157,9 @@ function stockBadge(p: Product): { label: string; variant: "success" | "warning"
 }
 function stepFor(unit: Unit): number { return unit === "g" ? 100 : 1; }
 function parseRupeesToPaise(v: string): number { return Math.round(Number(v) * 100); }
-// b-09 D1: round-off manual input is integer paise directly (no rupees ×100).
-function parseRoundOffPaise(v: string): number {
-  const t = v.trim();
-  if (t === "") return 0;
-  if (!/^-?\d{1,2}$/.test(t)) return 0;
-  const n = Number(t);
-  if (n < -99 || n > 99) return 0;
-  return n;
+// b-11 D1: legacy stored round/off coerces to customer on UI load (storage untouched).
+function coerceRoundOffMode(mode: string | null | undefined): RoundOffMode {
+  return mode === "shop" ? "shop" : "customer";
 }
 // b-07 D10: finite positive rupees -> paise, otherwise a typed inline Error.
 function parseRupeesInput(v: string): { ok: true; paise: number } | { ok: false; error: string } {
@@ -205,11 +209,6 @@ function productImageSrc(product: Product): string | undefined {
   return undefined;
 }
 
-function buildUpiUri(upiId: string, shopName: string, totalPaise: number, note: string): string {
-  const am = (totalPaise / 100).toFixed(2);
-  return `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(shopName)}&am=${am}&cu=INR&tn=${encodeURIComponent(note)}`;
-}
-
 function UpiQrImage({ uri }: { uri: string }) {
   const [dataUrl, setDataUrl] = useState("");
   useEffect(() => {
@@ -228,25 +227,89 @@ function UpiQrImage({ uri }: { uri: string }) {
   );
 }
 
-function buildReceiptText(invoice: Invoice, products: Product[], shopName: string): string {
+function buildReceiptText(invoice: Invoice, products: Product[], shopName: string, gstin?: string | null): string {
   const nameOf = (id: string) => products.find((p) => p.id === id)?.name ?? id;
+  const breakup = computeGstBreakup(invoice.totalPaise, invoice.roundOffPaise, invoice.cgstPaise, invoice.sgstPaise, gstin);
   const lines = [
     shopName,
     `Invoice ${invoice.invoiceNo}`,
+    `Date ${fmtDateTime(invoice.createdAt)}`,
     ...invoice.items.map((item) => `${nameOf(item.productId)} x${item.qty} ${fmt(lineGrossPaise(item))}`),
     `Subtotal ${fmt(invoice.subtotalPaise)}`,
-    `Incl. CGST ${fmt(invoice.cgstPaise)}`,
-    `Incl. SGST ${fmt(invoice.sgstPaise)}`,
+    ...(breakup ? [
+      `Taxable Value ${fmt(breakup.taxablePaise)}`,
+      `CGST ${fmt(breakup.cgstPaise)}`,
+      `SGST ${fmt(breakup.sgstPaise)}`,
+    ] : []),
     `Discount ${fmt(invoice.discountPaise)}`,
     `Round-off ${fmtSigned(invoice.roundOffPaise)}`,
     `Total ${fmt(invoice.totalPaise)}`,
-    `Payment ${invoice.paymentMode}`,
+    `Payment ${paymentLabel(invoice.paymentMode)}`,
   ];
   return lines.join("\n");
 }
 
-async function renderReceiptPng(invoice: Invoice, products: Product[], shopName: string): Promise<string> {
-  const text = buildReceiptText(invoice, products, shopName);
+// b-11 D10: shared PNG WhatsApp share (sharekit -> wa.me -> download fallback).
+async function sharePngOnWhatsApp(pngDataUrl: string, fileName: string, text: string): Promise<void> {
+  if (!pngDataUrl) return;
+  let tempFilePath: string | null = null;
+  try {
+    const base64 = pngDataUrl.split(",")[1] || pngDataUrl;
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    await writeFile(fileName, bytes, { baseDir: BaseDirectory.Cache });
+    const cacheDir = await appCacheDir();
+    tempFilePath = await join(cacheDir, fileName);
+  } catch { /* fall through to wa.me */ }
+  if (tempFilePath) {
+    try {
+      await shareFile(`file://${tempFilePath}`, { mimeType: "image/png", title: text });
+      return;
+    } catch { /* fall through to wa.me */ }
+  }
+  try {
+    await openUrl(`https://wa.me/?text=${encodeURIComponent(text)}`);
+    return;
+  } catch { /* fall through to browser */ }
+  const a = document.createElement("a");
+  a.href = pngDataUrl;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+}
+
+function buildSupplierPaymentText(voucher: SupplierPaymentVoucher, shopName: string): string {
+  const lines = [
+    shopName,
+    "Supplier Payment",
+    voucher.supplierName,
+    `Previous Due ${fmt(voucher.previousDuePaise)}`,
+    `Paid Today ${fmt(voucher.paidTodayPaise)}`,
+    `Remaining Due ${fmt(voucher.remainingDuePaise)}`,
+    ...voucher.allocations.map((a) => `${a.poId} ${fmt(a.amountPaise)}`),
+  ];
+  return lines.join("\n");
+}
+
+async function renderSupplierPaymentPng(voucher: SupplierPaymentVoucher, shopName: string): Promise<string> {
+  const text = buildSupplierPaymentText(voucher, shopName);
+  const lines = text.split("\n");
+  const canvas = document.createElement("canvas");
+  canvas.width = 640;
+  canvas.height = Math.max(480, 80 + lines.length * 36);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas unavailable");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "black";
+  ctx.font = "28px monospace";
+  lines.forEach((line, i) => ctx.fillText(line, 32, 56 + i * 36));
+  return canvas.toDataURL("image/png");
+}
+
+async function renderReceiptPng(invoice: Invoice, products: Product[], shopName: string, gstin?: string | null): Promise<string> {
+  const text = buildReceiptText(invoice, products, shopName, gstin);
   const lines = text.split("\n");
   const canvas = document.createElement("canvas");
   canvas.width = 640;
@@ -304,7 +367,7 @@ export function App() {
   const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
   const [insights, setInsights] = useState<StockInsight[]>([]);
   const [insightsSummary, setInsightsSummary] = useState<InsightsReport | null>(null);
-  const [accountDrawerOpen, setAccountDrawerOpen] = useState(false);
+
   const [globalError, setGlobalError] = useState("");
   const [lastInvoice, setLastInvoice] = useState<Invoice | null>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -320,7 +383,7 @@ export function App() {
   }, [api]);
 
   useEffect(() => {
-    if (route === "/bill") void refreshLicense();
+    if (route === "/bill" || route === "/dashboard" || route === "/account") void refreshLicense();
   }, [route, refreshLicense]);
 
   const refresh = useCallback(async () => {
@@ -393,14 +456,6 @@ export function App() {
                 icon={<SvgIcon name={colorMode === "light" ? "moon" : "sun"} />}
                 onClick={toggleColorMode}
               />
-              <Button
-                label="Account"
-                isIconOnly
-                size="lg"
-                variant="ghost"
-                icon={<SvgIcon name="account" />}
-                onClick={() => setAccountDrawerOpen(true)}
-              />
             </HStack>
           }
         />
@@ -408,7 +463,7 @@ export function App() {
     >
       <Layout
         height="fill"
-        contentWidth={route === "/inventory" && !isMobile ? "100%" : "26.25rem"}
+        contentWidth={!isMobile && FULL_WIDTH_ROUTES.includes(route) ? "100%" : "26.25rem"}
         footer={
           <LayoutFooter hasDivider padding={2} label="Bottom bar">
             <VStack gap={2}>
@@ -458,7 +513,7 @@ export function App() {
                     size="lg"
                     variant="ghost"
                     width="100%"
-                    onClick={() => setAccountDrawerOpen(true)}
+                    onClick={() => navigate("/account")()}
                   >
                     <VStack gap={0} align="center">
                       <span
@@ -469,13 +524,13 @@ export function App() {
                           width: "3.5rem",
                           height: "2rem",
                           borderRadius: "var(--radius-full)",
-                          background: accountDrawerOpen ? "var(--color-accent)" : "transparent",
-                          color: accountDrawerOpen ? "var(--color-on-accent)" : "inherit",
+                          background: route === "/account" ? "var(--color-accent)" : "transparent",
+                          color: route === "/account" ? "var(--color-on-accent)" : "inherit",
                         }}
                       >
                         <SvgIcon name="account" />
                       </span>
-                      <Text type="supporting" {...(accountDrawerOpen ? { weight: "bold" as const } : {})}>Acc</Text>
+                      <Text type="supporting" {...(route === "/account" ? { weight: "bold" as const } : {})}>Acc</Text>
                     </VStack>
                   </Button>
                 </Grid>
@@ -494,7 +549,7 @@ export function App() {
                 onNewBill={() => setLastInvoice(null)}
                 onOpenHistory={() => navigate("/history")()}
                 license={license} onLicenseChange={setLicense} onRefreshLicense={refreshLicense}
-                settingsOpen={settingsOpen || accountDrawerOpen} checkoutOpen={checkoutOpen} isMobile={isMobile} />
+                settingsOpen={settingsOpen} checkoutOpen={checkoutOpen} isMobile={isMobile} />
             )}
             {route === "/history" && (
               <HistoryScreen api={api} products={products} customers={customers} storeSettings={storeSettings} />
@@ -507,6 +562,22 @@ export function App() {
             )}
             {route === "/customers" && (
               <CustomersScreen api={api} customers={customers} refresh={refresh} isMobile={isMobile} />
+            )}
+            {route === "/dashboard" && (
+              <DashboardScreen api={api} license={license} onOpenAccount={() => navigate("/account")()} onOpenSuppliers={() => navigate("/suppliers")()} />
+            )}
+            {route === "/account" && (
+              <AccountPage
+                api={api} settings={storeSettings} summary={insightsSummary}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenInsights={() => navigate("/insights")()}
+                onOpenDashboard={() => navigate("/dashboard")()}
+                onSaved={() => void refresh()}
+                license={license} onLicenseChange={setLicense} onRefreshLicense={refreshLicense}
+              />
+            )}
+            {route === "/suppliers" && (
+              <SuppliersScreen api={api} shopName={shopName} />
             )}
           </VStack>
         </LayoutContent>
@@ -523,16 +594,6 @@ export function App() {
         isOpen={settingsOpen} onOpenChange={setSettingsOpen}
         onSaved={() => void refresh()} isMobile={isMobile}
       />
-      {accountDrawerOpen && (
-        <AccountDrawer
-          api={api} settings={storeSettings} summary={insightsSummary}
-          isOpen={accountDrawerOpen}
-          onOpenChange={setAccountDrawerOpen}
-          onOpenSettings={() => { setAccountDrawerOpen(false); setSettingsOpen(true); }}
-          onOpenInsights={() => { setAccountDrawerOpen(false); navigate("/insights")(); }}
-          onSaved={() => void refresh()}
-        />
-      )}
     </AppShell>
     </>
   );
@@ -563,45 +624,15 @@ function Receipt({ invoice, products, storeSettings, onNewBill, hideShareOnWhats
   const [receiptPng, setReceiptPng] = useState("");
 
   const shareOnWhatsApp = async () => {
-    const pngDataUrl = await renderReceiptPng(invoice, products, shopName).catch(() => "");
+    const pngDataUrl = await renderReceiptPng(invoice, products, shopName, storeSettings?.gstin).catch(() => "");
     if (!pngDataUrl) return;
     setReceiptPng(pngDataUrl);
-    const text = buildReceiptText(invoice, products, shopName);
-    const fileName = `receipt-${invoice.invoiceNo}.png`;
-
-    // 1. Write PNG bytes to a real cache file (required for sharekit on Android).
-    let tempFilePath: string | null = null;
-    try {
-      const base64 = pngDataUrl.split(",")[1] || pngDataUrl;
-      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-      await writeFile(fileName, bytes, { baseDir: BaseDirectory.Cache });
-      const cacheDir = await appCacheDir();
-      tempFilePath = await join(cacheDir, fileName);
-    } catch { /* fall through to wa.me */ }
-
-    // 2. Native share via tauri-plugin-sharekit (real file path).
-    if (tempFilePath) {
-      try {
-        await shareFile(`file://${tempFilePath}`, { mimeType: "image/png", title: text });
-        return; // Success on device
-      } catch { /* fall through to wa.me */ }
-    }
-
-    // 3. Fallback: wa.me via tauri-plugin-opener openUrl.
-    try {
-      await openUrl(`https://wa.me/?text=${encodeURIComponent(text)}`);
-      return;
-    } catch { /* fall through to browser */ }
-
-    // 4. Last resort (mock/web): download PNG + window.open wa.me.
-    const a = document.createElement("a");
-    a.href = pngDataUrl;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+    const text = buildReceiptText(invoice, products, shopName, storeSettings?.gstin);
+    await sharePngOnWhatsApp(pngDataUrl, `receipt-${invoice.invoiceNo}.png`, text);
   };
+  const breakup = computeGstBreakup(invoice.totalPaise, invoice.roundOffPaise, invoice.cgstPaise, invoice.sgstPaise, storeSettings?.gstin);
+  const logoUrl = storeSettings?.shopLogoDataUrl && storeSettings.shopLogoDataUrl.startsWith("data:image/") ? storeSettings.shopLogoDataUrl : null;
+  const showQr = invoice.paymentMode !== "cash" && !!storeSettings?.upiId?.trim();
 
   return (
     <Card padding={3}>
@@ -609,22 +640,36 @@ function Receipt({ invoice, products, storeSettings, onNewBill, hideShareOnWhats
         <Heading level={3} id="receipt-heading" tabIndex={-1}>58mm Thermal Receipt</Heading>
         <Badge label={invoice.paymentMode === "credit_khata" ? "On Khata" : "Paid"}
           variant={invoice.paymentMode === "credit_khata" ? "warning" : "success"} />
+        {logoUrl && (
+          <Thumbnail src={logoUrl} alt="Shop logo" label="Shop logo" style={{ width: "6rem", height: "6rem" }} />
+        )}
+        <Text type="body" display="block" weight="bold">{shopName}</Text>
+        {storeSettings?.phone?.trim() && <Text type="body" display="block">{storeSettings.phone}</Text>}
+        {storeSettings?.address?.trim() && <Text type="body" display="block">{storeSettings.address}</Text>}
+        {storeSettings?.gstin?.trim() && <Text type="body" display="block">{`GSTIN ${storeSettings.gstin.trim()}`}</Text>}
         <Text type="code" display="block">{`Invoice ${invoice.invoiceNo}`}</Text>
-        <Text type="body" display="block">{shopName}</Text>
-        <Text type="body" display="block">{customerName && customerName.trim() !== "" ? customerName : "Walk-in"}</Text>
+        <Text type="body" display="block">{`Date ${fmtDateTime(invoice.createdAt)}`}</Text>
+        {invoice.paymentMode === "credit_khata" && customerName?.trim() && (
+          <Text type="body" display="block">{customerName}</Text>
+        )}
         {invoice.items.map((item) => (
           <Text key={item.productId} type="code" display="block">
             {`${nameOf(item.productId)} x${item.qty}  ${fmt(lineGrossPaise(item))}`}
           </Text>
         ))}
         <Text type="code" display="block" justify="end">{`Subtotal  ${fmt(invoice.subtotalPaise)}`}</Text>
-        <Text type="code" display="block" justify="end">{`Incl. CGST  ${fmt(invoice.cgstPaise)}`}</Text>
-        <Text type="code" display="block" justify="end">{`Incl. SGST  ${fmt(invoice.sgstPaise)}`}</Text>
+        {breakup && (
+          <>
+            <Text type="code" display="block" justify="end">{`Taxable Value  ${fmt(breakup.taxablePaise)}`}</Text>
+            <Text type="code" display="block" justify="end">{`CGST  ${fmt(breakup.cgstPaise)}`}</Text>
+            <Text type="code" display="block" justify="end">{`SGST  ${fmt(breakup.sgstPaise)}`}</Text>
+          </>
+        )}
         <Text type="code" display="block" justify="end">{`Discount  ${fmt(invoice.discountPaise)}`}</Text>
         <Text type="code" display="block" justify="end">{`Round-off  ${fmtSigned(invoice.roundOffPaise)}`}</Text>
         <Text type="code" display="block" justify="end" weight="bold">{`Total  ${fmt(invoice.totalPaise)}`}</Text>
         <Text type="code" display="block" justify="end">{`Payment  ${paymentLabel(invoice.paymentMode)}`}</Text>
-        {invoice.paymentMode === "upi" && storeSettings?.upiId && (
+        {showQr && storeSettings?.upiId && (
           <UpiQrImage uri={buildUpiUri(storeSettings.upiId, shopName, invoice.totalPaise, invoice.invoiceNo)} />
         )}
         {receiptPng && (
@@ -660,6 +705,8 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
   const [printers, setPrinters] = useState<readonly PrinterInfo[]>([]);
   const [scannerTestValue, setScannerTestValue] = useState("");
   const [roundOffMode, setRoundOffMode] = useState<RoundOffMode>("customer");
+  const [shopLogoDataUrl, setShopLogoDataUrl] = useState("");
+  const [logoFile, setLogoFile] = useState<File | null>(null);
   const [invoicePrefix, setInvoicePrefix] = useState("");
   const [maxHeldBills, setMaxHeldBills] = useState(3);
   const { currentTheme, toggleTheme } = usePosTheme();
@@ -679,7 +726,8 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
       setAddress(settings.address ?? "");
       setGstin(settings.gstin ?? "");
       setHardware(settings.hardware);
-      setRoundOffMode(settings.roundOffMode ?? "customer");
+      setRoundOffMode(coerceRoundOffMode(settings.roundOffMode));
+      setShopLogoDataUrl(settings.shopLogoDataUrl ?? "");
       setInvoicePrefix(settings.invoicePrefix);
       setMaxHeldBills(settings.maxHeldBills ?? settings.max_held_bills ?? 3);
       setError("");
@@ -720,8 +768,24 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
         <Selector label="Rounding mode" options={[
           { value: "customer", label: "Customer-Favored" },
           { value: "shop", label: "Shop-Favored" },
-          { value: "off", label: "Off / Manual" },
         ]} value={roundOffMode} onChange={(v) => setRoundOffMode((v as RoundOffMode | null) ?? "customer")} />
+        <TextInput label="Shop logo data URL" value={shopLogoDataUrl} onChange={setShopLogoDataUrl} placeholder="data:image/png;base64,..." />
+        <HStack gap={2} vAlign="center">
+          <SvgIcon name="camera" />
+          <FileInput label="Shop logo upload" accept="image/*" maxSize={5242880}
+            value={logoFile}
+            onChange={async (files) => {
+              const f = Array.isArray(files) ? files[0] ?? null : files;
+              setLogoFile(f);
+              if (f) {
+                try { setShopLogoDataUrl(await resizeImageToWebp(f)); }
+                catch { setError("Could not read that image"); }
+              }
+            }} />
+        </HStack>
+        {shopLogoDataUrl.startsWith("data:image/") && (
+          <Thumbnail src={shopLogoDataUrl} alt="Shop logo preview" label="Shop logo preview" style={{ width: "6rem", height: "6rem" }} />
+        )}
         <Selector label="Max held bills" options={Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
           value={String(maxHeldBills)} onChange={(v) => setMaxHeldBills(Math.min(10, Math.max(1, Number(v) || 3)))} />
         <Text type="supporting">Display preference only (1–10, default 3); the Held Bills strip always caps at 3.</Text>
@@ -800,6 +864,7 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
         <Button label="Save settings" variant="primary" size="lg" onClick={async () => {
           const res = await run(() => api.updateStoreSettings({
             shopName, upiId: upiId.trim(), phone: phone.trim(), address: address.trim(), gstin: gstin.trim(), hardware, roundOffMode, invoicePrefix, maxHeldBills,
+            shopLogoDataUrl: shopLogoDataUrl.trim() === "" ? null : shopLogoDataUrl.trim(),
           }), "Settings saved");
           if (res?.ok) { onSaved(); onOpenChange(false); }
         }} />
@@ -1216,17 +1281,14 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
   const [customerError, setCustomerError] = useState("");
   const [customerQuery, setCustomerQuery] = useState("");
   const [discountError, setDiscountError] = useState("");
-  const [roundOffError, setRoundOffError] = useState("");
   const [discount, setDiscount] = useState("");
-  const [roundOff, setRoundOff] = useState("");
   const [roundOffMode, setRoundOffMode] = useState<RoundOffMode>("customer");
   const { error, setError, run } = useAction();
   useEffect(() => {
-    if (isOpen) setRoundOffMode(storeSettings?.roundOffMode ?? "customer");
+    if (isOpen) setRoundOffMode(coerceRoundOffMode(storeSettings?.roundOffMode));
   }, [isOpen, storeSettings]);
   const discountPaise = discount.trim() === "" ? 0 : parseRupeesToPaise(discount);
-  const roundOffPaise = roundOff.trim() === "" ? 0 : parseRoundOffPaise(roundOff);
-  const totals = previewInvoiceTotals(cart, products, Number.isSafeInteger(discountPaise) ? discountPaise : 0, Number.isSafeInteger(roundOffPaise) ? roundOffPaise : 0, roundOffMode);
+  const totals = previewInvoiceTotals(cart, products, Number.isSafeInteger(discountPaise) ? discountPaise : 0, 0, roundOffMode);
   const createCustomer = async () => {
     setAddCustomerError("");
     const res = await api.addCustomer({ name: newCustomerName, phone: newCustomerPhone });
@@ -1243,7 +1305,6 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
     setError("");
     setCustomerError("");
     setDiscountError("");
-    setRoundOffError("");
     // §3.4 fail-closed: a submitted non-null customerId absent from a fresh
     // listCustomers() blocks checkout with inline not_found — never Walk-in.
     let submittedCustomerId: string | undefined;
@@ -1265,15 +1326,8 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
       if (!Number.isSafeInteger(discountPaise) || discountPaise < 0) { setDiscountError("Enter valid discount"); return; }
       if (discountPaise > totals.subtotalPaise) { setDiscountError("Discount exceeds subtotal"); return; }
     }
-    if (roundOffMode === "off" && roundOff.trim() !== "") {
-      const t = roundOff.trim();
-      if (!/^-?\d{1,2}$/.test(t) || Number(t) < -99 || Number(t) > 99) {
-        setRoundOffError("Round-off must be an integer between -99 and 99 paise");
-        return;
-      }
-    }
     const res = await run(() => api.checkout({
-      paymentMode: mode, discountPaise, roundOffPaise: roundOffMode === "off" ? roundOffPaise : 0, roundOffMode,
+      paymentMode: mode, discountPaise, roundOffPaise: 0, roundOffMode,
       ...(submittedCustomerId ? { customerId: submittedCustomerId } : {}),
     }));
     if (res?.ok) {
@@ -1334,7 +1388,7 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
           <Button label="UPI" size="lg" variant={mode === "upi" ? "primary" : "secondary"} onClick={() => setMode("upi")} />
           <Button label="Credit-Khata" size="lg" variant={mode === "credit_khata" ? "primary" : "secondary"} onClick={() => setMode("credit_khata")} />
         </HStack>
-        {mode === "upi" && (
+        {mode !== "cash" && (
           storeSettings?.upiId ? (
             <UpiQrImage uri={buildUpiUri(storeSettings.upiId, storeSettings.shopName, totals.totalPaise, "Hal-Khata bill")} />
           ) : (
@@ -1373,14 +1427,7 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
         <SegmentedControl label="Rounding mode" size="lg" value={roundOffMode} onChange={(v) => setRoundOffMode(v as RoundOffMode)}>
           <SegmentedControlItem value="customer" label="Customer-Favored" />
           <SegmentedControlItem value="shop" label="Shop-Favored" />
-          <SegmentedControlItem value="off" label="Off / Manual" />
         </SegmentedControl>
-        {roundOffMode === "off" && (
-          <>
-            <TextInput label="Round-off (paise)" value={roundOff} inputMode="numeric" onChange={(v) => { setRoundOff(v); setRoundOffError(""); }} />
-            <Feedback message={roundOffError} isError />
-          </>
-        )}
         <Text type="body" hasTabularNumbers display="block" justify="end">{`Subtotal ${fmt(totals.subtotalPaise)}`}</Text>
         <Text type="body" hasTabularNumbers display="block" justify="end">{`Incl. CGST ${fmt(totals.cgstPaise)} • Incl. SGST ${fmt(totals.sgstPaise)}`}</Text>
         <Text type="body" hasTabularNumbers display="block" justify="end">{`Discount −${fmt(totals.discountPaise)}`}</Text>
@@ -1956,7 +2003,7 @@ function HistoryScreen({ api, products, customers, storeSettings }: {
   useEffect(() => { void load(); }, [load]);
   const customerName = (id?: string) => (id ? customers.find((c) => c.id === id)?.name ?? "Walk-in" : "Walk-in");
   const shareInvoiceOnWhatsApp = async (inv: Invoice) => {
-    const text = buildReceiptText(inv, products, storeSettings?.shopName ?? "Hal-Khata");
+    const text = buildReceiptText(inv, products, storeSettings?.shopName ?? "Hal-Khata", storeSettings?.gstin);
     try {
       await shareText(text, { mimeType: "text/plain" });
       setNotice("Invoice summary shared");
@@ -2008,10 +2055,273 @@ function HistoryScreen({ api, products, customers, storeSettings }: {
   );
 }
 
-function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSettings, onOpenInsights, onSaved }: {
+function DashboardScreen({ api, license, onOpenAccount, onOpenSuppliers }: {
+  api: PosApi; license: LicenseCheckResult | null;
+  onOpenAccount: () => void; onOpenSuppliers: () => void;
+}) {
+  const [dash, setDash] = useState<SupplierCreditDashboard | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    void api.getSupplierCreditDashboard().then((r) => {
+      if (cancelled) return;
+      if (r.ok) setDash(r.value); else setError(r.error.message);
+    });
+    return () => { cancelled = true; };
+  }, [api]);
+  const licenseActive = license?.status === "valid";
+  return (
+    <VStack gap={4}>
+      <Heading level={1}>Dashboard</Heading>
+      <Feedback message={error} isError />
+      {!dash && !error && <Text type="body" color="secondary">Loading dashboard…</Text>}
+      {dash && (
+        <>
+          <Card padding={3}>
+            <VStack gap={2}>
+              <Heading level={3}>Payables Due</Heading>
+              <Text type="large" weight="bold" hasTabularNumbers display="block">{fmt(dash.payablesDuePaise)}</Text>
+            </VStack>
+          </Card>
+          <Card padding={3}>
+            <VStack gap={2}>
+              <Heading level={3}>Overdue &gt;90d</Heading>
+              <Text type="large" weight="bold" hasTabularNumbers display="block">{fmt(dash.overdueOver90Paise)}</Text>
+              <Button label="View suppliers" size="lg" variant="secondary" onClick={onOpenSuppliers}>View suppliers</Button>
+            </VStack>
+          </Card>
+          <Card padding={3}>
+            <VStack gap={2}>
+              <Heading level={3}>Account</Heading>
+              <Badge label={licenseActive ? "Active" : "Key needed"} variant={licenseActive ? "success" : "warning"} />
+              <Button label="Open account" size="lg" variant="secondary" onClick={onOpenAccount}>Open account</Button>
+            </VStack>
+          </Card>
+          {dash.dueDateMissingPoCount > 0 && (
+            <Badge label={`Due date missing on ${dash.dueDateMissingPoCount} POs`} variant="warning" />
+          )}
+        </>
+      )}
+    </VStack>
+  );
+}
+
+function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
+  const [dashboard, setDashboard] = useState<SupplierCreditDashboard | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newPhone, setNewPhone] = useState("");
+  const [newGstin, setNewGstin] = useState("");
+  const [newCreditDays, setNewCreditDays] = useState("0");
+  const [addError, setAddError] = useState("");
+  const [paySupplier, setPaySupplier] = useState<Supplier | null>(null);
+  const [payAmount, setPayAmount] = useState("");
+  const [payNote, setPayNote] = useState("");
+  const [preview, setPreview] = useState<SupplierSettlementPreview | null>(null);
+  const [previewError, setPreviewError] = useState("");
+  const [adjustMode, setAdjustMode] = useState(false);
+  const [adjustAmounts, setAdjustAmounts] = useState<Record<string, string>>({});
+  const [voucher, setVoucher] = useState<SupplierPaymentVoucher | null>(null);
+  const [voucherPng, setVoucherPng] = useState("");
+  const { error, notice, setError, setNotice, run } = useAction();
+
+  const load = useCallback(async () => {
+    const [s, p, d] = await Promise.all([api.listSuppliers(), api.listPurchaseOrders(), api.getSupplierCreditDashboard()]);
+    if (s.ok) setSuppliers(s.value); else setError(s.error.message);
+    if (p.ok) setPurchaseOrders(p.value);
+    if (d.ok) setDashboard(d.value);
+  }, [api, setError]);
+  useEffect(() => { void load(); }, [load]);
+
+  const createSupplier = async () => {
+    setAddError("");
+    const days = Number(newCreditDays.trim() === "" ? "0" : newCreditDays.trim());
+    if (!Number.isInteger(days) || days < 0 || days > 365) { setAddError("credit_days must be between 0 and 365"); return; }
+    const res = await api.addSupplier({ name: newName, phone: newPhone.trim() === "" ? null : newPhone.trim(), gstin: newGstin.trim() === "" ? null : newGstin.trim(), creditDays: days });
+    if (!res.ok) { setAddError(res.error.message); return; }
+    setShowAdd(false); setNewName(""); setNewPhone(""); setNewGstin(""); setNewCreditDays("0");
+    await load();
+  };
+
+  const openPayment = (s: Supplier) => {
+    setPaySupplier(s); setPayAmount(""); setPayNote(""); setPreview(null); setPreviewError(""); setAdjustMode(false); setAdjustAmounts({}); setVoucher(null); setVoucherPng(""); setError("");
+  };
+
+  const buildAllocations = (): SupplierPaymentAllocationInput[] | undefined => {
+    if (!adjustMode || !preview) return undefined;
+    return preview.lines.map((l) => ({ poId: l.poId, amountPaise: parseRupeesToPaise(adjustAmounts[l.poId] ?? "") }));
+  };
+
+  const doPreview = async () => {
+    if (!paySupplier) return;
+    setPreviewError("");
+    const parsed = parseRupeesInput(payAmount);
+    if (!parsed.ok) { setPreviewError(parsed.error); return; }
+    const res = await api.previewSupplierSettlement(paySupplier.id, parsed.paise, buildAllocations());
+    if (!res.ok) { setPreviewError(res.error.message); setPreview(null); return; }
+    setPreview(res.value);
+    setAdjustAmounts(Object.fromEntries(res.value.lines.map((l) => [l.poId, (l.allocatePaise / 100).toFixed(2)])));
+  };
+
+  const confirmPayment = async () => {
+    if (!paySupplier) return;
+    setPreviewError("");
+    const parsed = parseRupeesInput(payAmount);
+    if (!parsed.ok) { setPreviewError(parsed.error); return; }
+    const res = await run(() => api.recordSupplierPaymentAllocated(paySupplier.id, parsed.paise, payNote.trim() === "" ? undefined : payNote, buildAllocations()), "Payment recorded");
+    if (res?.ok) {
+      setVoucher(res.value);
+      setVoucherPng("");
+      await load();
+    } else if (res) {
+      setPreviewError(res.error.message);
+    }
+  };
+
+  const shareVoucher = async () => {
+    if (!voucher) return;
+    const pngDataUrl = await renderSupplierPaymentPng(voucher, shopName).catch(() => "");
+    if (!pngDataUrl) return;
+    setVoucherPng(pngDataUrl);
+    await sharePngOnWhatsApp(pngDataUrl, `supplier-payment-${voucher.entry.id}.png`, buildSupplierPaymentText(voucher, shopName));
+    setNotice("Voucher shared");
+  };
+
+  const supplierOfPo = (po: PurchaseOrder) => suppliers.find((s) => s.id === po.supplierId)?.name ?? po.supplierId;
+
+  return (
+    <VStack gap={4}>
+      <HStack gap={2} justify="between" vAlign="center">
+        <Heading level={1}>Suppliers</Heading>
+        <Button label="Add supplier" size="lg" variant="primary" onClick={() => { setShowAdd((s) => !s); setAddError(""); }}>+ Add</Button>
+      </HStack>
+      <Feedback message={error} isError />
+      <Feedback message={notice} />
+      {showAdd && (
+        <Section>
+          <VStack gap={2}>
+            <TextInput label="Supplier name" value={newName} onChange={setNewName} />
+            <TextInput label="Supplier phone" value={newPhone} onChange={setNewPhone} />
+            <TextInput label="Supplier GSTIN" value={newGstin} onChange={setNewGstin} />
+            <TextInput label="Credit days" inputMode="numeric" value={newCreditDays} onChange={setNewCreditDays} />
+            <Feedback message={addError} isError />
+            <HStack gap={2} wrap="wrap">
+              <Button label="Create supplier" size="lg" variant="primary" onClick={() => void createSupplier()} />
+              <Button label="Cancel add supplier" size="lg" variant="ghost" onClick={() => setShowAdd(false)}>Cancel</Button>
+            </HStack>
+          </VStack>
+        </Section>
+      )}
+      {dashboard && (
+        <Section>
+          <VStack gap={2}>
+            <Heading level={2}>Aging</Heading>
+            <List hasDividers>
+              {dashboard.overdueBuckets.map((b) => (
+                <ListItem key={b.label} label={b.label} endContent={<Text type="body" hasTabularNumbers justify="end">{fmt(b.amountPaise)}</Text>} />
+              ))}
+            </List>
+            <Text type="body" hasTabularNumbers display="block">{`Payables Due ${fmt(dashboard.payablesDuePaise)} • Overdue >90d ${fmt(dashboard.overdueOver90Paise)}`}</Text>
+            {dashboard.dueDateMissingPoCount > 0 && (
+              <Badge label={`Due date missing on ${dashboard.dueDateMissingPoCount} POs`} variant="warning" />
+            )}
+          </VStack>
+        </Section>
+      )}
+      <List hasDividers>
+        {suppliers.map((s) => (
+          <ListItem key={s.id} label={s.name}
+            description={`Due ${fmt(s.creditBalancePaise)} • Credit ${s.creditDays} days`}
+            endContent={<Button label={`Record supplier payment for ${s.name}`} size="lg" onClick={() => openPayment(s)}>Record payment</Button>} />
+        ))}
+      </List>
+      {suppliers.length === 0 && <Text type="body" color="secondary">No suppliers yet.</Text>}
+      <Section>
+        <VStack gap={2}>
+          <Heading level={2}>Purchase orders</Heading>
+          <List hasDividers>
+            {purchaseOrders.map((po) => (
+              <ListItem key={po.id} label={`PO ${po.id}`}
+                description={`${supplierOfPo(po)} • ${po.dueDate ? `Due ${po.dueDate}` : "No due date"} • Open ${fmt(po.openBalancePaise)} • Credit ${po.creditDays ?? "—"} days • Total ${fmt(po.totalPaise)}`} />
+            ))}
+          </List>
+          {purchaseOrders.length === 0 && <Text type="body" color="secondary">No purchase orders yet.</Text>}
+        </VStack>
+      </Section>
+      <BottomSheet isOpen={paySupplier !== null} onOpenChange={(o) => { if (!o) setPaySupplier(null); }} label="Record supplier payment" padding={4} height="tall">
+        <VStack gap={3}>
+          <Heading level={2}>{`Record payment — ${paySupplier?.name ?? ""}`}</Heading>
+          <Feedback message={error} isError />
+          {voucher ? (
+            <Card padding={3}>
+              <VStack gap={2}>
+                <Heading level={3}>Supplier Payment Voucher</Heading>
+                <Text type="body" display="block">{voucher.supplierName}</Text>
+                <Text type="body" hasTabularNumbers display="block">{`Previous Due ${fmt(voucher.previousDuePaise)}`}</Text>
+                <Text type="body" hasTabularNumbers display="block">{`Paid Today ${fmt(voucher.paidTodayPaise)}`}</Text>
+                <Text type="body" hasTabularNumbers display="block">{`Remaining Due ${fmt(voucher.remainingDuePaise)}`}</Text>
+                <Text type="label">Allocated purchase orders</Text>
+                {voucher.allocations.map((a) => (
+                  <Text key={a.id} type="code" display="block">{`${a.poId}  ${fmt(a.amountPaise)}`}</Text>
+                ))}
+                {voucherPng && (
+                  <Thumbnail src={voucherPng} alt="Supplier payment voucher PNG" label="Supplier payment voucher PNG" style={{ width: "10rem", height: "10rem" }} />
+                )}
+                <HStack gap={2} wrap="wrap">
+                  <Button label="Share voucher on WhatsApp" size="lg" variant="secondary" icon={<SvgIcon name="message" />} onClick={() => void shareVoucher()}>Share on WhatsApp</Button>
+                  <Button label="Close voucher" size="lg" variant="primary" onClick={() => setPaySupplier(null)}>Close</Button>
+                </HStack>
+              </VStack>
+            </Card>
+          ) : (
+            <>
+              <TextInput label="Amount (₹)" inputMode="decimal" value={payAmount} onChange={(v) => { setPayAmount(v); setPreviewError(""); }} />
+              <TextInput label="Note" value={payNote} onChange={setPayNote} />
+              <Feedback message={previewError} isError />
+              <HStack gap={2} wrap="wrap">
+                <Button label="Preview payment" size="lg" variant="secondary" onClick={() => void doPreview()} />
+                {preview && (
+                  <Button label="Adjust" size="lg" variant="ghost" onClick={() => setAdjustMode((v) => !v)}>Adjust</Button>
+                )}
+              </HStack>
+              {preview && (
+                <VStack gap={2}>
+                  <Text type="body" hasTabularNumbers display="block">{`Previous Due ${fmt(preview.previousDuePaise)}`}</Text>
+                  <Text type="body" hasTabularNumbers display="block">{`Paid Today ${fmt(preview.paidTodayPaise)}`}</Text>
+                  <Text type="body" hasTabularNumbers display="block">{`Remaining Due ${fmt(preview.remainingDuePaise)}`}</Text>
+                  <List hasDividers>
+                    {preview.lines.map((l) => (
+                      <ListItem key={l.poId} label={l.poId}
+                        description={`Open ${fmt(l.openBalancePaise)} • Allocate ${fmt(l.allocatePaise)} • ${l.dueDate ? `Due ${l.dueDate}` : "No due date"}`} />
+                    ))}
+                  </List>
+                  {adjustMode && preview.lines.map((l) => (
+                    <TextInput key={l.poId} label={`Allocate ${l.poId} (₹)`} inputMode="decimal" value={adjustAmounts[l.poId] ?? ""}
+                      onChange={(v) => setAdjustAmounts((prev) => ({ ...prev, [l.poId]: v }))} />
+                  ))}
+                  {adjustMode && <Button label="Recheck preview" size="lg" variant="secondary" onClick={() => void doPreview()} />}
+                </VStack>
+              )}
+              <HStack gap={2} wrap="wrap">
+                <Button label="Confirm payment" size="lg" variant="primary" onClick={() => void confirmPayment()} />
+                <Button label="Cancel supplier payment" size="lg" variant="ghost" onClick={() => setPaySupplier(null)}>Cancel</Button>
+              </HStack>
+            </>
+          )}
+        </VStack>
+      </BottomSheet>
+    </VStack>
+  );
+}
+
+function AccountPage({ api, settings, summary, onOpenSettings, onOpenInsights, onOpenDashboard, onSaved, license, onLicenseChange, onRefreshLicense }: {
   api: PosApi; settings: StoreSettings | null; summary: InsightsReport | null;
-  isOpen: boolean; onOpenChange: (open: boolean) => void;
-  onOpenSettings: () => void; onOpenInsights: () => void; onSaved: () => void;
+  onOpenSettings: () => void; onOpenInsights: () => void; onOpenDashboard: () => void; onSaved: () => void;
+  license: LicenseCheckResult | null;
+  onLicenseChange: (license: LicenseCheckResult) => void;
+  onRefreshLicense: () => Promise<void>;
 }) {
   const { error, notice, setError, setNotice, run } = useAction();
   const envAll = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
@@ -2026,12 +2336,23 @@ function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSet
   const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [openAccordion, setOpenAccordion] = useState<string | null>(null);
   const [showReports, setShowReports] = useState(false);
+  const [licenseKeyInput, setLicenseKeyInput] = useState("");
+  const [licenseError, setLicenseError] = useState("");
+  const [verifyingLicense, setVerifyingLicense] = useState(false);
   useEffect(() => {
-    if (!isOpen) return;
     if (envClientId) setClientId((cur) => cur || envClientId);
     setError(""); setNotice("");
     void api.googleDriveListBackups().then((r) => { if (r.ok) setDriveBackups(r.value); });
-  }, [isOpen, api, envClientId, setError, setNotice]);
+  }, [api, envClientId, setError, setNotice]);
+  const activateLicense = async () => {
+    setLicenseError("");
+    setVerifyingLicense(true);
+    const res = await api.licenseVerify(licenseKeyInput.trim());
+    setVerifyingLicense(false);
+    if (!res.ok) { setLicenseError(res.error.message); return; }
+    onLicenseChange(res.value);
+    if (res.value.status === "valid") setLicenseKeyInput("");
+  };
   const refreshDriveList = async () => {
     const r = await api.googleDriveListBackups();
     if (r.ok) setDriveBackups(r.value); else setError(r.error.message);
@@ -2041,22 +2362,47 @@ function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSet
     try { await shareFile(`file://${path}`, { mimeType: "text/csv", title: fileName }); } catch { /* mock/web: notice already shown */ }
   };
   return (
-    <Drawer isOpen={isOpen} onOpenChange={onOpenChange} label="Account" padding={4} side="end">
       <VStack gap={4}>
-        <HStack gap={2} justify="between" vAlign="center" style={{ position: "sticky", top: 0, zIndex: 1 }}>
+        <HStack gap={2} justify="between" vAlign="center">
           <HStack gap={2} vAlign="center">
-            <Heading level={2}>Account</Heading>
+            <Heading level={1}>Account</Heading>
             {settings?.googleEmail ? (
               <Badge label="Drive connected" variant="success" />
             ) : (
               <Badge label="Not connected" variant="warning" />
             )}
           </HStack>
-          <Button label="Close account" size="lg" variant="ghost" isIconOnly icon={<SvgIcon name="close" />}
-            onClick={() => onOpenChange(false)} />
         </HStack>
         <Feedback message={error} isError />
         <Feedback message={notice} />
+        <Section>
+          <VStack gap={3}>
+            <Heading level={2}>License</Heading>
+            {license?.status === "valid" ? (
+              <Badge label="Active" variant="success" />
+            ) : (
+              <>
+                {license && license.status !== "missing" && (
+                  <Text type="body" display="block">{license.message}</Text>
+                )}
+                <Heading level={3}>Enter your license key</Heading>
+                {license?.status === "missing" && <Text type="body" display="block">{LICENSE_MSG_ENTITLEMENT_REQUIRED}</Text>}
+                <TextInput label="License key" value={licenseKeyInput}
+                  onChange={(v) => { setLicenseKeyInput(v); setLicenseError(""); }} />
+                {licenseError && <Feedback message={licenseError} isError />}
+                <HStack gap={2} wrap="wrap">
+                  <Button label="Activate license" variant="primary" size="lg"
+                    isDisabled={verifyingLicense || licenseKeyInput.trim() === ""}
+                    onClick={() => void activateLicense()} />
+                  {license && license.status !== "missing" && (
+                    <Button label="Retry license check" variant="secondary" size="lg"
+                      onClick={() => void onRefreshLicense()} />
+                  )}
+                </HStack>
+              </>
+            )}
+          </VStack>
+        </Section>
         <Section>
           <List hasDividers>
             <ListItem label="Settings"
@@ -2070,9 +2416,15 @@ function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSet
             <ListItem label="CA Reports"
               description="GST report and Khata statement"
               endContent={<Button label={showReports ? "Hide CA Reports" : "Open CA Reports"} size="lg" variant="secondary" onClick={() => setShowReports((v) => !v)}>CA Reports</Button>} />
-            <ListItem label="Dashboard" description="Local shop overview" />
-            <ListItem label="Feedback" description="Tell us what to improve in billing and stock" />
-            <ListItem label="Help" description="Use Bill, Stock, Khata and Acc tabs. History opens from the Bill header." />
+            <ListItem label="Dashboard"
+              description="Payables due, overdue and account status"
+              endContent={<Button label="View Dashboard" size="lg" variant="secondary" onClick={onOpenDashboard}>Dashboard</Button>} />
+            <ListItem label="Feedback"
+              description="Tell us what to improve in billing and stock"
+              endContent={<Badge label="Coming soon" variant="warning" />} />
+            <ListItem label="Help"
+              description="Use Bill, Stock, Khata and Acc tabs. History opens from the Bill header."
+              endContent={<Badge label="Coming soon" variant="warning" />} />
           </List>
           {showReports && (
             <VStack gap={3} padding={2}>
@@ -2166,6 +2518,5 @@ function AccountDrawer({ api, settings, summary, isOpen, onOpenChange, onOpenSet
         </CollapsibleGroup>
         <Text type="supporting" display="block">Legal: Hal-Khata POS — local billing; data stays on this device.</Text>
       </VStack>
-    </Drawer>
   );
 }

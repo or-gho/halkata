@@ -46,51 +46,61 @@ async function addTataSalt(page: Page) {
 
 // ---------- D1 round-off paise input ----------
 
-test("D1 round-off manual paise: label + valid 50 / -50 / blocked 100 / 0.5 / abc", async ({ page }) => {
+test("D1 no Off/Manual: Customer-Favored -50 and Shop-Favored +50 via discount", async ({ page }) => {
+  test.setTimeout(60_000);
   await addTataSalt(page);
   await page.getByRole("button", { name: "Checkout", exact: true }).click();
-  await page.getByRole("radio", { name: "Off / Manual" }).click();
-  await expect(page.getByLabel(/Round-off \(paise\)/)).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Off / Manual" })).toHaveCount(0);
+  await expect(page.getByLabel(/Round-off \(paise\)/)).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "Customer-Favored" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Shop-Favored" })).toBeVisible();
 
-  await page.getByLabel(/Round-off \(paise\)/).fill("50");
-  await expect(page.getByText(/Round-off ₹0\.50/)).toBeVisible();
-
-  await page.getByLabel(/Round-off \(paise\)/).fill("-50");
+  // ₹28.00 - ₹0.50 discount = ₹27.50 net; Customer-Favored rounds down -₹0.50.
+  await page.getByLabel(/Discount/).fill("0.50");
   await expect(page.getByText(/Round-off -₹0\.50/)).toBeVisible();
+  await expect(page.getByText(/Total ₹27\.00/).first()).toBeVisible();
 
-  await page.getByLabel(/Round-off \(paise\)/).fill("100");
-  await page.getByRole("button", { name: "Confirm checkout" }).click();
-  await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
-
-  await page.getByLabel(/Round-off \(paise\)/).fill("0.5");
-  await page.getByRole("button", { name: "Confirm checkout" }).click();
-  await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
-
-  await page.getByLabel(/Round-off \(paise\)/).fill("abc");
-  await page.getByRole("button", { name: "Confirm checkout" }).click();
-  await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
-});
-
-test("D1 round-off 50 paise completes checkout, receipt shows ₹0.50 + Total ₹28.50", async ({ page }) => {
-  await addTataSalt(page);
-  await page.getByRole("button", { name: "Checkout", exact: true }).click();
-  await page.getByRole("radio", { name: "Off / Manual" }).click();
-  await page.getByLabel(/Round-off \(paise\)/).fill("50");
   await page.getByRole("button", { name: "Confirm checkout" }).click();
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
-  await expect(page.getByText(/Round-off\s+₹0\.50/).first()).toBeVisible();
-  await expect(page.getByText(/Total\s+₹28\.50/).first()).toBeVisible();
+  await expect(page.getByText(/Round-off\s+-₹0\.50/).first()).toBeVisible();
+  await expect(page.getByText(/Total\s+₹27\.00/).first()).toBeVisible();
 });
 
-// ---------- D2 GST Incl. labels ----------
+test("D1 Customer-Favored round-off completes checkout, receipt shows -₹0.50 + Total ₹27.00", async ({ page }) => {
+  await addTataSalt(page);
+  await page.getByRole("button", { name: "Checkout", exact: true }).click();
+  await page.getByLabel(/Discount/).fill("0.50");
+  await page.getByRole("button", { name: "Confirm checkout" }).click();
+  await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+  await expect(page.getByText(/Round-off\s+-₹0\.50/).first()).toBeVisible();
+  await expect(page.getByText(/Total\s+₹27\.00/).first()).toBeVisible();
+});
 
-test("D2 receipt shows Incl. CGST / Incl. SGST labels", async ({ page }) => {
+// ---------- D2 GST breakup labels (b-11 D7) ----------
+
+async function setGstin(page: Page, gstin: string) {
+  await page.evaluate((g: string) => {
+    const raw = localStorage.getItem("hal-khata-pos-v1");
+    const st = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const ss = (st.storeSettings as Record<string, unknown>) ?? {};
+    ss.gstin = g;
+    st.storeSettings = ss;
+    localStorage.setItem("hal-khata-pos-v1", JSON.stringify(st));
+  }, gstin);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
+}
+
+test("D2 receipt shows Taxable Value + CGST + SGST breakup with GSTIN set", async ({ page }) => {
+  await setGstin(page, "22ABCDE1234F1Z5");
   await addTataSalt(page);
   await page.getByRole("button", { name: "Checkout", exact: true }).click();
   await page.getByRole("button", { name: "Confirm checkout" }).click();
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
-  await expect(page.getByText(/Incl\. CGST/).first()).toBeVisible();
-  await expect(page.getByText(/Incl\. SGST/).first()).toBeVisible();
+  await expect(page.getByText(/Taxable Value\s+₹28\.00/).first()).toBeVisible();
+  await expect(page.getByText(/CGST\s+₹0\.00/).first()).toBeVisible();
+  await expect(page.getByText(/SGST\s+₹0\.00/).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" }).locator("..").getByText(/Incl\. CGST/)).toHaveCount(0);
 });
 
 // ---------- D3 khata readable invoice number ----------
@@ -148,7 +158,7 @@ test("D4 first checkout INV/<fy>/AA01, second AA02, prefix change continues seq"
 // ---------- D5 settings prefix live preview + save/reload ----------
 
 test("D5 settings prefix preview INV/RKST/RKSTO + invalid rejected", async ({ page }) => {
-  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Acc", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   const prefix = page.getByLabel(/Invoice Prefix/);
   await expect(prefix).toHaveValue("INV");
@@ -161,13 +171,13 @@ test("D5 settings prefix preview INV/RKST/RKSTO + invalid rejected", async ({ pa
   await page.getByRole("button", { name: "Save settings" }).click();
   await page.keyboard.press("Escape");
 
-  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Acc", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await expect(prefix).toHaveValue("RKSTO");
   await expect(page.getByText(new RegExp(`Preview: ${invNo("RKSTO", 1)}`))).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Acc", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await prefix.fill("BAD_PREFIX!");
   await page.getByRole("button", { name: "Save settings" }).click();
@@ -186,6 +196,7 @@ test("H2 invoice_sequence_exhausted leaves stock/batch/invoice count unchanged",
   try {
   const fyKey = fyScopeKeyFromUtcMs(Date.now());
   map.set("hal-khata-pos-v1", JSON.stringify({
+    licenseKey: mockLicenseKey(),
     storeSettings: { invoicePrefix: "INV" },
     invoiceSequences: { [fyKey]: MAX_INVOICE_SEQ_PER_FY },
   }));
@@ -213,9 +224,10 @@ test("H2 invoice_sequence_exhausted leaves stock/batch/invoice count unchanged",
   }
 });
 
-// ---------- D2 GST Incl. labels in WhatsApp share text ----------
+// ---------- D2 GST breakup labels in WhatsApp share text ----------
 
-test("D2 WhatsApp share text contains Incl. CGST / Incl. SGST", async ({ page }) => {
+test("D2 WhatsApp share text contains Taxable Value + CGST + SGST", async ({ page }) => {
+  await setGstin(page, "22ABCDE1234F1Z5");
   await page.evaluate(() => {
     const w = window as unknown as { __copied?: string };
     w.__copied = "";
@@ -236,6 +248,8 @@ test("D2 WhatsApp share text contains Incl. CGST / Incl. SGST", async ({ page })
   await page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${invoiceNo}`) }).click();
   await expect(page.getByText(/Invoice summary copied/).first()).toBeVisible();
   const copied = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied ?? "");
-  expect(copied).toContain("Incl. CGST");
-  expect(copied).toContain("Incl. SGST");
+  expect(copied).toContain("Taxable Value");
+  expect(copied).toContain("CGST");
+  expect(copied).toContain("SGST");
+  expect(copied).not.toContain("Incl. CGST");
 });

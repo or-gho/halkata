@@ -1,5 +1,16 @@
 import { invoke } from '@tauri-apps/api/core';
 import { appCacheDir } from '@tauri-apps/api/path';
+import {
+  bucketOverduePos, computeDueDate, planFifoAllocations,
+  MAX_ALLOCATIONS_PER_PO, MAX_CREDIT_DAYS, MAX_DRAWER_ITEMS, MAX_SUPPLIERS_LISTED,
+  type OpenPoRef,
+} from './b11Pure';
+
+export {
+  computeDueDate, overdueDays, buildUpiUri, planFifoAllocations, bucketOverduePos, computeGstBreakup,
+  MAX_CREDIT_DAYS, MAX_ALLOCATIONS_PER_PO, MAX_OVERDUE_BUCKETS, MAX_SUPPLIERS_LISTED, MAX_DRAWER_ITEMS,
+  OVERDUE_CUTOFF_DAYS,
+} from './b11Pure';
 
 export type Unit = 'pcs' | 'kg' | 'g' | 'ltr';
 
@@ -30,6 +41,7 @@ export const LICENSE_EXPIRED = 'LICENSE_EXPIRED';
 export const ENTITLEMENT_REQUIRED = 'ENTITLEMENT_REQUIRED';
 export const CLOCK_ROLLBACK = 'CLOCK_ROLLBACK';
 export const LICENSE_GRACE_DAYS = 14;
+const TAURI_MAX_HELD_BILLS_KEY = 'hal-khata-max-held-bills';
 
 export interface PosApiError { readonly code: PosApiErrorCode; readonly message: string; }
 
@@ -92,6 +104,7 @@ export interface StoreSettings {
   readonly lastDriveBackupSizeBytes: number | null;
   readonly maxHeldBills?: number;
   readonly max_held_bills?: number;
+  readonly shopLogoDataUrl?: string | null;
 }
 
 export interface BackupArtifact {
@@ -154,6 +167,7 @@ export type UpdateStoreSettingsInput = {
   googleClientId?: string | null;
   clearPrinter?: boolean;
   clearGoogleAccount?: boolean;
+  shopLogoDataUrl?: string | null;
 };
 
 export interface ProductBatch {
@@ -216,10 +230,10 @@ export interface StockInsight { productId: string; revenuePaise: number; grossMa
 
 export interface Supplier {
   id: string; name: string; phone: string | null; gstin: string | null;
-  creditBalancePaise: number; updatedAt: string; deviceId: string;
+  creditBalancePaise: number; creditDays: number; updatedAt: string; deviceId: string;
 }
 export interface NewSupplier {
-  name: string; phone?: string | null; gstin?: string | null;
+  name: string; phone?: string | null; gstin?: string | null; creditDays?: number;
 }
 export interface SupplierDuesEntry {
   id: string; supplierId: string; amountPaise: number;
@@ -230,12 +244,40 @@ export interface NewPurchaseOrderItem {
   costPricePaise: number; gstRateBps: 0 | 500 | 1200 | 1800 | 2800;
 }
 export interface NewPurchaseOrder {
-  supplierId: string; idempotencyKey?: string | null;
+  supplierId: string; idempotencyKey?: string | null; creditDays?: number;
   items: NewPurchaseOrderItem[];
 }
 export interface PurchaseOrder {
   id: string; supplierId: string; subtotalPaise: number; gstPaise: number;
-  totalPaise: number; idempotencyKey: string | null; createdAt: string;
+  totalPaise: number; creditDays: number | null; dueDate: string | null; openBalancePaise: number;
+  idempotencyKey: string | null; createdAt: string;
+}
+export interface SupplierPaymentAllocationInput { poId: string; amountPaise: number }
+export interface SupplierSettlementLine {
+  poId: string; openBalancePaise: number; allocatePaise: number;
+  dueDate: string | null; createdAt: string;
+}
+export interface SupplierSettlementPreview {
+  supplierId: string; previousDuePaise: number; paidTodayPaise: number; remainingDuePaise: number;
+  lines: SupplierSettlementLine[]; allocatedBillNos: string[];
+}
+export interface SupplierPaymentAllocation {
+  id: string; khataEntryId: string; poId: string; debitNoteId: string | null;
+  amountPaise: number; createdAt: string;
+}
+export interface SupplierPaymentVoucher {
+  entry: SupplierDuesEntry; supplierName: string;
+  previousDuePaise: number; paidTodayPaise: number; remainingDuePaise: number;
+  allocatedBillNos: string[]; allocations: SupplierPaymentAllocation[]; createdAt: string;
+}
+export interface OverdueBucket { label: string; minDays: number; maxDays: number | null; amountPaise: number }
+export interface SupplierCreditSummary {
+  supplierId: string; name: string; payablesDuePaise: number;
+  overdueOver90Paise: number; dueDateMissingPoCount: number;
+}
+export interface SupplierCreditDashboard {
+  payablesDuePaise: number; overdueOver90Paise: number; dueDateMissingPoCount: number;
+  overdueBuckets: OverdueBucket[]; suppliers: SupplierCreditSummary[];
 }
 export interface NewDebitNoteItem {
   productId: string; batchId: string; qty: number;
@@ -396,6 +438,9 @@ export interface PosApi {
   addSupplier(input: NewSupplier): Promise<Result<Supplier>>;
   listSupplierDues(supplierId: string): Promise<Result<SupplierDuesEntry[]>>;
   recordSupplierPayment(supplierId: string, amountPaise: number, note?: string): Promise<Result<SupplierDuesEntry>>;
+  previewSupplierSettlement(supplierId: string, amountPaise: number, allocations?: SupplierPaymentAllocationInput[]): Promise<Result<SupplierSettlementPreview>>;
+  recordSupplierPaymentAllocated(supplierId: string, amountPaise: number, note?: string, allocations?: SupplierPaymentAllocationInput[]): Promise<Result<SupplierPaymentVoucher>>;
+  getSupplierCreditDashboard(): Promise<Result<SupplierCreditDashboard>>;
   createPurchaseOrder(input: NewPurchaseOrder): Promise<Result<PurchaseOrder>>;
   listPurchaseOrders(): Promise<Result<PurchaseOrder[]>>;
   createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>>;
@@ -417,6 +462,7 @@ export interface RustStoreSettings {
   paper_width_mm: number; auto_print: boolean;
   round_off_mode?: string; google_email?: string | null; google_refresh_token?: string | null; google_client_id?: string | null;
   last_drive_backup_at?: string | null; last_drive_backup_size_bytes?: number | null;
+  shop_logo_data_url?: string | null;
 }
 export interface RustNewStoreSettings {
   shop_name?: string; upi_id?: string | null; phone?: string | null;
@@ -426,6 +472,7 @@ export interface RustNewStoreSettings {
   round_off_mode?: string; google_email?: string | null; google_refresh_token?: string | null; google_client_id?: string | null;
   clear_printer?: boolean; clear_google_account?: boolean;
   invoice_prefix?: string;
+  shop_logo_data_url?: string | null;
 }
 export interface RustProductBatch {
   id: string; product_id: string; batch_code: string; cost_price_paise: number;
@@ -464,6 +511,7 @@ export function toStoreSettings(r: RustStoreSettings): StoreSettings {
     googleClientId: r.google_client_id ?? null,
     lastDriveBackupAt: r.last_drive_backup_at ?? null,
     lastDriveBackupSizeBytes: r.last_drive_backup_size_bytes ?? null,
+    ...(r.shop_logo_data_url !== undefined ? { shopLogoDataUrl: r.shop_logo_data_url } : {}),
   };
 }
 
@@ -487,6 +535,7 @@ export function fromNewStoreSettings(ts: UpdateStoreSettingsInput): RustNewStore
   if ('googleClientId' in ts && ts.googleClientId !== undefined) out.google_client_id = ts.googleClientId ?? null;
   if (ts.clearPrinter !== undefined) out.clear_printer = ts.clearPrinter;
   if (ts.clearGoogleAccount !== undefined) out.clear_google_account = ts.clearGoogleAccount;
+  if ('shopLogoDataUrl' in ts && ts.shopLogoDataUrl !== undefined) out.shop_logo_data_url = ts.shopLogoDataUrl ?? null;
   return out;
 }
 export function toProductBatch(r: RustProductBatch): ProductBatch {
@@ -546,10 +595,10 @@ export interface RustInvoice {
 
 export interface RustSupplier {
   id: string; name: string; phone: string | null; gstin: string | null;
-  credit_balance_paise: number; updated_at: string; device_id: string;
+  credit_balance_paise: number; credit_days: number; updated_at: string; device_id: string;
 }
 export interface RustNewSupplier {
-  name: string; phone?: string | null; gstin?: string | null;
+  name: string; phone?: string | null; gstin?: string | null; credit_days?: number | null;
 }
 export interface RustSupplierDuesEntry {
   id: string; supplier_id: string; amount_paise: number;
@@ -560,12 +609,40 @@ export interface RustNewPurchaseOrderItem {
   cost_price_paise: number; gst_rate_bps: number;
 }
 export interface RustNewPurchaseOrder {
-  supplier_id: string; idempotency_key: string | null;
+  supplier_id: string; idempotency_key: string | null; credit_days?: number | null;
   items: RustNewPurchaseOrderItem[];
 }
 export interface RustPurchaseOrder {
   id: string; supplier_id: string; subtotal_paise: number; gst_paise: number;
-  total_paise: number; idempotency_key: string | null; created_at: string;
+  total_paise: number; credit_days: number | null; due_date: string | null; open_balance_paise: number;
+  idempotency_key: string | null; created_at: string;
+}
+export interface RustSupplierPaymentAllocationInput { po_id: string; amount_paise: number }
+export interface RustSupplierSettlementLine {
+  po_id: string; open_balance_paise: number; allocate_paise: number;
+  due_date: string | null; created_at: string;
+}
+export interface RustSupplierSettlementPreview {
+  supplier_id: string; previous_due_paise: number; paid_today_paise: number; remaining_due_paise: number;
+  lines: RustSupplierSettlementLine[]; allocated_bill_nos: string[];
+}
+export interface RustSupplierPaymentAllocation {
+  id: string; khata_entry_id: string; po_id: string; debit_note_id: string | null;
+  amount_paise: number; created_at: string;
+}
+export interface RustSupplierPaymentVoucher {
+  entry: RustSupplierDuesEntry; supplier_name: string;
+  previous_due_paise: number; paid_today_paise: number; remaining_due_paise: number;
+  allocated_bill_nos: string[]; allocations: RustSupplierPaymentAllocation[]; created_at: string;
+}
+export interface RustOverdueBucket { label: string; min_days: number; max_days: number | null; amount_paise: number }
+export interface RustSupplierCreditSummary {
+  supplier_id: string; name: string; payables_due_paise: number;
+  overdue_over_90_paise: number; due_date_missing_po_count: number;
+}
+export interface RustSupplierCreditDashboard {
+  payables_due_paise: number; overdue_over_90_paise: number; due_date_missing_po_count: number;
+  overdue_buckets: RustOverdueBucket[]; suppliers: RustSupplierCreditSummary[];
 }
 export interface RustNewDebitNoteItem {
   product_id: string; batch_id: string; qty: number;
@@ -584,11 +661,49 @@ export interface RustDebitNote {
 export function toSupplier(r: RustSupplier): Supplier {
   return {
     id: r.id, name: r.name, phone: r.phone, gstin: r.gstin,
-    creditBalancePaise: r.credit_balance_paise, updatedAt: r.updated_at, deviceId: r.device_id,
+    creditBalancePaise: r.credit_balance_paise, creditDays: r.credit_days, updatedAt: r.updated_at, deviceId: r.device_id,
   };
 }
 export function fromNewSupplier(input: NewSupplier): RustNewSupplier {
-  return { name: input.name, phone: input.phone ?? null, gstin: input.gstin ?? null };
+  return { name: input.name, phone: input.phone ?? null, gstin: input.gstin ?? null, credit_days: input.creditDays ?? null };
+}
+export function fromSupplierPaymentAllocationInput(input: SupplierPaymentAllocationInput): RustSupplierPaymentAllocationInput {
+  return { po_id: input.poId, amount_paise: input.amountPaise };
+}
+export function toSupplierSettlementLine(r: RustSupplierSettlementLine): SupplierSettlementLine {
+  return { poId: r.po_id, openBalancePaise: r.open_balance_paise, allocatePaise: r.allocate_paise, dueDate: r.due_date, createdAt: r.created_at };
+}
+export function toSupplierSettlementPreview(r: RustSupplierSettlementPreview): SupplierSettlementPreview {
+  return {
+    supplierId: r.supplier_id, previousDuePaise: r.previous_due_paise,
+    paidTodayPaise: r.paid_today_paise, remainingDuePaise: r.remaining_due_paise,
+    lines: r.lines.map(toSupplierSettlementLine), allocatedBillNos: r.allocated_bill_nos,
+  };
+}
+export function toSupplierPaymentAllocation(r: RustSupplierPaymentAllocation): SupplierPaymentAllocation {
+  return { id: r.id, khataEntryId: r.khata_entry_id, poId: r.po_id, debitNoteId: r.debit_note_id, amountPaise: r.amount_paise, createdAt: r.created_at };
+}
+export function toSupplierPaymentVoucher(r: RustSupplierPaymentVoucher): SupplierPaymentVoucher {
+  return {
+    entry: toSupplierDuesEntry(r.entry), supplierName: r.supplier_name,
+    previousDuePaise: r.previous_due_paise, paidTodayPaise: r.paid_today_paise,
+    remainingDuePaise: r.remaining_due_paise, allocatedBillNos: r.allocated_bill_nos,
+    allocations: r.allocations.map(toSupplierPaymentAllocation), createdAt: r.created_at,
+  };
+}
+export function toOverdueBucket(r: RustOverdueBucket): OverdueBucket {
+  return { label: r.label, minDays: r.min_days, maxDays: r.max_days, amountPaise: r.amount_paise };
+}
+export function toSupplierCreditDashboard(r: RustSupplierCreditDashboard): SupplierCreditDashboard {
+  return {
+    payablesDuePaise: r.payables_due_paise, overdueOver90Paise: r.overdue_over_90_paise,
+    dueDateMissingPoCount: r.due_date_missing_po_count,
+    overdueBuckets: r.overdue_buckets.map(toOverdueBucket),
+    suppliers: r.suppliers.map((s) => ({
+      supplierId: s.supplier_id, name: s.name, payablesDuePaise: s.payables_due_paise,
+      overdueOver90Paise: s.overdue_over_90_paise, dueDateMissingPoCount: s.due_date_missing_po_count,
+    })),
+  };
 }
 export function toSupplierDuesEntry(r: RustSupplierDuesEntry): SupplierDuesEntry {
   return {
@@ -600,6 +715,7 @@ export function fromNewPurchaseOrder(input: NewPurchaseOrder): RustNewPurchaseOr
   return {
     supplier_id: input.supplierId,
     idempotency_key: input.idempotencyKey ?? null,
+    credit_days: input.creditDays ?? null,
     items: input.items.map((it) => ({
       product_id: it.productId, batch_id: it.batchId ?? null,
       qty: it.qty, cost_price_paise: it.costPricePaise, gst_rate_bps: it.gstRateBps,
@@ -610,6 +726,7 @@ export function toPurchaseOrder(r: RustPurchaseOrder): PurchaseOrder {
   return {
     id: r.id, supplierId: r.supplier_id, subtotalPaise: r.subtotal_paise,
     gstPaise: r.gst_paise, totalPaise: r.total_paise,
+    creditDays: r.credit_days, dueDate: r.due_date, openBalancePaise: r.open_balance_paise,
     idempotencyKey: r.idempotency_key, createdAt: r.created_at,
   };
 }
@@ -742,9 +859,21 @@ export class TauriPosApi implements PosApi {
   deleteHeldBill(id: string): Promise<Result<void>> { return this.invokeCommand<PosResult<void>>('held_bill_delete', { id }); }
   async checkout(input: CheckoutInput): Promise<Result<Invoice>> { const r = await this.invokeCommand<PosResult<RustInvoice>>('checkout', { input }); return mapResult(r, toInvoice); }
   listInsights(): Promise<Result<StockInsight[]>> { return this.invokeCommand<PosResult<StockInsight[]>>('insights_list', {}); }
+  private readStoredMaxHeldBills(): number {
+    const raw = storageGet(TAURI_MAX_HELD_BILLS_KEY);
+    const n = raw === null ? NaN : Number(raw);
+    return Number.isInteger(n) && n >= 1 && n <= 10 ? n : 3;
+  }
+  private storeMaxHeldBills(v: number): void {
+    storageSet(TAURI_MAX_HELD_BILLS_KEY, String(v));
+  }
   async getStoreSettings(): Promise<Result<StoreSettings>> {
     const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_get', {});
-    return mapResult(r, toStoreSettings);
+    return mapResult(r, (s) => {
+      const out = toStoreSettings(s);
+      const maxHeldBills = this.readStoredMaxHeldBills();
+      return { ...out, maxHeldBills, max_held_bills: maxHeldBills };
+    });
   }
   async updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>> {
     const rawMaxHeld = input.maxHeldBills !== undefined ? input.maxHeldBills : input.max_held_bills;
@@ -754,7 +883,9 @@ export class TauriPosApi implements PosApi {
     const r = await this.invokeCommand<PosResult<RustStoreSettings>>('store_settings_update', { input: fromNewStoreSettings(input) });
     return mapResult(r, (s) => {
       const out = toStoreSettings(s);
-      return rawMaxHeld !== undefined ? { ...out, maxHeldBills: rawMaxHeld, max_held_bills: rawMaxHeld } : out;
+      if (rawMaxHeld !== undefined) this.storeMaxHeldBills(rawMaxHeld);
+      const maxHeldBills = rawMaxHeld !== undefined ? rawMaxHeld : this.readStoredMaxHeldBills();
+      return { ...out, maxHeldBills, max_held_bills: maxHeldBills };
     });
   }
   async bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>> {
@@ -812,6 +943,9 @@ export class TauriPosApi implements PosApi {
   async addSupplier(input: NewSupplier): Promise<Result<Supplier>> { const r = await this.invokeCommand<PosResult<RustSupplier>>('supplier_add', { input: fromNewSupplier(input) }); return mapResult(r, toSupplier); }
   async listSupplierDues(supplierId: string): Promise<Result<SupplierDuesEntry[]>> { const r = await this.invokeCommand<PosResult<RustSupplierDuesEntry[]>>('supplier_dues_list', { supplierId }); return mapResult(r, (rows) => rows.map(toSupplierDuesEntry)); }
   async recordSupplierPayment(supplierId: string, amountPaise: number, note?: string): Promise<Result<SupplierDuesEntry>> { const r = await this.invokeCommand<PosResult<RustSupplierDuesEntry>>('supplier_payment_record', { supplierId, amountPaise, note: note ?? null }); return mapResult(r, toSupplierDuesEntry); }
+  async previewSupplierSettlement(supplierId: string, amountPaise: number, allocations?: SupplierPaymentAllocationInput[]): Promise<Result<SupplierSettlementPreview>> { const r = await this.invokeCommand<PosResult<RustSupplierSettlementPreview>>('supplier_payment_preview', { supplierId, amountPaise, allocations: allocations ? allocations.map(fromSupplierPaymentAllocationInput) : null }); return mapResult(r, toSupplierSettlementPreview); }
+  async recordSupplierPaymentAllocated(supplierId: string, amountPaise: number, note?: string, allocations?: SupplierPaymentAllocationInput[]): Promise<Result<SupplierPaymentVoucher>> { const r = await this.invokeCommand<PosResult<RustSupplierPaymentVoucher>>('supplier_payment_record_allocated', { supplierId, amountPaise, note: note ?? null, allocations: allocations ? allocations.map(fromSupplierPaymentAllocationInput) : null }); return mapResult(r, toSupplierPaymentVoucher); }
+  async getSupplierCreditDashboard(): Promise<Result<SupplierCreditDashboard>> { const r = await this.invokeCommand<PosResult<RustSupplierCreditDashboard>>('supplier_credit_dashboard', { todayUtcYyyymmdd: new Date().toISOString().slice(0, 10) }); return mapResult(r, toSupplierCreditDashboard); }
   async createPurchaseOrder(input: NewPurchaseOrder): Promise<Result<PurchaseOrder>> { const r = await this.invokeCommand<PosResult<RustPurchaseOrder>>('purchase_order_create', { input: fromNewPurchaseOrder(input) }); return mapResult(r, toPurchaseOrder); }
   async listPurchaseOrders(): Promise<Result<PurchaseOrder[]>> { const r = await this.invokeCommand<PosResult<RustPurchaseOrder[]>>('purchase_order_list', {}); return mapResult(r, (rows) => rows.map(toPurchaseOrder)); }
   async createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>> { const r = await this.invokeCommand<PosResult<RustDebitNote>>('debit_note_create', { input: fromNewDebitNote(input) }); return mapResult(r, toDebitNote); }
@@ -899,6 +1033,7 @@ interface MockState {
   lastReportCsv?: string;
   suppliers?: Supplier[];
   supplierDues?: SupplierDuesEntry[];
+  supplierPaymentAllocations?: SupplierPaymentAllocation[];
   purchaseOrders?: PurchaseOrder[];
   debitNotes?: DebitNote[];
   idempotencyKeys?: Array<{ domain: 'purchase_order' | 'debit_note'; key: string; payloadHash: string; referenceId: string }>;
@@ -918,6 +1053,7 @@ function defaultStoreSettings(): StoreSettings {
     roundOffMode: 'customer', round_off_mode: 'customer',
     maxHeldBills: 3, max_held_bills: 3,
     googleEmail: null, googleRefreshToken: null, googleClientId: null, lastDriveBackupAt: null, lastDriveBackupSizeBytes: null,
+    shopLogoDataUrl: null,
   };
 }
 const MOCK_PRINTERS: PrinterInfo[] = [
@@ -941,6 +1077,7 @@ function normalizeState(raw: MockState): MockState {
     lastReportCsv: raw.lastReportCsv,
     suppliers: Array.isArray(raw.suppliers) ? raw.suppliers : [],
     supplierDues: Array.isArray(raw.supplierDues) ? raw.supplierDues : [],
+    supplierPaymentAllocations: Array.isArray(raw.supplierPaymentAllocations) ? raw.supplierPaymentAllocations : [],
     purchaseOrders: Array.isArray(raw.purchaseOrders) ? raw.purchaseOrders : [],
     debitNotes: Array.isArray(raw.debitNotes) ? raw.debitNotes : [],
     idempotencyKeys: Array.isArray(raw.idempotencyKeys) ? raw.idempotencyKeys : [],
@@ -979,10 +1116,19 @@ function normalizeState(raw: MockState): MockState {
     if (!['none', 'bluetooth', 'usb'].includes(hw.printerType)) hw.printerType = 'none';
     state.storeSettings = { ...defaultStoreSettings(), ...state.storeSettings, invoicePrefix: normalizeStoredInvoicePrefix(state.storeSettings.invoicePrefix), hardware: hw };
     if (!['customer','shop','off'].includes(state.storeSettings.roundOffMode as string)) state.storeSettings = { ...state.storeSettings, roundOffMode: 'customer', round_off_mode: 'customer' };
-    state.storeSettings = { ...state.storeSettings, round_off_mode: state.storeSettings.roundOffMode, googleEmail: state.storeSettings.googleEmail ?? null, googleRefreshToken: state.storeSettings.googleRefreshToken ?? null, googleClientId: state.storeSettings.googleClientId ?? null, lastDriveBackupAt: state.storeSettings.lastDriveBackupAt ?? null, lastDriveBackupSizeBytes: state.storeSettings.lastDriveBackupSizeBytes ?? null };
+    state.storeSettings = { ...state.storeSettings, round_off_mode: state.storeSettings.roundOffMode, googleEmail: state.storeSettings.googleEmail ?? null, googleRefreshToken: state.storeSettings.googleRefreshToken ?? null, googleClientId: state.storeSettings.googleClientId ?? null, lastDriveBackupAt: state.storeSettings.lastDriveBackupAt ?? null, lastDriveBackupSizeBytes: state.storeSettings.lastDriveBackupSizeBytes ?? null, shopLogoDataUrl: state.storeSettings.shopLogoDataUrl ?? null };
     const rawMaxHeld = state.storeSettings.maxHeldBills ?? state.storeSettings.max_held_bills;
     const maxHeld = typeof rawMaxHeld === 'number' && Number.isInteger(rawMaxHeld) && rawMaxHeld >= 1 && rawMaxHeld <= 10 ? rawMaxHeld : 3;
     state.storeSettings = { ...state.storeSettings, maxHeldBills: maxHeld, max_held_bills: maxHeld }; }
+  for (const s of state.suppliers ?? []) {
+    s.creditDays = typeof s.creditDays === 'number' && Number.isInteger(s.creditDays) && s.creditDays >= 0 && s.creditDays <= MAX_CREDIT_DAYS ? s.creditDays : 0;
+  }
+  for (const po of state.purchaseOrders ?? []) {
+    po.creditDays = typeof po.creditDays === 'number' ? po.creditDays : null;
+    po.dueDate = typeof po.dueDate === 'string' ? po.dueDate : null;
+    const allocated = (state.supplierPaymentAllocations ?? []).filter((a) => a.poId === po.id).reduce((acc, a) => acc + a.amountPaise, 0);
+    po.openBalancePaise = po.totalPaise - allocated;
+  }
   for (const p of state.products) {
     p.imagePath = p.imagePath ?? null;
     p.barcode = normalizeBarcode(p.barcode);
@@ -1079,6 +1225,7 @@ function seedState(): MockState {
   return {
     products, customers, khata, cart: [], heldBills: [], invoices: [],
     batches, storeSettings: defaultStoreSettings(), invoiceSequences: {}, googleBackups: [],
+    suppliers: [], supplierDues: [], supplierPaymentAllocations: [], purchaseOrders: [], debitNotes: [],
   };
 }
 
@@ -1135,11 +1282,16 @@ function b64urlDecodeStrict(s: string): Uint8Array | null {
 }
 
 function parseIsoUtcMs(s: string): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(s)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(s)) return null;
   const ms = Date.parse(s);
   if (!Number.isFinite(ms)) return null;
-  if (new Date(ms).toISOString().replace(/\.000Z$/, "Z") !== s) return null;
+  const canonical = new Date(ms).toISOString();
+  if (s !== canonical && s !== canonical.replace(/\.000Z$/, "Z")) return null;
   return ms;
+}
+
+function toIsoSecUtc(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 type MockKeyParse =
@@ -1372,6 +1524,13 @@ export class MockPosApi implements PosApi {
   }
 
   async checkout(input: CheckoutInput): Promise<Result<Invoice>> {
+    const license = this.evaluateLicense(Date.now());
+    if (license.result.status !== 'valid') {
+      const code: PosApiErrorCode = license.result.status === 'missing'
+        ? 'entitlement_required'
+        : license.result.status === 'clock_rollback' ? 'clock_rollback' : 'license_expired';
+      return err(code, license.result.message);
+    }
     const discountPaise = input.discountPaise ?? 0;
     const roundOffPaise = input.roundOffPaise ?? 0;
     if (!Number.isSafeInteger(discountPaise)) return err('invalid_amount', 'discountPaise must be a safe integer (paise)');
@@ -1561,6 +1720,7 @@ export class MockPosApi implements PosApi {
       googleClientId: input.clearGoogleAccount ? null : nullable(input.googleClientId, cur.googleClientId ?? null),
       lastDriveBackupAt: cur.lastDriveBackupAt ?? null,
       lastDriveBackupSizeBytes: cur.lastDriveBackupSizeBytes ?? null,
+      shopLogoDataUrl: nullable(input.shopLogoDataUrl, cur.shopLogoDataUrl ?? null),
     };
     this.state.storeSettings = next; this.save();
     return ok(clone(next));
@@ -1833,14 +1993,92 @@ export class MockPosApi implements PosApi {
     const discountRateBps = expected > 0 ? Math.round((discount * 10000) / expected) : 0;
     return ok({ items, expected_revenue_paise: expected, expectedRevenuePaise: expected, collected_revenue_paise: collected, collectedRevenuePaise: collected, total_discount_paise: discount, totalDiscountPaise: discount, discount_rate_bps: discountRateBps, discountRateBps, net_margin_after_discount_paise: grossMargin - discount, netMarginAfterDiscountPaise: grossMargin - discount });
   }
+  private b11AllocSum(poId: string): number {
+    return (this.state.supplierPaymentAllocations ?? []).filter((a) => a.poId === poId).reduce((acc, a) => acc + a.amountPaise, 0);
+  }
+  private b11DerivedPo(po: PurchaseOrder): PurchaseOrder {
+    return { ...clone(po), creditDays: po.creditDays ?? null, dueDate: po.dueDate ?? null, openBalancePaise: po.totalPaise - this.b11AllocSum(po.id) };
+  }
+  private b11OpenPos(supplierId: string): OpenPoRef[] {
+    return (this.state.purchaseOrders ?? []).filter((p) => p.supplierId === supplierId).map((p) => ({
+      poId: p.id, openBalancePaise: p.totalPaise - this.b11AllocSum(p.id), dueDate: p.dueDate ?? null, createdAt: p.createdAt,
+    }));
+  }
+  private b11CheckCap(poId: string): { code: PosApiErrorCode; message: string } | null {
+    const count = (this.state.supplierPaymentAllocations ?? []).filter((a) => a.poId === poId).length;
+    return count >= MAX_ALLOCATIONS_PER_PO ? { code: 'invalid_amount', message: 'Too many allocations for purchase order' } : null;
+  }
+  private b11Plan(supplierId: string, amountPaise: number, allocations?: SupplierPaymentAllocationInput[]): Result<SupplierSettlementLine[]> {
+    const openPos = this.b11OpenPos(supplierId);
+    if (allocations) {
+      if (allocations.length > MAX_DRAWER_ITEMS) return err('invalid_amount', 'Too many allocation lines');
+      const seen = new Set<string>();
+      for (const a of allocations) {
+        if (seen.has(a.poId)) return err('invalid_amount', 'Duplicate purchase order in allocations');
+        seen.add(a.poId);
+      }
+      const sum = allocations.reduce((acc, a) => acc + a.amountPaise, 0);
+      if (!Number.isSafeInteger(sum) || sum !== amountPaise) return err('invalid_amount', 'Allocations must sum to amount_paise');
+      const lines: SupplierSettlementLine[] = [];
+      for (const a of allocations) {
+        if (!Number.isSafeInteger(a.amountPaise) || a.amountPaise <= 0) return err('invalid_amount', 'Allocation amount must be greater than 0');
+        const po = openPos.find((p) => p.poId === a.poId);
+        if (!po) {
+          const exists = (this.state.purchaseOrders ?? []).some((p) => p.id === a.poId);
+          return exists ? err('not_found', 'Purchase order not found for supplier') : err('not_found', 'Purchase order not found');
+        }
+        if (a.amountPaise > po.openBalancePaise) return err('insufficient_dues', 'Allocation exceeds purchase order open balance');
+        const cap = this.b11CheckCap(a.poId);
+        if (cap) return err(cap.code, cap.message);
+        lines.push({ poId: po.poId, openBalancePaise: po.openBalancePaise, allocatePaise: a.amountPaise, dueDate: po.dueDate, createdAt: po.createdAt });
+      }
+      return ok(lines);
+    }
+    const planned = planFifoAllocations(openPos, amountPaise);
+    if (!planned.ok) {
+      if (planned.error === 'insufficient_dues') return err('insufficient_dues', 'Payment exceeds outstanding supplier dues');
+      return err('invalid_amount', planned.error);
+    }
+    for (const l of planned.lines) {
+      const cap = this.b11CheckCap(l.poId);
+      if (cap) return err(cap.code, cap.message);
+    }
+    return ok(planned.lines.map((l) => ({ poId: l.poId, openBalancePaise: l.openBalancePaise, allocatePaise: l.allocatePaise, dueDate: l.dueDate, createdAt: l.createdAt })));
+  }
+  private b11ApplyPayment(supplierId: string, amountPaise: number, note: string, allocations?: SupplierPaymentAllocationInput[]): Result<SupplierPaymentVoucher> {
+    const s = (this.state.suppliers ?? []).find((x) => x.id === supplierId);
+    if (!s) return err('not_found', 'Supplier not found');
+    const planned = this.b11Plan(supplierId, amountPaise, allocations);
+    if (!planned.ok) return planned;
+    if (amountPaise > s.creditBalancePaise) return err('insufficient_dues', 'Payment exceeds outstanding supplier dues');
+    const previousDuePaise = s.creditBalancePaise;
+    const now = new Date().toISOString();
+    s.creditBalancePaise -= amountPaise;
+    s.updatedAt = now;
+    const entry: SupplierDuesEntry = { id: uid('sd'), supplierId, amountPaise, kind: 'payment', note: note ?? '', createdAt: now };
+    this.state.supplierDues = [...(this.state.supplierDues ?? []), entry];
+    const rows: SupplierPaymentAllocation[] = planned.value.map((l) => ({ id: uid('alloc'), khataEntryId: entry.id, poId: l.poId, debitNoteId: null, amountPaise: l.allocatePaise, createdAt: now }));
+    this.state.supplierPaymentAllocations = [...(this.state.supplierPaymentAllocations ?? []), ...rows];
+    this.save();
+    return ok({
+      entry: clone(entry), supplierName: s.name, previousDuePaise, paidTodayPaise: amountPaise,
+      remainingDuePaise: previousDuePaise - amountPaise,
+      allocatedBillNos: planned.value.map((l) => l.poId), allocations: clone(rows), createdAt: now,
+    });
+  }
   async listSuppliers(): Promise<Result<Supplier[]>> {
-    return ok(clone(this.state.suppliers ?? []));
+    const rows = [...(this.state.suppliers ?? [])]
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .slice(0, MAX_SUPPLIERS_LISTED);
+    return ok(clone(rows));
   }
   async addSupplier(input: NewSupplier): Promise<Result<Supplier>> {
     if (!input.name || input.name.trim() === '') return err('invalid_amount', 'Supplier name is required');
+    const creditDays = input.creditDays ?? 0;
+    if (!Number.isInteger(creditDays) || creditDays < 0 || creditDays > MAX_CREDIT_DAYS) return err('invalid_amount', 'credit_days must be between 0 and 365');
     const supplier: Supplier = {
       id: uid('sup'), name: input.name.trim(), phone: input.phone ?? null, gstin: input.gstin ?? null,
-      creditBalancePaise: 0, updatedAt: new Date().toISOString(), deviceId: 'mock-device',
+      creditBalancePaise: 0, creditDays, updatedAt: new Date().toISOString(), deviceId: 'mock-device',
     };
     this.state.suppliers = [...(this.state.suppliers ?? []), supplier];
     this.save();
@@ -1852,17 +2090,43 @@ export class MockPosApi implements PosApi {
   }
   async recordSupplierPayment(supplierId: string, amountPaise: number, note = ''): Promise<Result<SupplierDuesEntry>> {
     if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return err('invalid_amount', 'amountPaise must be a positive safe integer');
+    const v = this.b11ApplyPayment(supplierId, amountPaise, note ?? '', undefined);
+    return v.ok ? ok(clone(v.value.entry)) : v;
+  }
+  async previewSupplierSettlement(supplierId: string, amountPaise: number, allocations?: SupplierPaymentAllocationInput[]): Promise<Result<SupplierSettlementPreview>> {
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return err('invalid_amount', 'amount_paise must be greater than 0');
     const s = (this.state.suppliers ?? []).find((x) => x.id === supplierId);
     if (!s) return err('not_found', 'Supplier not found');
+    const planned = this.b11Plan(supplierId, amountPaise, allocations);
+    if (!planned.ok) return planned;
     if (amountPaise > s.creditBalancePaise) return err('insufficient_dues', 'Payment exceeds outstanding supplier dues');
-    s.creditBalancePaise -= amountPaise;
-    s.updatedAt = new Date().toISOString();
-    const entry: SupplierDuesEntry = {
-      id: uid('sd'), supplierId, amountPaise, kind: 'payment', note: note ?? '', createdAt: s.updatedAt,
-    };
-    this.state.supplierDues = [...(this.state.supplierDues ?? []), entry];
-    this.save();
-    return ok(clone(entry));
+    return ok({
+      supplierId, previousDuePaise: s.creditBalancePaise, paidTodayPaise: amountPaise,
+      remainingDuePaise: s.creditBalancePaise - amountPaise,
+      lines: planned.value, allocatedBillNos: planned.value.map((l) => l.poId),
+    });
+  }
+  async recordSupplierPaymentAllocated(supplierId: string, amountPaise: number, note?: string, allocations?: SupplierPaymentAllocationInput[]): Promise<Result<SupplierPaymentVoucher>> {
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return err('invalid_amount', 'amount_paise must be greater than 0');
+    return this.b11ApplyPayment(supplierId, amountPaise, note ?? '', allocations);
+  }
+  async getSupplierCreditDashboard(): Promise<Result<SupplierCreditDashboard>> {
+    const today = new Date().toISOString().slice(0, 10);
+    const suppliers = [...(this.state.suppliers ?? [])]
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .slice(0, MAX_SUPPLIERS_LISTED);
+    const allRefs: OpenPoRef[] = (this.state.purchaseOrders ?? []).map((p) => ({ poId: p.id, openBalancePaise: p.totalPaise - this.b11AllocSum(p.id), dueDate: p.dueDate ?? null, createdAt: p.createdAt }));
+    const total = bucketOverduePos(allRefs, today);
+    const summaries: SupplierCreditSummary[] = [];
+    for (const s of suppliers) {
+      const sum = bucketOverduePos(this.b11OpenPos(s.id), today);
+      if (sum.payablesDuePaise <= 0) continue;
+      summaries.push({ supplierId: s.id, name: s.name, payablesDuePaise: sum.payablesDuePaise, overdueOver90Paise: sum.overdueOver90Paise, dueDateMissingPoCount: sum.dueDateMissingPoCount });
+    }
+    return ok({
+      payablesDuePaise: total.payablesDuePaise, overdueOver90Paise: total.overdueOver90Paise,
+      dueDateMissingPoCount: total.dueDateMissingPoCount, overdueBuckets: total.overdueBuckets, suppliers: summaries,
+    });
   }
   private mockCanonicalPayloadHash(obj: unknown): string {
     const sortKeys = (v: unknown): unknown => {
@@ -1880,17 +2144,20 @@ export class MockPosApi implements PosApi {
     if (!input.items || input.items.length === 0 || input.items.length > MAX_SUPPLIER_ITEMS) return err('invalid_amount', 'items must be non-empty and <= 500');
     const key = input.idempotencyKey ?? null;
     if (key !== null && (key.length < 1 || key.length > MAX_IDEMPOTENCY_KEY_LEN)) return err('invalid_amount', 'idempotency_key length out of bounds');
-    const payloadHash = this.mockCanonicalPayloadHash({ supplierId: input.supplierId, items: input.items });
+    if (input.creditDays !== undefined && (!Number.isInteger(input.creditDays) || input.creditDays < 0 || input.creditDays > MAX_CREDIT_DAYS)) return err('invalid_amount', 'credit_days must be between 0 and 365');
+    const supplier = (this.state.suppliers ?? []).find((s) => s.id === input.supplierId);
+    if (!supplier) return err('not_found', 'Supplier not found');
+    const resolvedCreditDays = input.creditDays ?? supplier.creditDays ?? 0;
+    if (!Number.isInteger(resolvedCreditDays) || resolvedCreditDays < 0 || resolvedCreditDays > MAX_CREDIT_DAYS) return err('invalid_amount', 'credit_days must be between 0 and 365');
+    const payloadHash = this.mockCanonicalPayloadHash({ supplierId: input.supplierId, items: input.items, creditDays: resolvedCreditDays });
     if (key !== null) {
       const existingKey = (this.state.idempotencyKeys ?? []).find((k) => k.domain === 'purchase_order' && k.key === key);
       if (existingKey) {
         if (existingKey.payloadHash !== payloadHash) return err('idempotency_conflict', 'idempotency_key reused with different payload');
         const po = (this.state.purchaseOrders ?? []).find((p) => p.id === existingKey.referenceId);
-        if (po) return ok(clone(po));
+        if (po) return ok(this.b11DerivedPo(po));
       }
     }
-    const supplier = (this.state.suppliers ?? []).find((s) => s.id === input.supplierId);
-    if (!supplier) return err('not_found', 'Supplier not found');
     let subtotalPaise = 0; let gstPaise = 0;
     for (const it of input.items) {
       const prod = this.state.products.find((p) => p.id === it.productId);
@@ -1914,7 +2181,11 @@ export class MockPosApi implements PosApi {
     }
     const totalPaise = subtotalPaise + gstPaise;
     const now = new Date().toISOString();
-    const po: PurchaseOrder = { id: uid('po'), supplierId: supplier.id, subtotalPaise, gstPaise, totalPaise, idempotencyKey: key, createdAt: now };
+    const po: PurchaseOrder = {
+      id: uid('po'), supplierId: supplier.id, subtotalPaise, gstPaise, totalPaise,
+      creditDays: resolvedCreditDays, dueDate: computeDueDate(now, resolvedCreditDays), openBalancePaise: totalPaise,
+      idempotencyKey: key, createdAt: now,
+    };
     for (const it of input.items) {
       const prod = this.state.products.find((p) => p.id === it.productId)!;
       prod.stockQty += it.qty;
@@ -1935,7 +2206,7 @@ export class MockPosApi implements PosApi {
     return ok(clone(po));
   }
   async listPurchaseOrders(): Promise<Result<PurchaseOrder[]>> {
-    return ok(clone(this.state.purchaseOrders ?? []));
+    return ok((this.state.purchaseOrders ?? []).map((p) => this.b11DerivedPo(p)));
   }
   async createDebitNote(input: NewDebitNote): Promise<Result<DebitNote>> {
     if (!input.items || input.items.length === 0 || input.items.length > MAX_SUPPLIER_ITEMS) return err('invalid_amount', 'items must be non-empty and <= 500');
@@ -1970,7 +2241,20 @@ export class MockPosApi implements PosApi {
       subtotalPaise += lineSub; gstPaise += lineGst;
     }
     const totalPaise = subtotalPaise + gstPaise;
-    if (totalPaise > supplier.creditBalancePaise) return err('insufficient_dues', 'Debit note exceeds supplier outstanding dues');
+    let dnLines: SupplierSettlementLine[] = [];
+    if (totalPaise > 0) {
+      if (input.purchaseOrderId) {
+        const open = this.b11OpenPos(input.supplierId).find((p) => p.poId === input.purchaseOrderId)!;
+        if (totalPaise > open.openBalancePaise) return err('insufficient_dues', 'Debit note exceeds purchase order open balance');
+        const cap = this.b11CheckCap(open.poId);
+        if (cap) return err(cap.code, cap.message);
+        dnLines = [{ poId: open.poId, openBalancePaise: open.openBalancePaise, allocatePaise: totalPaise, dueDate: open.dueDate, createdAt: open.createdAt }];
+      } else {
+        const planned = this.b11Plan(input.supplierId, totalPaise, undefined);
+        if (!planned.ok) return planned.error.code === 'insufficient_dues' ? err('insufficient_dues', 'Debit note exceeds supplier outstanding dues') : planned;
+        dnLines = planned.value;
+      }
+    }
     const now = new Date().toISOString();
     const dn: DebitNote = { id: uid('dn'), supplierId: supplier.id, purchaseOrderId: input.purchaseOrderId ?? null, subtotalPaise, gstPaise, totalPaise, idempotencyKey: key, createdAt: now };
     for (const it of input.items) {
@@ -1979,7 +2263,11 @@ export class MockPosApi implements PosApi {
       prod.stockQty -= it.qty; (b as unknown as { qtyRemaining: number }).qtyRemaining -= it.qty;
     }
     supplier.creditBalancePaise -= totalPaise; supplier.updatedAt = now;
-    this.state.supplierDues = [...(this.state.supplierDues ?? []), { id: uid('sd'), supplierId: supplier.id, amountPaise: totalPaise, kind: 'payment', note: `DN ${dn.id}`, createdAt: now }];
+    const dnEntry: SupplierDuesEntry = { id: uid('sd'), supplierId: supplier.id, amountPaise: totalPaise, kind: 'payment', note: `DN ${dn.id}`, createdAt: now };
+    this.state.supplierDues = [...(this.state.supplierDues ?? []), dnEntry];
+    if (totalPaise > 0) {
+      this.state.supplierPaymentAllocations = [...(this.state.supplierPaymentAllocations ?? []), ...dnLines.map((l) => ({ id: uid('alloc'), khataEntryId: dnEntry.id, poId: l.poId, debitNoteId: dn.id, amountPaise: l.allocatePaise, createdAt: now }))];
+    }
     this.state.debitNotes = [...(this.state.debitNotes ?? []), dn];
     if (key !== null) this.state.idempotencyKeys = [...(this.state.idempotencyKeys ?? []), { domain: 'debit_note', key, payloadHash, referenceId: dn.id }];
     this.save();
@@ -2011,7 +2299,7 @@ export class MockPosApi implements PosApi {
     if (expiresMs === null || nowMs >= expiresMs) {
       return { result: { status: 'expired', errorCode: LICENSE_EXPIRED, message: MSG_MOCK_LICENSE_EXPIRED }, changed: false };
     }
-    const nowIso = new Date(nowMs).toISOString();
+    const nowIso = toIsoSecUtc(nowMs);
     const changed = !lease || lease.last_seen !== nowIso || lease.expires_at !== license.expires_at;
     const nextLease: Lease = { license_key: license.key, last_seen: nowIso, expires_at: license.expires_at };
     this.state.license = license;
@@ -2045,7 +2333,7 @@ export class MockPosApi implements PosApi {
     this.state.license = license;
     this.state.lease = {
       license_key: license.key,
-      last_seen: new Date(nowMs).toISOString(),
+      last_seen: toIsoSecUtc(nowMs),
       expires_at: license.expires_at,
     };
     this.save();
@@ -2071,7 +2359,7 @@ export class MockPosApi implements PosApi {
     if (nowMs >= expiresMs) return err('license_expired', MSG_MOCK_LICENSE_EXPIRED);
     const next: Lease = {
       license_key: input.license_key,
-      last_seen: new Date(nowMs).toISOString(),
+      last_seen: toIsoSecUtc(nowMs),
       expires_at: license.expires_at,
     };
     this.state.license = license;

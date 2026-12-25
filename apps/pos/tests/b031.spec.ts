@@ -2,6 +2,14 @@ import { test, expect, type Page } from "@playwright/test";
 import { MockPosApi } from "../src/services/posApi";
 import { parseImportInput } from "../src/utils/importParser";
 
+function seedValidLicense(map: Map<string, string>) {
+  new MockPosApi();
+  const st = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as Record<string, unknown>;
+  st.licenseKey = mockLicenseKey();
+  delete st.lease;
+  map.set("hal-khata-pos-v1", JSON.stringify(st));
+}
+
 function freshApi() {
   const map = new Map<string, string>();
   const fake = {
@@ -11,6 +19,7 @@ function freshApi() {
     clear: () => { map.clear(); },
   };
   (globalThis as Record<string, unknown>).localStorage = fake;
+  seedValidLicense(map);
   return new MockPosApi();
 }
 
@@ -159,37 +168,31 @@ test("autocomplete add is 1-tap and clears search for the next item", async ({ p
   await expect(page.getByLabel(/Search products/)).toHaveValue("");
 });
 
-test("roundOff: paise input 50 accepted signed, 100/0.5 rejected", async ({ page }) => {
+test("roundOff: no Off/Manual; Customer-Favored rounds net 2750 down (Round-off -₹0.50, Total ₹27.00)", async ({ page }) => {
   await page.getByLabel(/Search products/).fill("Tata Salt");
   await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
   await page.getByRole("button", { name: "Checkout", exact: true }).click();
-  await page.getByRole("radio", { name: "Off / Manual" }).click();
-  await expect(page.getByLabel(/Round-off \(paise\)/)).toBeVisible();
-  await page.getByLabel(/Round-off \(paise\)/).fill("100");
-  await page.getByRole("button", { name: "Confirm checkout" }).click();
-  await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
-  await page.getByLabel(/Round-off \(paise\)/).fill("0.5");
-  await page.getByRole("button", { name: "Confirm checkout" }).click();
-  await expect(page.getByText(/Round-off must be an integer between -99 and 99 paise/)).toBeVisible();
-  await page.getByLabel(/Round-off \(paise\)/).fill("50");
-  await expect(page.getByText(/Round-off ₹0\.50/)).toBeVisible();
-  await page.getByRole("button", { name: "Confirm checkout" }).click();
-  await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
-  await expect(page.getByText(/Round-off\s+₹0\.50/).first()).toBeVisible();
-  await expect(page.getByText(/Total\s+₹28\.50/).first()).toBeVisible();
-});
-
-test("negative round-off -50 paise shows signed Round-off -₹0.50 in sheet and receipt", async ({ page }) => {
-  await page.getByLabel(/Search products/).fill("Tata Salt");
-  await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
-  await page.getByRole("button", { name: "Checkout", exact: true }).click();
-  await page.getByRole("radio", { name: "Off / Manual" }).click();
-  await page.getByLabel(/Round-off \(paise\)/).fill("-50");
+  await expect(page.getByRole("radio", { name: "Off / Manual" })).toHaveCount(0);
+  await expect(page.getByLabel(/Round-off \(paise\)/)).toHaveCount(0);
+  await page.getByLabel(/Discount/).fill("0.50");
   await expect(page.getByText(/Round-off -₹0\.50/)).toBeVisible();
   await page.getByRole("button", { name: "Confirm checkout" }).click();
   await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
   await expect(page.getByText(/Round-off\s+-₹0\.50/).first()).toBeVisible();
-  await expect(page.getByText(/Total\s+₹27\.50/).first()).toBeVisible();
+  await expect(page.getByText(/Total\s+₹27\.00/).first()).toBeVisible();
+});
+
+test("Shop-Favored rounds net 2750 up: Round-off ₹0.50, Total ₹28.00 in sheet and receipt", async ({ page }) => {
+  await page.getByLabel(/Search products/).fill("Tata Salt");
+  await page.getByRole("button", { name: "Add Tata Salt 1kg" }).click();
+  await page.getByRole("button", { name: "Checkout", exact: true }).click();
+  await page.getByLabel(/Discount/).fill("0.50");
+  await page.getByRole("radio", { name: "Shop-Favored" }).click();
+  await expect(page.getByText(/Round-off ₹0\.50/)).toBeVisible();
+  await page.getByRole("button", { name: "Confirm checkout" }).click();
+  await expect(page.getByRole("heading", { name: "58mm Thermal Receipt" })).toBeVisible();
+  await expect(page.getByText(/Round-off\s+₹0\.50/).first()).toBeVisible();
+  await expect(page.getByText(/Total\s+₹28\.00/).first()).toBeVisible();
 });
 
 test("backend row errors remap via validEntries[e.index]?.index and counts add (never hidden by 0)", () => {

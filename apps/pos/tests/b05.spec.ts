@@ -1,6 +1,14 @@
 import { test, expect, type Page } from "@playwright/test";
 import { MockPosApi, fyScopeKeyFromUtcMs, formatInvoiceNo } from "../src/services/posApi";
 
+function seedValidLicense(map: Map<string, string>) {
+  new MockPosApi();
+  const st = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as Record<string, unknown>;
+  st.licenseKey = mockLicenseKey();
+  delete st.lease;
+  map.set("hal-khata-pos-v1", JSON.stringify(st));
+}
+
 function freshApi() {
   const map = new Map<string, string>();
   const fake = {
@@ -10,6 +18,7 @@ function freshApi() {
     clear: () => { map.clear(); },
   };
   (globalThis as Record<string, unknown>).localStorage = fake;
+  seedValidLicense(map);
   return new MockPosApi();
 }
 
@@ -181,7 +190,7 @@ test("b05 UI: cart stock warning badge is non-blocking; fractional kg qty edit",
 });
 
 test("b05 UI: Account flat rows, Drive connect, backup, reports, insights discount card", async ({ page }) => {
-  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Acc", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
   // b-10: flat rows + one default-closed accordion for Drive Sync + Offline Backup.
   for (const row of ["Settings", "Insights", "CA Reports", "Dashboard", "Feedback", "Help"]) {
@@ -218,8 +227,8 @@ test("b05 UI: checkout round-off pill switches Customer-Favored default", async 
   await page.getByRole("button", { name: "Checkout", exact: true }).click();
   await expect(page.getByRole("radio", { name: "Customer-Favored" })).toBeVisible();
   await expect(page.getByRole("radio", { name: "Shop-Favored" })).toBeVisible();
-  await page.getByRole("radio", { name: "Off / Manual" }).click();
-  await expect(page.getByLabel(/Round-off \(paise\)/)).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Off / Manual" })).toHaveCount(0);
+  await expect(page.getByLabel(/Round-off \(paise\)/)).toHaveCount(0);
 });
 
 test("b05 UI: History Share on WhatsApp copies invoice summary (mock fallback)", async ({ page }) => {

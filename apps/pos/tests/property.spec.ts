@@ -7,6 +7,24 @@ import {
 
 const GST = [0, 500, 1200, 1800, 2800] as const;
 
+function b64url(input: string | Uint8Array): string {
+  const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+  return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function validMockLicenseKey(): string {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+  return `${b64url(json)}.${b64url(new Uint8Array(64).fill(7))}`;
+}
+function seedValidLicense(map: Map<string, string>) {
+  new MockPosApi();
+  const st = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as Record<string, unknown>;
+  st.licenseKey = validMockLicenseKey();
+  delete st.lease;
+  map.set("hal-khata-pos-v1", JSON.stringify(st));
+}
+
 // Fresh isolated MockPosApi state per test via the localStorage seam
 // (storageGet prefers localStorage when present, so a fresh fake reseeds).
 function freshApi() {
@@ -18,6 +36,7 @@ function freshApi() {
     clear: () => { map.clear(); },
   };
   (globalThis as Record<string, unknown>).localStorage = fake;
+  seedValidLicense(map);
   return { api: new MockPosApi(), storage: fake, map };
 }
 
@@ -74,7 +93,7 @@ test("locked paise formulas hold for arbitrary carts", async () => {
 });
 
 test("MockPosApi checkout invariants hold for arbitrary valid sales", async () => {
-  const api = new MockPosApi();
+  const { api } = freshApi();
   await fc.assert(fc.asyncProperty(
     fc.record({
       price: fc.integer({ min: 1, max: 100000 }),
@@ -115,7 +134,7 @@ test("MockPosApi checkout invariants hold for arbitrary valid sales", async () =
 });
 
 test("MockPosApi rejects invalid paise and empty-cart checkout without throwing", async () => {
-  const api = new MockPosApi();
+  const { api } = freshApi();
   const bad = await api.recordPayment("c-1", 10.5);
   expect(bad.ok).toBe(false);
   if (!bad.ok) expect(bad.error.code).toBe("invalid_amount");

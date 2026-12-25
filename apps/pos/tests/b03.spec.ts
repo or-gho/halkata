@@ -6,6 +6,24 @@ import {
   type ImportProduct,
 } from "../src/services/posApi";
 
+function b64url(input: string | Uint8Array): string {
+  const buf = typeof input === "string" ? Buffer.from(input, "utf8") : Buffer.from(input);
+  return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function validMockLicenseKey(): string {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const json = JSON.stringify({ issued_at: iso(now - 60_000), expires_at: iso(now + 13 * 86_400_000), plan: "pro" });
+  return `${b64url(json)}.${b64url(new Uint8Array(64).fill(7))}`;
+}
+function seedValidLicense(map: Map<string, string>) {
+  new MockPosApi();
+  const st = JSON.parse(map.get("hal-khata-pos-v1") ?? "{}") as Record<string, unknown>;
+  st.licenseKey = validMockLicenseKey();
+  delete st.lease;
+  map.set("hal-khata-pos-v1", JSON.stringify(st));
+}
+
 function freshApi() {
   const map = new Map<string, string>();
   const fake = {
@@ -15,6 +33,7 @@ function freshApi() {
     clear: () => { map.clear(); },
   };
   (globalThis as Record<string, unknown>).localStorage = fake;
+  seedValidLicense(map);
   return { api: new MockPosApi(), storage: fake };
 }
 

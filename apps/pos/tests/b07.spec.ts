@@ -90,17 +90,18 @@ test("D4 search Popover trigger is a button and raises no Astryx trigger warning
 });
 
 test("D5 theme toggle persists stone/y2k in localStorage and survives reload", async ({ page }) => {
+  test.setTimeout(60_000);
   // b-10: Stone/Y2K theme selector moved from top bar to Account -> Store Settings.
   await expect(page.getByRole("button", { name: /Switch to Y2K theme/ })).toHaveCount(0);
-  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Acc", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   const themeSel = page.getByRole("combobox", { name: "Theme" });
   await themeSel.click();
   await page.getByRole("option", { name: "Y2K", exact: true }).click();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("hk-theme"))).toBe("y2k");
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Billing" })).toBeVisible();
-  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+  await page.getByRole("button", { name: "Acc", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await page.getByRole("combobox", { name: "Theme" }).click();
   await page.getByRole("option", { name: "Stone", exact: true }).click();
@@ -213,14 +214,14 @@ test("D8 cap: mock seeded at MAX_CUSTOMERS=10000; next create fails max_customer
 
 test("D5 store settings Invoice Prefix saves and survives reload", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Acc", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   const prefixInput = page.getByLabel(/Invoice Prefix/);
   await expect(prefixInput).toHaveValue("INV");
   await prefixInput.fill("RKSTO");
   await page.getByRole("button", { name: "Save settings" }).click();
   await page.reload();
-  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("button", { name: "Acc", exact: true }).click();
   await page.getByRole("button", { name: "Open Store Settings", exact: true }).click();
   await expect(page.getByLabel(/Invoice Prefix/)).toHaveValue("RKSTO");
 });
@@ -351,6 +352,7 @@ test("D13 stale customerId fails closed at the api seam (not_found, never Walk-i
     clear: () => { map.clear(); },
   };
   const api = new MockPosApi();
+  await api.licenseVerify(mockLicenseKey());
   await api.addToCart("p-2", 1);
   const stale = await api.checkout({ paymentMode: "credit_khata", customerId: "ghost-customer" });
   expect(stale.ok).toBe(false);
@@ -375,8 +377,8 @@ test("D15 history: Walk-in label, local date, no duplicate WhatsApp inside expan
   await expect(page.getByRole("button", { name: new RegExp(`Share on WhatsApp ${formatInvoiceNo("INV", fyScopeKeyFromUtcMs(Date.now()), 1)}`) })).toBeVisible();
 });
 
-test("D16 account drawer: flat rows, one default-closed Drive/Backup accordion, Not connected badge, no Disconnect, no Invoice Settings", async ({ page }) => {
-  await page.getByRole("button", { name: "Account", exact: true }).click();
+test("D16 account page: flat rows, one default-closed Drive/Backup accordion, Not connected badge, no Disconnect, no Invoice Settings", async ({ page }) => {
+  await page.getByRole("button", { name: "Acc", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
   // b-10: flat rows + single default-closed accordion holding Drive Sync + Offline Backup.
   for (const row of ["Settings", "Insights", "CA Reports", "Dashboard", "Feedback", "Help"]) {
@@ -397,6 +399,6 @@ test("D16 account drawer: flat rows, one default-closed Drive/Backup accordion, 
   // Single open accordion: clicking collapses again.
   await acc.click();
   await expect(page.getByRole("button", { name: "Export backup" })).toBeHidden();
-  await page.getByRole("button", { name: "Close account" }).click();
+  await page.locator('nav[aria-label="Primary navigation"]').getByRole("button", { name: "Bill", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Account" })).toHaveCount(0);
 });

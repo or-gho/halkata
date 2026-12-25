@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
-use sqlx::{Connection, FromRow, SqlitePool};
+use sqlx::{Connection, FromRow, SqliteConnection, SqlitePool};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,6 +12,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
+pub mod b11_pure;
 pub mod escpos;
 pub mod printer;
 
@@ -19,7 +20,7 @@ pub const MAX_HELD_BILLS: i64 = 3;
 pub const MAX_CART_ITEMS: i64 = 200;
 pub const MAX_PRODUCTS: i64 = 10000;
 pub const MAX_CUSTOMERS: i64 = 10000;
-pub const MAX_MIGRATION_VERSION: i64 = 10;
+pub const MAX_MIGRATION_VERSION: i64 = 11;
 pub const LICENSE_GRACE_DAYS: i64 = 14;
 pub const MAX_LICENSE_KEY_LEN: usize = 1024;
 /// Compiled-in Ed25519 public key for offline license verification (b-10 D3).
@@ -135,6 +136,7 @@ pub struct Supplier {
     pub phone: Option<String>,
     pub gstin: Option<String>,
     pub credit_balance_paise: i64,
+    pub credit_days: i64,
     pub updated_at: String,
     pub device_id: String,
 }
@@ -147,6 +149,8 @@ pub struct NewSupplier {
     pub phone: Option<String>,
     #[serde(default)]
     pub gstin: Option<String>,
+    #[serde(default)]
+    pub credit_days: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,6 +169,8 @@ pub struct SupplierDuesEntry {
 pub struct NewPurchaseOrder {
     pub supplier_id: String,
     pub idempotency_key: Option<String>,
+    #[serde(default)]
+    pub credit_days: Option<i64>,
     pub items: Vec<NewPurchaseOrderItem>,
 }
 
@@ -186,6 +192,9 @@ pub struct PurchaseOrder {
     pub subtotal_paise: i64,
     pub gst_paise: i64,
     pub total_paise: i64,
+    pub credit_days: Option<i64>,
+    pub due_date: Option<String>,
+    pub open_balance_paise: i64,
     pub idempotency_key: Option<String>,
     pub created_at: String,
 }
@@ -220,6 +229,89 @@ pub struct DebitNote {
     pub total_paise: i64,
     pub idempotency_key: Option<String>,
     pub created_at: String,
+}
+
+// ---------- b-11 supplier credit allocation types ----------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct SupplierPaymentAllocationInput {
+    pub po_id: String,
+    pub amount_paise: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct SupplierSettlementLine {
+    pub po_id: String,
+    pub open_balance_paise: i64,
+    pub allocate_paise: i64,
+    pub due_date: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct SupplierSettlementPreview {
+    pub supplier_id: String,
+    pub previous_due_paise: i64,
+    pub paid_today_paise: i64,
+    pub remaining_due_paise: i64,
+    pub lines: Vec<SupplierSettlementLine>,
+    pub allocated_bill_nos: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct SupplierPaymentAllocation {
+    pub id: String,
+    pub khata_entry_id: String,
+    pub po_id: String,
+    pub debit_note_id: Option<String>,
+    pub amount_paise: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct SupplierPaymentVoucher {
+    pub entry: SupplierDuesEntry,
+    pub supplier_name: String,
+    pub previous_due_paise: i64,
+    pub paid_today_paise: i64,
+    pub remaining_due_paise: i64,
+    pub allocated_bill_nos: Vec<String>,
+    pub allocations: Vec<SupplierPaymentAllocation>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct OverdueBucket {
+    pub label: String,
+    pub min_days: i64,
+    pub max_days: Option<i64>,
+    pub amount_paise: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct SupplierCreditSummary {
+    pub supplier_id: String,
+    pub name: String,
+    pub payables_due_paise: i64,
+    pub overdue_over_90_paise: i64,
+    pub due_date_missing_po_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct SupplierCreditDashboard {
+    pub payables_due_paise: i64,
+    pub overdue_over_90_paise: i64,
+    pub due_date_missing_po_count: i64,
+    pub overdue_buckets: Vec<OverdueBucket>,
+    pub suppliers: Vec<SupplierCreditSummary>,
 }
 
 impl<T> PosResult<T> {
@@ -508,6 +600,8 @@ pub struct StoreSettings {
     pub last_drive_backup_at: Option<String>,
     #[serde(default)]
     pub last_drive_backup_size_bytes: Option<i64>,
+    #[serde(default)]
+    pub shop_logo_data_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3351,6 +3445,7 @@ struct StoreSettingsRow {
     google_client_id: Option<String>,
     last_drive_backup_at: Option<String>,
     last_drive_backup_size_bytes: Option<i64>,
+    shop_logo_data_url: Option<String>,
 }
 
 impl From<StoreSettingsRow> for StoreSettings {
@@ -3375,6 +3470,7 @@ impl From<StoreSettingsRow> for StoreSettings {
             google_client_id: r.google_client_id,
             last_drive_backup_at: r.last_drive_backup_at,
             last_drive_backup_size_bytes: r.last_drive_backup_size_bytes,
+            shop_logo_data_url: r.shop_logo_data_url,
         }
     }
 }
@@ -3384,7 +3480,7 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let row = sqlx::query_as::<_, StoreSettingsRow>(
-        "SELECT id, shop_name, invoice_prefix, upi_id, phone, address, gstin, updated_at, printer_type, printer_name, printer_address, paper_width_mm, auto_print, round_off_mode, google_email, google_refresh_token, google_client_id, last_drive_backup_at, last_drive_backup_size_bytes FROM store_settings WHERE id = '1'",
+        "SELECT id, shop_name, invoice_prefix, upi_id, phone, address, gstin, updated_at, printer_type, printer_name, printer_address, paper_width_mm, auto_print, round_off_mode, google_email, google_refresh_token, google_client_id, last_drive_backup_at, last_drive_backup_size_bytes, shop_logo_data_url FROM store_settings WHERE id = '1'",
     )
     .fetch_optional(exec)
     .await?;
@@ -3497,6 +3593,7 @@ async fn store_settings_update_core(
         },
         last_drive_backup_at: current.last_drive_backup_at.clone(),
         last_drive_backup_size_bytes: current.last_drive_backup_size_bytes,
+        shop_logo_data_url: current.shop_logo_data_url.clone(),
     };
     let mut merged = merged;
     if input.clear_printer.unwrap_or(false) {
@@ -3513,7 +3610,7 @@ async fn store_settings_update_core(
     }
     let auto_print_int = if merged.auto_print { 1 } else { 0 };
     let r = sqlx::query(
-        "UPDATE store_settings SET shop_name=?, invoice_prefix=?, upi_id=?, phone=?, address=?, gstin=?, updated_at=?, printer_type=?, printer_name=?, printer_address=?, paper_width_mm=?, auto_print=?, round_off_mode=?, google_email=?, google_refresh_token=?, google_client_id=? WHERE id='1'",
+        "UPDATE store_settings SET shop_name=?, invoice_prefix=?, upi_id=?, phone=?, address=?, gstin=?, updated_at=?, printer_type=?, printer_name=?, printer_address=?, paper_width_mm=?, auto_print=?, round_off_mode=?, google_email=?, google_refresh_token=?, google_client_id=?, shop_logo_data_url=? WHERE id='1'",
     )
     .bind(&merged.shop_name)
     .bind(&merged.invoice_prefix)
@@ -3531,6 +3628,7 @@ async fn store_settings_update_core(
     .bind(&merged.google_email)
     .bind(&merged.google_refresh_token)
     .bind(&merged.google_client_id)
+    .bind(&merged.shop_logo_data_url)
     .execute(&state.pool_snapshot().await)
     .await;
     match r {
@@ -3969,9 +4067,28 @@ async fn print_receipt_core(state: &DbState, invoice_id: &str) -> PosResult<Prin
         customer_id: inv_row.customer_id,
         created_at: inv_row.created_at,
     };
+    let customer_name: Option<String> = if invoice.payment_mode == PaymentMode::CreditKhata {
+        match &invoice.customer_id {
+            Some(cid) => sqlx::query_scalar::<_, String>("SELECT name FROM customers WHERE id = ?")
+                .bind(cid)
+                .fetch_optional(&state.pool_snapshot().await)
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let upi_payment_uri: Option<String> = match &settings.upi_id {
+        Some(upi_id) if !upi_id.trim().is_empty() && invoice.payment_mode != PaymentMode::Cash => {
+            Some(b11_pure::build_upi_uri(upi_id, &settings.shop_name, invoice.total_paise, &invoice.invoice_no))
+        }
+        _ => None,
+    };
     let width = escpos::PaperWidth::from_mm(settings.paper_width_mm);
     let mut builder = escpos::EscPosBuilder::new(width);
-    let bytes = escpos::format_invoice_receipt(&mut builder, &invoice, &settings, &products);
+    let bytes = escpos::format_invoice_receipt(&mut builder, &invoice, &settings, &products, customer_name.as_deref(), upi_payment_uri.as_deref());
     write_bytes_to_printer(&settings, &bytes)
 }
 
@@ -5067,22 +5184,24 @@ fn compute_supplier_line_totals(
 }
 
 async fn supplier_list_core(state: &DbState) -> PosResult<Vec<Supplier>> {
-    let rows: Result<Vec<(String, String, Option<String>, Option<String>, i64, String, String)>, sqlx::Error> =
+    let rows: Result<Vec<(String, String, Option<String>, Option<String>, i64, i64, String, String)>, sqlx::Error> =
         sqlx::query_as(
-            "SELECT id, name, phone, gstin, credit_balance_paise, updated_at, device_id \
-             FROM suppliers ORDER BY name ASC, id ASC",
+            "SELECT id, name, phone, gstin, credit_balance_paise, credit_days, updated_at, device_id \
+             FROM suppliers ORDER BY name ASC, id ASC LIMIT ?",
         )
+        .bind(b11_pure::MAX_SUPPLIERS_LISTED as i64)
         .fetch_all(&state.pool_snapshot().await)
         .await;
     match rows {
         Ok(list) => PosResult::ok(
             list.into_iter()
-                .map(|(id, name, phone, gstin, credit_balance_paise, updated_at, device_id)| Supplier {
+                .map(|(id, name, phone, gstin, credit_balance_paise, credit_days, updated_at, device_id)| Supplier {
                     id,
                     name,
                     phone,
                     gstin,
                     credit_balance_paise,
+                    credit_days,
                     updated_at,
                     device_id,
                 })
@@ -5097,6 +5216,13 @@ async fn supplier_add_core(state: &DbState, input: NewSupplier) -> PosResult<Sup
     if name.is_empty() {
         return PosResult::err(PosApiErrorCode::InvalidAmount, "Supplier name is required");
     }
+    let credit_days = input.credit_days.unwrap_or(0);
+    if !(0..=b11_pure::MAX_CREDIT_DAYS).contains(&credit_days) {
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            "credit_days must be between 0 and 365",
+        );
+    }
     let supplier = Supplier {
         id: new_id(),
         name,
@@ -5109,18 +5235,20 @@ async fn supplier_add_core(state: &DbState, input: NewSupplier) -> PosResult<Sup
             if t.is_empty() { None } else { Some(t) }
         }),
         credit_balance_paise: 0,
+        credit_days,
         updated_at: now_iso(),
         device_id: DEVICE_ID.to_string(),
     };
     let res = sqlx::query(
-        "INSERT INTO suppliers (id, name, phone, gstin, credit_balance_paise, updated_at, device_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO suppliers (id, name, phone, gstin, credit_balance_paise, credit_days, updated_at, device_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&supplier.id)
     .bind(&supplier.name)
     .bind(&supplier.phone)
     .bind(&supplier.gstin)
     .bind(supplier.credit_balance_paise)
+    .bind(supplier.credit_days)
     .bind(&supplier.updated_at)
     .bind(&supplier.device_id)
     .execute(&state.pool_snapshot().await)
@@ -5172,17 +5300,244 @@ async fn supplier_dues_list_core(
     }
 }
 
-async fn supplier_payment_record_core(
+// ---------- b-11 supplier credit allocation helpers / cores ----------
+
+fn b11_map_alloc_err(e: sqlx::Error) -> PosApiError {
+    let s = e.to_string();
+    if s.contains("cross-supplier allocation rejected") {
+        err_code(PosApiErrorCode::InvalidAmount, "cross-supplier allocation rejected")
+    } else if s.contains("append-only") {
+        err_code(PosApiErrorCode::InvalidAmount, "supplier_payment_allocations is append-only")
+    } else {
+        err_code(PosApiErrorCode::InvalidAmount, &format!("db error: {e}"))
+    }
+}
+
+async fn b11_supplier_row(
+    conn: &mut SqliteConnection,
+    supplier_id: &str,
+) -> Result<Option<(String, i64)>, PosApiError> {
+    sqlx::query_as("SELECT name, credit_balance_paise FROM suppliers WHERE id = ?")
+        .bind(supplier_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|e| err_code(PosApiErrorCode::InvalidAmount, &format!("db error: {e}")))
+}
+
+async fn b11_open_pos(
+    conn: &mut SqliteConnection,
+    supplier_id: &str,
+) -> Result<Vec<b11_pure::OpenPoRef>, PosApiError> {
+    let rows: Vec<(String, i64, Option<String>, String)> = sqlx::query_as(
+        "SELECT p.id, (p.total_paise - COALESCE((SELECT SUM(a.amount_paise) FROM supplier_payment_allocations a WHERE a.po_id = p.id), 0)), p.due_date, p.created_at \
+         FROM purchase_orders p WHERE p.supplier_id = ? ORDER BY p.created_at ASC, p.id ASC",
+    )
+    .bind(supplier_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|e| err_code(PosApiErrorCode::InvalidAmount, &format!("db error: {e}")))?;
+    Ok(rows.into_iter().map(|(po_id, open_balance_paise, due_date, created_at)| b11_pure::OpenPoRef {
+        po_id,
+        open_balance_paise,
+        due_date,
+        created_at,
+    }).collect())
+}
+
+async fn b11_check_alloc_cap(conn: &mut SqliteConnection, po_id: &str) -> Result<(), PosApiError> {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supplier_payment_allocations WHERE po_id = ?")
+        .bind(po_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(|e| err_code(PosApiErrorCode::InvalidAmount, &format!("db error: {e}")))?;
+    if count >= b11_pure::MAX_ALLOCATIONS_PER_PO as i64 {
+        return Err(err_code(PosApiErrorCode::InvalidAmount, "Too many allocations for purchase order"));
+    }
+    Ok(())
+}
+
+async fn b11_plan_lines(
+    conn: &mut SqliteConnection,
+    supplier_id: &str,
+    amount_paise: i64,
+    allocations: Option<&[SupplierPaymentAllocationInput]>,
+) -> Result<Vec<SupplierSettlementLine>, PosApiError> {
+    let open_pos = b11_open_pos(conn, supplier_id).await?;
+    if let Some(lines_in) = allocations {
+        if lines_in.len() > b11_pure::MAX_DRAWER_ITEMS {
+            return Err(err_code(PosApiErrorCode::InvalidAmount, "Too many allocation lines"));
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut sum: i64 = 0;
+        for a in lines_in {
+            if !seen.insert(a.po_id.clone()) {
+                return Err(err_code(PosApiErrorCode::InvalidAmount, "Duplicate purchase order in allocations"));
+            }
+            sum = sum.checked_add(a.amount_paise).ok_or_else(|| {
+                err_code(PosApiErrorCode::InvalidAmount, "Allocations must sum to amount_paise")
+            })?;
+        }
+        if sum != amount_paise {
+            return Err(err_code(PosApiErrorCode::InvalidAmount, "Allocations must sum to amount_paise"));
+        }
+        let mut lines = Vec::with_capacity(lines_in.len());
+        for a in lines_in {
+            if a.amount_paise <= 0 {
+                return Err(err_code(PosApiErrorCode::InvalidAmount, "Allocation amount must be greater than 0"));
+            }
+            let po = open_pos.iter().find(|p| p.po_id == a.po_id);
+            let po = match po {
+                Some(p) => p,
+                None => {
+                    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM purchase_orders WHERE id = ?")
+                        .bind(&a.po_id)
+                        .fetch_one(&mut *conn)
+                        .await
+                        .map_err(|e| err_code(PosApiErrorCode::InvalidAmount, &format!("db error: {e}")))?;
+                    return Err(if exists > 0 {
+                        err_code(PosApiErrorCode::NotFound, "Purchase order not found for supplier")
+                    } else {
+                        err_code(PosApiErrorCode::NotFound, "Purchase order not found")
+                    });
+                }
+            };
+            if a.amount_paise > po.open_balance_paise {
+                return Err(err_code(PosApiErrorCode::InsufficientDues, "Allocation exceeds purchase order open balance"));
+            }
+            b11_check_alloc_cap(conn, &a.po_id).await?;
+            lines.push(SupplierSettlementLine {
+                po_id: po.po_id.clone(),
+                open_balance_paise: po.open_balance_paise,
+                allocate_paise: a.amount_paise,
+                due_date: po.due_date.clone(),
+                created_at: po.created_at.clone(),
+            });
+        }
+        Ok(lines)
+    } else {
+        let planned = b11_pure::plan_fifo_allocations(&open_pos, amount_paise).map_err(|e| match e {
+            "insufficient_dues" => err_code(PosApiErrorCode::InsufficientDues, "Payment exceeds outstanding supplier dues"),
+            "Too many allocation lines" => err_code(PosApiErrorCode::InvalidAmount, "Too many allocation lines"),
+            other => err_code(PosApiErrorCode::InvalidAmount, other),
+        })?;
+        let mut lines = Vec::with_capacity(planned.len());
+        for p in planned {
+            b11_check_alloc_cap(conn, &p.po_id).await?;
+            lines.push(SupplierSettlementLine {
+                po_id: p.po_id,
+                open_balance_paise: p.open_balance_paise,
+                allocate_paise: p.allocate_paise,
+                due_date: p.due_date,
+                created_at: p.created_at,
+            });
+        }
+        Ok(lines)
+    }
+}
+
+async fn b11_insert_allocations(
+    conn: &mut SqliteConnection,
+    khata_entry_id: &str,
+    debit_note_id: Option<&str>,
+    lines: &[SupplierSettlementLine],
+    now: &str,
+) -> Result<Vec<SupplierPaymentAllocation>, PosApiError> {
+    let khata_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supplier_dues_khata WHERE id = ?")
+        .bind(khata_entry_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(|e| err_code(PosApiErrorCode::InvalidAmount, &format!("db error: {e}")))?;
+    if khata_count == 0 {
+        return Err(err_code(PosApiErrorCode::NotFound, "Supplier dues entry not found"));
+    }
+    if let Some(dn_id) = debit_note_id {
+        let dn_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM debit_notes WHERE id = ?")
+            .bind(dn_id)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|e| err_code(PosApiErrorCode::InvalidAmount, &format!("db error: {e}")))?;
+        if dn_count == 0 {
+            return Err(err_code(PosApiErrorCode::NotFound, "Debit note not found"));
+        }
+    }
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let po_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM purchase_orders WHERE id = ?")
+            .bind(&line.po_id)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|e| err_code(PosApiErrorCode::InvalidAmount, &format!("db error: {e}")))?;
+        if po_count == 0 {
+            return Err(err_code(PosApiErrorCode::NotFound, "Purchase order not found"));
+        }
+        let alloc = SupplierPaymentAllocation {
+            id: new_id(),
+            khata_entry_id: khata_entry_id.to_string(),
+            po_id: line.po_id.clone(),
+            debit_note_id: debit_note_id.map(|s| s.to_string()),
+            amount_paise: line.allocate_paise,
+            created_at: now.to_string(),
+        };
+        sqlx::query("INSERT INTO supplier_payment_allocations (id, khata_entry_id, po_id, debit_note_id, amount_paise, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(&alloc.id)
+            .bind(&alloc.khata_entry_id)
+            .bind(&alloc.po_id)
+            .bind(&alloc.debit_note_id)
+            .bind(alloc.amount_paise)
+            .bind(&alloc.created_at)
+            .execute(&mut *conn)
+            .await
+            .map_err(b11_map_alloc_err)?;
+        out.push(alloc);
+    }
+    Ok(out)
+}
+
+async fn supplier_payment_preview_core(
+    state: &DbState,
+    supplier_id: String,
+    amount_paise: i64,
+    allocations: Option<Vec<SupplierPaymentAllocationInput>>,
+) -> PosResult<SupplierSettlementPreview> {
+    if amount_paise <= 0 {
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "amount_paise must be greater than 0");
+    }
+    let pool = state.pool_snapshot().await;
+    let mut conn = match pool.acquire().await {
+        Ok(c) => c,
+        Err(e) => return db_err(e),
+    };
+    let (_name, balance) = match b11_supplier_row(&mut conn, &supplier_id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return PosResult::err(PosApiErrorCode::NotFound, "Supplier not found"),
+        Err(e) => return PosResult::err(e.code, e.message),
+    };
+    let lines = match b11_plan_lines(&mut conn, &supplier_id, amount_paise, allocations.as_deref()).await {
+        Ok(l) => l,
+        Err(e) => return PosResult::err(e.code, e.message),
+    };
+    if amount_paise > balance {
+        return PosResult::err(PosApiErrorCode::InsufficientDues, "Payment exceeds outstanding supplier dues");
+    }
+    PosResult::ok(SupplierSettlementPreview {
+        allocated_bill_nos: lines.iter().map(|l| l.po_id.clone()).collect(),
+        supplier_id,
+        previous_due_paise: balance,
+        paid_today_paise: amount_paise,
+        remaining_due_paise: balance - amount_paise,
+        lines,
+    })
+}
+
+async fn supplier_payment_record_allocated_core(
     state: &DbState,
     supplier_id: String,
     amount_paise: i64,
     note: Option<String>,
-) -> PosResult<SupplierDuesEntry> {
+    allocations: Option<Vec<SupplierPaymentAllocationInput>>,
+) -> PosResult<SupplierPaymentVoucher> {
     if amount_paise <= 0 {
-        return PosResult::err(
-            PosApiErrorCode::InvalidAmount,
-            "amount_paise must be greater than 0",
-        );
+        return PosResult::err(PosApiErrorCode::InvalidAmount, "amount_paise must be greater than 0");
     }
     let pool = state.pool_snapshot().await;
     let mut conn = match pool.acquire().await {
@@ -5192,28 +5547,28 @@ async fn supplier_payment_record_core(
     if let Err(e) = sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await {
         return db_err(e);
     }
-    let bal_row: Result<Option<i64>, sqlx::Error> =
-        sqlx::query_scalar("SELECT credit_balance_paise FROM suppliers WHERE id = ?")
-            .bind(&supplier_id)
-            .fetch_optional(&mut *conn)
-            .await;
-    let credit_balance = match bal_row {
-        Ok(Some(b)) => b,
+    macro_rules! rollback_err {
+        ($e:expr) => {{
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            let e: PosApiError = $e;
+            return PosResult::err(e.code, e.message);
+        }};
+    }
+    let (supplier_name, previous_due) = match b11_supplier_row(&mut conn, &supplier_id).await {
+        Ok(Some(row)) => row,
         Ok(None) => {
             let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
             return PosResult::err(PosApiErrorCode::NotFound, "Supplier not found");
         }
-        Err(e) => {
-            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-            return db_err(e);
-        }
+        Err(e) => rollback_err!(e),
     };
-    if amount_paise > credit_balance {
+    let lines = match b11_plan_lines(&mut conn, &supplier_id, amount_paise, allocations.as_deref()).await {
+        Ok(l) => l,
+        Err(e) => rollback_err!(e),
+    };
+    if amount_paise > previous_due {
         let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-        return PosResult::err(
-            PosApiErrorCode::InsufficientDues,
-            "Payment exceeds outstanding supplier dues",
-        );
+        return PosResult::err(PosApiErrorCode::InsufficientDues, "Payment exceeds outstanding supplier dues");
     }
     let now = now_iso();
     let entry = SupplierDuesEntry {
@@ -5252,11 +5607,101 @@ async fn supplier_payment_record_core(
         let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
         return db_err(e);
     }
+    let alloc_rows = match b11_insert_allocations(&mut conn, &entry.id, None, &lines, &now).await {
+        Ok(rows) => rows,
+        Err(e) => rollback_err!(e),
+    };
     if let Err(e) = sqlx::query("COMMIT").execute(&mut *conn).await {
         let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
         return db_err(e);
     }
-    PosResult::ok(entry)
+    PosResult::ok(SupplierPaymentVoucher {
+        allocated_bill_nos: lines.iter().map(|l| l.po_id.clone()).collect(),
+        entry,
+        supplier_name,
+        previous_due_paise: previous_due,
+        paid_today_paise: amount_paise,
+        remaining_due_paise: previous_due - amount_paise,
+        allocations: alloc_rows,
+        created_at: now,
+    })
+}
+
+async fn supplier_payment_record_core(
+    state: &DbState,
+    supplier_id: String,
+    amount_paise: i64,
+    note: Option<String>,
+) -> PosResult<SupplierDuesEntry> {
+    match supplier_payment_record_allocated_core(state, supplier_id, amount_paise, note, None).await {
+        r if r.ok => PosResult::ok(r.value.unwrap().entry),
+        r => {
+            let e = r.error.unwrap();
+            PosResult::err(e.code, e.message)
+        }
+    }
+}
+
+async fn supplier_credit_dashboard_core(
+    state: &DbState,
+    today_utc_yyyymmdd: &str,
+) -> PosResult<SupplierCreditDashboard> {
+    let pool = state.pool_snapshot().await;
+    let suppliers: Vec<(String, String)> = match sqlx::query_as(
+        "SELECT id, name FROM suppliers ORDER BY name ASC, id ASC LIMIT ?",
+    )
+    .bind(b11_pure::MAX_SUPPLIERS_LISTED as i64)
+    .fetch_all(&pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return db_err(e),
+    };
+    let rows: Vec<(String, String, i64, Option<String>, String)> = match sqlx::query_as(
+        "SELECT p.supplier_id, p.id, (p.total_paise - COALESCE((SELECT SUM(a.amount_paise) FROM supplier_payment_allocations a WHERE a.po_id = p.id), 0)), p.due_date, p.created_at \
+         FROM purchase_orders p ORDER BY p.created_at ASC, p.id ASC",
+    )
+    .fetch_all(&pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return db_err(e),
+    };
+    let mut by_supplier: std::collections::HashMap<String, Vec<b11_pure::OpenPoRef>> = std::collections::HashMap::new();
+    let mut all_refs: Vec<b11_pure::OpenPoRef> = Vec::new();
+    for (supplier_id, po_id, open_balance_paise, due_date, created_at) in rows {
+        let r = b11_pure::OpenPoRef { po_id, open_balance_paise, due_date, created_at };
+        by_supplier.entry(supplier_id).or_default().push(r.clone());
+        all_refs.push(r);
+    }
+    let total = b11_pure::bucket_overdue_pos(&all_refs, today_utc_yyyymmdd);
+    let mut summaries = Vec::new();
+    for (supplier_id, name) in &suppliers {
+        let Some(refs) = by_supplier.get(supplier_id) else { continue };
+        let s = b11_pure::bucket_overdue_pos(refs, today_utc_yyyymmdd);
+        if s.payables_due_paise <= 0 {
+            continue;
+        }
+        summaries.push(SupplierCreditSummary {
+            supplier_id: supplier_id.clone(),
+            name: name.clone(),
+            payables_due_paise: s.payables_due_paise,
+            overdue_over_90_paise: s.overdue_over_90_paise,
+            due_date_missing_po_count: s.due_date_missing_po_count,
+        });
+    }
+    PosResult::ok(SupplierCreditDashboard {
+        payables_due_paise: total.payables_due_paise,
+        overdue_over_90_paise: total.overdue_over_90_paise,
+        due_date_missing_po_count: total.due_date_missing_po_count,
+        overdue_buckets: total.overdue_buckets.into_iter().map(|b| OverdueBucket {
+            label: b.label,
+            min_days: b.min_days,
+            max_days: b.max_days,
+            amount_paise: b.amount_paise,
+        }).collect(),
+        suppliers: summaries,
+    })
 }
 
 async fn purchase_order_create_core(
@@ -5269,14 +5714,17 @@ async fn purchase_order_create_core(
             "items must be non-empty and <= 500",
         );
     }
+    if let Some(cd) = input.credit_days {
+        if !(0..=b11_pure::MAX_CREDIT_DAYS).contains(&cd) {
+            return PosResult::err(
+                PosApiErrorCode::InvalidAmount,
+                "credit_days must be between 0 and 365",
+            );
+        }
+    }
     if let Some(e) = validate_idempotency_key(&input.idempotency_key) {
         return PosResult::err(e.code, e.message);
     }
-    let payload_val = serde_json::json!({
-        "supplier_id": input.supplier_id,
-        "items": input.items,
-    });
-    let payload_hash = canonical_sha256_hex(&payload_val);
 
     let pool = state.pool_snapshot().await;
     let mut conn = match pool.acquire().await {
@@ -5286,6 +5734,37 @@ async fn purchase_order_create_core(
     if let Err(e) = sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await {
         return db_err(e);
     }
+
+    let sup_credit_days: Result<Option<i64>, sqlx::Error> =
+        sqlx::query_scalar("SELECT credit_days FROM suppliers WHERE id = ?")
+            .bind(&input.supplier_id)
+            .fetch_optional(&mut *conn)
+            .await;
+    let supplier_credit_days = match sup_credit_days {
+        Ok(Some(cd)) => cd,
+        Ok(None) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return PosResult::err(PosApiErrorCode::NotFound, "Supplier not found");
+        }
+        Err(e) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return db_err(e);
+        }
+    };
+    let resolved_credit_days = input.credit_days.unwrap_or(supplier_credit_days);
+    if !(0..=b11_pure::MAX_CREDIT_DAYS).contains(&resolved_credit_days) {
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        return PosResult::err(
+            PosApiErrorCode::InvalidAmount,
+            "credit_days must be between 0 and 365",
+        );
+    }
+    let payload_val = serde_json::json!({
+        "supplier_id": input.supplier_id,
+        "items": input.items,
+        "credit_days": resolved_credit_days,
+    });
+    let payload_hash = canonical_sha256_hex(&payload_val);
 
     if let Some(ref key) = input.idempotency_key {
         let existing: Result<Option<(String, String)>, sqlx::Error> = sqlx::query_as(
@@ -5303,23 +5782,26 @@ async fn purchase_order_create_core(
                         "idempotency_key reused with different payload",
                     );
                 }
-                let po_row: Result<Option<(String, String, i64, i64, i64, Option<String>, String)>, sqlx::Error> =
+                let po_row: Result<Option<(String, String, i64, i64, i64, Option<i64>, Option<String>, i64, Option<String>, String)>, sqlx::Error> =
                     sqlx::query_as(
-                        "SELECT id, supplier_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at \
-                         FROM purchase_orders WHERE id = ?",
+                        "SELECT p.id, p.supplier_id, p.subtotal_paise, p.gst_paise, p.total_paise, p.credit_days, p.due_date, (p.total_paise - COALESCE((SELECT SUM(a.amount_paise) FROM supplier_payment_allocations a WHERE a.po_id = p.id), 0)), p.idempotency_key, p.created_at \
+                         FROM purchase_orders p WHERE p.id = ?",
                     )
                     .bind(&ref_id)
                     .fetch_optional(&mut *conn)
                     .await;
                 let _ = sqlx::query("COMMIT").execute(&mut *conn).await;
                 return match po_row {
-                    Ok(Some((id, supplier_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at))) => {
+                    Ok(Some((id, supplier_id, subtotal_paise, gst_paise, total_paise, credit_days, due_date, open_balance_paise, idempotency_key, created_at))) => {
                         PosResult::ok(PurchaseOrder {
                             id,
                             supplier_id,
                             subtotal_paise,
                             gst_paise,
                             total_paise,
+                            credit_days,
+                            due_date,
+                            open_balance_paise,
                             idempotency_key,
                             created_at,
                         })
@@ -5334,23 +5816,6 @@ async fn purchase_order_create_core(
                 return db_err(e);
             }
         }
-    }
-
-    let sup_exists: Result<i64, sqlx::Error> =
-        sqlx::query_scalar("SELECT COUNT(*) FROM suppliers WHERE id = ?")
-            .bind(&input.supplier_id)
-            .fetch_one(&mut *conn)
-            .await;
-    match sup_exists {
-        Ok(0) => {
-            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-            return PosResult::err(PosApiErrorCode::NotFound, "Supplier not found");
-        }
-        Err(e) => {
-            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-            return db_err(e);
-        }
-        Ok(_) => {}
     }
 
     struct ValidatedPoItem {
@@ -5476,25 +5941,31 @@ async fn purchase_order_create_core(
     };
 
     let now = now_iso();
+    let due_date = b11_pure::compute_due_date(&now, resolved_credit_days);
     let po = PurchaseOrder {
         id: new_id(),
         supplier_id: input.supplier_id.clone(),
         subtotal_paise,
         gst_paise,
         total_paise,
+        credit_days: Some(resolved_credit_days),
+        due_date: Some(due_date.clone()),
+        open_balance_paise: total_paise,
         idempotency_key: input.idempotency_key.clone(),
         created_at: now.clone(),
     };
 
     if let Err(e) = sqlx::query(
-        "INSERT INTO purchase_orders (id, supplier_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at, device_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO purchase_orders (id, supplier_id, subtotal_paise, gst_paise, total_paise, credit_days, due_date, idempotency_key, created_at, device_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&po.id)
     .bind(&po.supplier_id)
     .bind(po.subtotal_paise)
     .bind(po.gst_paise)
     .bind(po.total_paise)
+    .bind(po.credit_days)
+    .bind(&due_date)
     .bind(&po.idempotency_key)
     .bind(&po.created_at)
     .bind(DEVICE_ID)
@@ -5682,23 +6153,26 @@ async fn purchase_order_create_core(
 }
 
 async fn purchase_order_list_core(state: &DbState) -> PosResult<Vec<PurchaseOrder>> {
-    let rows: Result<Vec<(String, String, i64, i64, i64, Option<String>, String)>, sqlx::Error> =
+    let rows: Result<Vec<(String, String, i64, i64, i64, Option<i64>, Option<String>, i64, Option<String>, String)>, sqlx::Error> =
         sqlx::query_as(
-            "SELECT id, supplier_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at \
-             FROM purchase_orders ORDER BY created_at DESC, id DESC",
+            "SELECT p.id, p.supplier_id, p.subtotal_paise, p.gst_paise, p.total_paise, p.credit_days, p.due_date, (p.total_paise - COALESCE((SELECT SUM(a.amount_paise) FROM supplier_payment_allocations a WHERE a.po_id = p.id), 0)), p.idempotency_key, p.created_at \
+             FROM purchase_orders p ORDER BY p.created_at DESC, p.id DESC",
         )
         .fetch_all(&state.pool_snapshot().await)
         .await;
     match rows {
         Ok(list) => PosResult::ok(
             list.into_iter()
-                .map(|(id, supplier_id, subtotal_paise, gst_paise, total_paise, idempotency_key, created_at)| {
+                .map(|(id, supplier_id, subtotal_paise, gst_paise, total_paise, credit_days, due_date, open_balance_paise, idempotency_key, created_at)| {
                     PurchaseOrder {
                         id,
                         supplier_id,
                         subtotal_paise,
                         gst_paise,
                         total_paise,
+                        credit_days,
+                        due_date,
+                        open_balance_paise,
                         idempotency_key,
                         created_at,
                     }
@@ -5930,13 +6404,57 @@ async fn debit_note_create_core(
             return PosResult::err(PosApiErrorCode::InvalidAmount, "total overflow");
         }
     };
-    if total_paise > credit_balance_paise {
-        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-        return PosResult::err(
-            PosApiErrorCode::InsufficientDues,
-            "Debit note exceeds supplier outstanding dues",
-        );
-    }
+    let _ = credit_balance_paise;
+    // b-11: plan allocation rows against derived open balances before any write.
+    let dn_lines: Vec<SupplierSettlementLine> = if total_paise == 0 {
+        Vec::new()
+    } else if let Some(linked_po_id) = &input.purchase_order_id {
+        let open_pos = match b11_open_pos(&mut conn, &input.supplier_id).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(e.code, e.message);
+            }
+        };
+        let linked = open_pos.iter().find(|p| &p.po_id == linked_po_id);
+        match linked {
+            Some(po) if total_paise <= po.open_balance_paise => {
+                if let Err(e) = b11_check_alloc_cap(&mut conn, linked_po_id).await {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return PosResult::err(e.code, e.message);
+                }
+                vec![SupplierSettlementLine {
+                    po_id: po.po_id.clone(),
+                    open_balance_paise: po.open_balance_paise,
+                    allocate_paise: total_paise,
+                    due_date: po.due_date.clone(),
+                    created_at: po.created_at.clone(),
+                }]
+            }
+            _ => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(
+                    PosApiErrorCode::InsufficientDues,
+                    "Debit note exceeds purchase order open balance",
+                );
+            }
+        }
+    } else {
+        match b11_plan_lines(&mut conn, &input.supplier_id, total_paise, None).await {
+            Ok(lines) => lines,
+            Err(e) if e.code == PosApiErrorCode::InsufficientDues => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(
+                    PosApiErrorCode::InsufficientDues,
+                    "Debit note exceeds supplier outstanding dues",
+                );
+            }
+            Err(e) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(e.code, e.message);
+            }
+        }
+    };
 
     let now = now_iso();
     let dn = DebitNote {
@@ -6047,11 +6565,12 @@ async fn debit_note_create_core(
     }
 
     if dn.total_paise > 0 {
+        let dn_khata_entry_id = new_id();
         if let Err(e) = sqlx::query(
             "INSERT INTO supplier_dues_khata (id, supplier_id, amount_paise, kind, note, created_at, device_id) \
              VALUES (?, ?, ?, 'payment', ?, ?, ?)",
         )
-        .bind(new_id())
+        .bind(&dn_khata_entry_id)
         .bind(&dn.supplier_id)
         .bind(dn.total_paise)
         .bind(format!("DN {}", dn.id))
@@ -6062,6 +6581,10 @@ async fn debit_note_create_core(
         {
             let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
             return db_err(e);
+        }
+        if let Err(e) = b11_insert_allocations(&mut conn, &dn_khata_entry_id, Some(&dn.id), &dn_lines, &now).await {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            return PosResult::err(e.code, e.message);
         }
     }
 
@@ -6148,6 +6671,35 @@ async fn supplier_payment_record(
 ) -> Result<PosResult<SupplierDuesEntry>, String> {
     let state = app.state::<DbState>();
     Ok(supplier_payment_record_core(&state, supplier_id, amount_paise, note).await)
+}
+#[tauri::command]
+async fn supplier_payment_preview(
+    app: tauri::AppHandle,
+    supplier_id: String,
+    amount_paise: i64,
+    allocations: Option<Vec<SupplierPaymentAllocationInput>>,
+) -> Result<PosResult<SupplierSettlementPreview>, String> {
+    let state = app.state::<DbState>();
+    Ok(supplier_payment_preview_core(&state, supplier_id, amount_paise, allocations).await)
+}
+#[tauri::command]
+async fn supplier_payment_record_allocated(
+    app: tauri::AppHandle,
+    supplier_id: String,
+    amount_paise: i64,
+    note: Option<String>,
+    allocations: Option<Vec<SupplierPaymentAllocationInput>>,
+) -> Result<PosResult<SupplierPaymentVoucher>, String> {
+    let state = app.state::<DbState>();
+    Ok(supplier_payment_record_allocated_core(&state, supplier_id, amount_paise, note, allocations).await)
+}
+#[tauri::command]
+async fn supplier_credit_dashboard(
+    app: tauri::AppHandle,
+    today_utc_yyyymmdd: String,
+) -> Result<PosResult<SupplierCreditDashboard>, String> {
+    let state = app.state::<DbState>();
+    Ok(supplier_credit_dashboard_core(&state, &today_utc_yyyymmdd).await)
 }
 #[tauri::command]
 async fn purchase_order_create(
@@ -6560,6 +7112,9 @@ pub fn run() {
             supplier_add,
             supplier_dues_list,
             supplier_payment_record,
+            supplier_payment_preview,
+            supplier_payment_record_allocated,
+            supplier_credit_dashboard,
             purchase_order_create,
             purchase_order_list,
             debit_note_create,
@@ -6668,7 +7223,7 @@ mod tests {
     fn migrations_apply_with_pragmas_and_version_cap() {
         run(async {
             let state = init_db(&temp_db("mig")).await.expect("init_db");
-            assert_eq!(MAX_MIGRATION_VERSION, 10);
+            assert_eq!(MAX_MIGRATION_VERSION, 11);
             let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
                 .fetch_one(&state.pool_snapshot().await)
                 .await
@@ -6684,7 +7239,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(version <= MAX_MIGRATION_VERSION);
-            assert_eq!(version, 10);
+            assert_eq!(version, 11);
             let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != '_sqlx_migrations' ORDER BY name")
                 .fetch_all(&state.pool_snapshot().await).await.unwrap();
             assert_eq!(
@@ -6709,6 +7264,7 @@ mod tests {
                     "stock_ledger",
                     "store_settings",
                     "supplier_dues_khata",
+                    "supplier_payment_allocations",
                     "suppliers"
                 ]
             );
@@ -8058,7 +8614,7 @@ mod tests {
         let mut settings = StoreSettings {
             id: "1".into(), shop_name: "S".into(), upi_id: None, phone: None, address: None,
             gstin: None, updated_at: "t".into(), invoice_prefix: "INV".into(), printer_type: "none".into(),
-            printer_name: String::new(), printer_address: String::new(), paper_width_mm: 58, auto_print: true, round_off_mode: "customer".into(), google_email: None, google_refresh_token: None, google_client_id: None, last_drive_backup_at: None, last_drive_backup_size_bytes: None,
+            printer_name: String::new(), printer_address: String::new(), paper_width_mm: 58, auto_print: true, round_off_mode: "customer".into(), google_email: None, google_refresh_token: None, google_client_id: None, last_drive_backup_at: None, last_drive_backup_size_bytes: None, shop_logo_data_url: None,
         };
         let p = auto_print_payload(&settings, PosResult::err(PosApiErrorCode::PrinterNotConfigured, "x"));
         assert!(!p.success);
@@ -8916,7 +9472,7 @@ mod tests {
             assert_eq!(empty, 0);
             let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
                 .fetch_one(&state.pool_snapshot().await).await.unwrap();
-            assert_eq!(version, 10);
+            assert_eq!(version, 11);
             cleanup(&state).await;
         });
     }
@@ -9299,7 +9855,7 @@ mod tests {
             ).execute(&pool).await;
             assert!(neg_sup.is_err(), "negative credit_balance_paise must fail CHECK");
 
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Apex Wholesale".into(), phone: Some("9999999999".into()), gstin: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Apex Wholesale".into(), phone: Some("9999999999".into()), gstin: None }).await);
             assert_eq!(sup.credit_balance_paise, 0);
 
             // CHECK (amount_paise > 0) and CHECK (kind IN ('charge','payment'))
@@ -9344,7 +9900,7 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Factory A".into(), phone: None, gstin: Some("27AABCU9603R1ZM".into()) }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Factory A".into(), phone: None, gstin: Some("27AABCU9603R1ZM".into()) }).await);
             let p_pcs = add_ok(&state, "SUP-PCS", 5000, 1200, 0.0).await;
             let p_kg = unwrap(product_add_core(&state, NewProduct {
                 name: "Loose Dal".into(), sku: "SUP-KG".into(), unit: Unit::Kg,
@@ -9352,7 +9908,7 @@ mod tests {
                 stock_qty: 0.0, low_threshold: 1.0, cost_paise: 10000, barcode: None,
             }).await);
 
-            let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder {
+            let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(),
                 idempotency_key: Some("po-key-001".into()),
                 items: vec![
@@ -9400,71 +9956,71 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Factory B".into(), phone: None, gstin: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Factory B".into(), phone: None, gstin: None }).await);
             let p = add_ok(&state, "SUP-VAL", 2000, 500, 0.0).await;
             let before = khata_supplier_table_counts(&pool).await;
 
             // 0 qty
-            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+            let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: None,
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 0.0, cost_price_paise: 100, gst_rate_bps: 0 }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidQty);
 
             // fractional qty for pcs
-            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+            let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: None,
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.5, cost_price_paise: 100, gst_rate_bps: 0 }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidQty);
 
             // > max_qty (1_000_000)
-            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+            let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: None,
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1_000_001.0, cost_price_paise: 100, gst_rate_bps: 0 }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidQty);
 
             // invalid gst_rate_bps
-            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+            let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: None,
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 2.0, cost_price_paise: 100, gst_rate_bps: 700 }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidGstRate);
 
             // negative cost_price_paise
-            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+            let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: None,
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 2.0, cost_price_paise: -10, gst_rate_bps: 0 }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
 
             // empty items & 501 items
-            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+            let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: None, items: vec![],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
 
             let too_many = (0..501).map(|_| NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 }).collect();
-            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+            let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: None, items: too_many,
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
 
             // idempotency_key length bounds (0 and 129)
-            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+            let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: Some("".into()),
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
-            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+            let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: Some("k".repeat(129)),
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
 
             // valid 1st item + invalid 2nd item => full rollback (0 delta across all 9 tables)
-            let r = purchase_order_create_core(&state, NewPurchaseOrder {
+            let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: Some("rollback-key".into()),
                 items: vec![
                     NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 1000, gst_rate_bps: 0 },
@@ -9482,9 +10038,9 @@ mod tests {
     fn khata_supplier_payment_overpayment_rejected() {
         run(async {
             let state = khata_supplier_mem_db().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Factory Pay".into(), phone: None, gstin: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Factory Pay".into(), phone: None, gstin: None }).await);
             let p = add_ok(&state, "SUP-PAY", 1000, 0, 0.0).await;
-            let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder {
+            let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: None,
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 2000, gst_rate_bps: 0 }],
             }).await);
@@ -9521,11 +10077,11 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup1 = unwrap(supplier_add_core(&state, NewSupplier { name: "Sup1".into(), phone: None, gstin: None }).await);
-            let sup2 = unwrap(supplier_add_core(&state, NewSupplier { name: "Sup2".into(), phone: None, gstin: None }).await);
+            let sup1 = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup1".into(), phone: None, gstin: None }).await);
+            let sup2 = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup2".into(), phone: None, gstin: None }).await);
             let p = add_ok(&state, "SUP-DN", 5000, 1800, 0.0).await;
 
-            let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder {
+            let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup1.id.clone(), idempotency_key: None,
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 10.0, cost_price_paise: 1000, gst_rate_bps: 1800 }],
             }).await);
@@ -9596,10 +10152,10 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Sup Idemp".into(), phone: None, gstin: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup Idemp".into(), phone: None, gstin: None }).await);
             let p = add_ok(&state, "SUP-IDM", 1000, 0, 0.0).await;
 
-            let req = NewPurchaseOrder {
+            let req = NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(),
                 idempotency_key: Some("shared-key".into()),
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 4.0, cost_price_paise: 1000, gst_rate_bps: 0 }],
@@ -9610,7 +10166,7 @@ mod tests {
             let po_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM purchase_orders").fetch_one(&pool).await.unwrap();
             assert_eq!(po_count, 1);
 
-            let diff_po = NewPurchaseOrder {
+            let diff_po = NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(),
                 idempotency_key: Some("shared-key".into()),
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 1000, gst_rate_bps: 0 }],
@@ -9648,7 +10204,7 @@ mod tests {
         run(async {
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
-            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Sup Batch".into(), phone: None, gstin: None }).await);
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Sup Batch".into(), phone: None, gstin: None }).await);
             let p = add_ok(&state, "SUP-MAXB", 1000, 0, 0.0).await;
             let mut last_batch_id = String::new();
             for i in 1..=MAX_BATCHES_PER_PRODUCT {
@@ -9662,7 +10218,7 @@ mod tests {
                 last_batch_id = bid;
             }
             let before = khata_supplier_table_counts(&pool).await;
-            let over = purchase_order_create_core(&state, NewPurchaseOrder {
+            let over = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: None,
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 500, gst_rate_bps: 0 }],
             }).await;
@@ -9670,7 +10226,7 @@ mod tests {
             assert_eq!(before, khata_supplier_table_counts(&pool).await);
 
             // Adding to an existing batch still succeeds
-            let ok_existing = unwrap(purchase_order_create_core(&state, NewPurchaseOrder {
+            let ok_existing = unwrap(purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
                 supplier_id: sup.id.clone(), idempotency_key: None,
                 items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: Some(last_batch_id), qty: 2.0, cost_price_paise: 500, gst_rate_bps: 0 }],
             }).await);
@@ -10115,12 +10671,13 @@ mod tests {
             google_client_id: None,
             last_drive_backup_at: None,
             last_drive_backup_size_bytes: None,
+            shop_logo_data_url: None,
         };
         let mut b = crate::escpos::EscPosBuilder::new(crate::escpos::PaperWidth::Mm58);
-        let bytes = crate::escpos::format_invoice_receipt(&mut b, &invoice, &store, &[]);
+        let bytes = crate::escpos::format_invoice_receipt(&mut b, &invoice, &store, &[], None, None);
         let s = String::from_utf8(bytes).unwrap();
-        assert!(s.contains("Incl. CGST"), "receipt missing Incl. CGST: {s}");
-        assert!(s.contains("Incl. SGST"), "receipt missing Incl. SGST: {s}");
+        assert!(!s.contains("Taxable Value"), "GST breakup must hide without GSTIN: {s}");
+        assert!(s.contains("Total Rs.118.00"), "receipt missing Total: {s}");
     }
 
     // ---------- b-10 Ed25519 license / lease / checkout gate ----------
@@ -10506,5 +11063,380 @@ mod tests {
         };
         let wire = serde_json::to_string(&out).unwrap();
         assert!(wire.contains("\"error_code\":\"LICENSE_EXPIRED\""), "{wire}");
+    }
+
+    // ---------- b-11 supplier credit allocations (failing-tests-first pins) ----------
+
+    async fn b11_alloc_count(pool: &SqlitePool) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM supplier_payment_allocations")
+            .fetch_one(pool).await.unwrap()
+    }
+
+    async fn b11_make_po(state: &DbState, sup_id: &str, product_id: &str, qty: f64, cost: i64, created_at: Option<&str>) -> PurchaseOrder {
+        let po = unwrap(purchase_order_create_core(state, NewPurchaseOrder {
+            supplier_id: sup_id.to_string(),
+            idempotency_key: None,
+            credit_days: None,
+            items: vec![NewPurchaseOrderItem { product_id: product_id.to_string(), batch_id: None, qty, cost_price_paise: cost, gst_rate_bps: 0 }],
+        }).await);
+        if let Some(ts) = created_at {
+            sqlx::query("UPDATE purchase_orders SET created_at = ? WHERE id = ?")
+                .bind(ts).bind(&po.id)
+                .execute(&state.pool_snapshot().await).await.unwrap();
+        }
+        po
+    }
+
+    async fn b11_open_bals(state: &DbState) -> Vec<(String, i64)> {
+        unwrap(purchase_order_list_core(state).await)
+            .into_iter().map(|p| (p.id.clone(), p.open_balance_paise)).collect()
+    }
+
+    #[test]
+    fn b11_supplier_credit_migration_cap_and_schema() {
+        run(async {
+            assert_eq!(MAX_MIGRATION_VERSION, 11);
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations").fetch_one(&pool).await.unwrap();
+            assert_eq!(version, 11);
+            async fn cols(pool: &SqlitePool, t: &str) -> Vec<String> {
+                sqlx::query_scalar::<_, String>(&format!("SELECT name FROM pragma_table_info('{t}')"))
+                    .fetch_all(pool).await.unwrap()
+            }
+            assert!(cols(&pool, "suppliers").await.contains(&"credit_days".to_string()));
+            let po_cols = cols(&pool, "purchase_orders").await;
+            assert!(po_cols.contains(&"credit_days".to_string()));
+            assert!(po_cols.contains(&"due_date".to_string()));
+            assert!(!po_cols.iter().any(|c| c.contains("paid_amount")), "no paid_amount column allowed");
+            assert!(cols(&pool, "store_settings").await.contains(&"shop_logo_data_url".to_string()));
+            let bad = sqlx::query("INSERT INTO suppliers (id, name, credit_balance_paise, credit_days, updated_at, device_id) VALUES ('sx', 'X', 0, 366, '2026-01-01', 'd')").execute(&pool).await;
+            assert!(bad.is_err(), "credit_days 366 must fail CHECK");
+            let neg = sqlx::query("INSERT INTO suppliers (id, name, credit_balance_paise, credit_days, updated_at, device_id) VALUES ('sy', 'Y', 0, -1, '2026-01-01', 'd')").execute(&pool).await;
+            assert!(neg.is_err(), "credit_days -1 must fail CHECK");
+        });
+    }
+
+    #[test]
+    fn b11_supplier_credit_append_only_and_cross_supplier_triggers() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup_a = unwrap(supplier_add_core(&state, NewSupplier { name: "Apex".into(), phone: None, gstin: None, credit_days: Some(30) }).await);
+            assert_eq!(sup_a.credit_days, 30);
+            let sup_b = unwrap(supplier_add_core(&state, NewSupplier { name: "Beta".into(), phone: None, gstin: None, credit_days: None }).await);
+            assert_eq!(sup_b.credit_days, 0);
+            let prod = add_ok(&state, "B11-TRG", 1000, 0, 100.0).await;
+            let po = b11_make_po(&state, &sup_a.id, &prod.id, 10.0, 1000, None).await;
+            // khata entry belongs to B; PO belongs to A -> cross-supplier abort.
+            let khata_b: String = sqlx::query_scalar("SELECT id FROM supplier_dues_khata WHERE supplier_id = ? AND kind = 'payment' LIMIT 1").bind(&sup_b.id).fetch_optional(&pool).await.unwrap().unwrap_or_else(|| {
+                "missing".to_string()
+            });
+            let entry_b = if khata_b == "missing" {
+                let id = new_id();
+                // seed a B payment entry directly (none exists yet)
+                let _ = id.clone();
+                id
+            } else { khata_b };
+            sqlx::query("INSERT OR IGNORE INTO supplier_dues_khata (id, supplier_id, amount_paise, kind, note, created_at, device_id) VALUES (?, ?, 100, 'payment', 'seed', '2026-01-01', 'd')")
+                .bind(&entry_b).bind(&sup_b.id).execute(&pool).await.unwrap();
+            let cross = sqlx::query("INSERT INTO supplier_payment_allocations (id, khata_entry_id, po_id, debit_note_id, amount_paise, created_at) VALUES ('a1', ?, ?, NULL, 100, '2026-01-02')")
+                .bind(&entry_b).bind(&po.id).execute(&pool).await;
+            let cross_err = cross.unwrap_err().to_string();
+            assert!(cross_err.contains("cross-supplier allocation rejected"), "cross-supplier err: {cross_err}");
+            // valid allocation, then UPDATE/DELETE aborts.
+            let entry_a: String = sqlx::query_scalar("SELECT id FROM supplier_dues_khata WHERE supplier_id = ? ORDER BY created_at DESC LIMIT 1").bind(&sup_a.id).fetch_one(&pool).await.unwrap();
+            sqlx::query("INSERT INTO supplier_payment_allocations (id, khata_entry_id, po_id, debit_note_id, amount_paise, created_at) VALUES ('a2', ?, ?, NULL, 100, '2026-01-02')")
+                .bind(&entry_a).bind(&po.id).execute(&pool).await.unwrap();
+            let upd = sqlx::query("UPDATE supplier_payment_allocations SET amount_paise = 1 WHERE id = 'a2'").execute(&pool).await;
+            assert!(upd.unwrap_err().to_string().contains("supplier_payment_allocations is append-only"));
+            let del = sqlx::query("DELETE FROM supplier_payment_allocations WHERE id = 'a2'").execute(&pool).await;
+            assert!(del.unwrap_err().to_string().contains("supplier_payment_allocations is append-only"));
+        });
+    }
+
+    #[test]
+    fn b11_supplier_credit_due_date_and_credit_days_bounds() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Duedate Co".into(), phone: None, gstin: None, credit_days: Some(30) }).await);
+            let over = supplier_add_core(&state, NewSupplier { name: "Over".into(), phone: None, gstin: None, credit_days: Some(366) }).await;
+            assert_eq!(errcode(&over), PosApiErrorCode::InvalidAmount);
+            assert_eq!(over.error.unwrap().message, "credit_days must be between 0 and 365");
+            let prod = add_ok(&state, "B11-DUE", 1000, 0, 100.0).await;
+            let po = b11_make_po(&state, &sup.id, &prod.id, 1.0, 1000, None).await;
+            assert_eq!(po.credit_days, Some(30));
+            assert_eq!(po.due_date.as_deref(), Some(b11_pure::compute_due_date(&po.created_at, 30).as_str()));
+            assert_eq!(po.open_balance_paise, po.total_paise);
+            // per-PO override 365 accepted, 366 / -1 rejected with zero PO delta.
+            let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM purchase_orders").fetch_one(&state.pool_snapshot().await).await.unwrap();
+            for bad_days in [366i64, -1] {
+                let r = purchase_order_create_core(&state, NewPurchaseOrder {
+                    supplier_id: sup.id.clone(), idempotency_key: None, credit_days: Some(bad_days),
+                    items: vec![NewPurchaseOrderItem { product_id: prod.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 1000, gst_rate_bps: 0 }],
+                }).await;
+                assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
+                assert_eq!(r.error.unwrap().message, "credit_days must be between 0 and 365");
+            }
+            let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM purchase_orders").fetch_one(&state.pool_snapshot().await).await.unwrap();
+            assert_eq!(before, after);
+            // fixed-date witness: 2026-01-15 + 30d = 2026-02-14 via direct row + dashboard aging.
+            sqlx::query("INSERT INTO purchase_orders (id, supplier_id, subtotal_paise, gst_paise, total_paise, credit_days, due_date, created_at, device_id) VALUES ('po-fixed', ?, 10000, 0, 10000, 30, '2026-02-14', '2026-01-15', 'd')")
+                .bind(&sup.id).execute(&state.pool_snapshot().await).await.unwrap();
+            let dash = unwrap(supplier_credit_dashboard_core(&state, "2026-02-15").await);
+            assert_eq!(dash.overdue_buckets.len(), 4);
+            assert!(dash.payables_due_paise >= 10000);
+        });
+    }
+
+    #[test]
+    fn b11_supplier_credit_fifo_preview_zero_write_and_record_conservation() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Fifo Co".into(), phone: None, gstin: None, credit_days: Some(0) }).await);
+            let prod = add_ok(&state, "B11-FIFO", 1000, 0, 100.0).await;
+            let po1 = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, Some("2026-01-01T00:00:00Z")).await;
+            let po2 = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, Some("2026-02-01T00:00:00Z")).await;
+            assert_eq!(po1.total_paise, 25000);
+            let alloc_before = b11_alloc_count(&pool).await;
+            let preview = unwrap(supplier_payment_preview_core(&state, sup.id.clone(), 30000, None).await);
+            assert_eq!(preview.previous_due_paise, 50000);
+            assert_eq!(preview.paid_today_paise, 30000);
+            assert_eq!(preview.remaining_due_paise, 20000);
+            assert_eq!(preview.lines.len(), 2);
+            assert_eq!(preview.lines[0].po_id, po1.id);
+            assert_eq!(preview.lines[0].allocate_paise, 25000);
+            assert_eq!(preview.lines[1].po_id, po2.id);
+            assert_eq!(preview.lines[1].allocate_paise, 5000);
+            assert_eq!(b11_alloc_count(&pool).await, alloc_before, "preview must write 0 rows");
+            let voucher = unwrap(supplier_payment_record_allocated_core(&state, sup.id.clone(), 30000, Some("paid".into()), None).await);
+            assert_eq!(voucher.previous_due_paise, 50000);
+            assert_eq!(voucher.paid_today_paise, 30000);
+            assert_eq!(voucher.remaining_due_paise, 20000);
+            assert_eq!(voucher.entry.kind, "payment");
+            assert_eq!(voucher.allocations.iter().map(|a| a.amount_paise).sum::<i64>(), 30000);
+            assert_eq!(voucher.allocated_bill_nos, vec![po1.id.clone(), po2.id.clone()]);
+            let bal: i64 = sqlx::query_scalar("SELECT credit_balance_paise FROM suppliers WHERE id = ?").bind(&sup.id).fetch_one(&pool).await.unwrap();
+            assert_eq!(bal, 20000);
+            let bals = b11_open_bals(&state).await;
+            assert_eq!(bals.iter().find(|(id, _)| id == &po1.id).unwrap().1, 0);
+            assert_eq!(bals.iter().find(|(id, _)| id == &po2.id).unwrap().1, 20000);
+        });
+    }
+
+    #[test]
+    fn b11_supplier_credit_bill_wise_explicit_and_errors() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Billwise Co".into(), phone: None, gstin: None, credit_days: None }).await);
+            let other = unwrap(supplier_add_core(&state, NewSupplier { name: "Other Co".into(), phone: None, gstin: None, credit_days: None }).await);
+            let prod = add_ok(&state, "B11-BW", 1000, 0, 100.0).await;
+            let po1 = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, Some("2026-01-01T00:00:00Z")).await;
+            let po2 = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, Some("2026-02-01T00:00:00Z")).await;
+            let other_po = b11_make_po(&state, &other.id, &prod.id, 1.0, 1000, None).await;
+            let line = |po_id: &str, amt: i64| SupplierPaymentAllocationInput { po_id: po_id.to_string(), amount_paise: amt };
+            let voucher = unwrap(supplier_payment_record_allocated_core(&state, sup.id.clone(), 10000, None, Some(vec![line(&po2.id, 5000), line(&po1.id, 5000)])).await);
+            assert_eq!(voucher.allocations[0].po_id, po2.id, "explicit order preserved");
+            assert_eq!(voucher.allocations[1].po_id, po1.id);
+            let allocs = b11_alloc_count(&pool).await;
+            let dup = supplier_payment_record_allocated_core(&state, sup.id.clone(), 100, None, Some(vec![line(&po1.id, 50), line(&po1.id, 50)])).await;
+            assert_eq!(errcode(&dup), PosApiErrorCode::InvalidAmount);
+            assert_eq!(dup.error.unwrap().message, "Duplicate purchase order in allocations");
+            let mismatch = supplier_payment_record_allocated_core(&state, sup.id.clone(), 100, None, Some(vec![line(&po1.id, 50)])).await;
+            assert_eq!(mismatch.error.unwrap().message, "Allocations must sum to amount_paise");
+            let over = supplier_payment_record_allocated_core(&state, sup.id.clone(), 999999, None, Some(vec![line(&po1.id, 999999)])).await;
+            assert_eq!(errcode(&over), PosApiErrorCode::InsufficientDues);
+            assert_eq!(over.error.unwrap().message, "Allocation exceeds purchase order open balance");
+            let wrong_sup = supplier_payment_record_allocated_core(&state, sup.id.clone(), 100, None, Some(vec![line(&other_po.id, 100)])).await;
+            assert_eq!(errcode(&wrong_sup), PosApiErrorCode::NotFound);
+            let ghost = supplier_payment_record_allocated_core(&state, sup.id.clone(), 100, None, Some(vec![line("no-such-po", 100)])).await;
+            assert_eq!(errcode(&ghost), PosApiErrorCode::NotFound);
+            assert_eq!(b11_alloc_count(&pool).await, allocs, "failures must leave zero allocation delta");
+            let _ = po1;
+        });
+    }
+
+    #[test]
+    fn b11_supplier_credit_excess_linked_dn_rollback_and_valid_dn_allocations() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "DN Co".into(), phone: None, gstin: None, credit_days: None }).await);
+            let prod = add_ok(&state, "B11-DN", 1000, 0, 0.0).await;
+            let po = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, None).await;
+            assert_eq!(po.total_paise, 25000);
+            let batch_id: String = sqlx::query_scalar("SELECT id FROM product_batches WHERE product_id = ? ORDER BY created_at DESC LIMIT 1").bind(&prod.id).fetch_one(&pool).await.unwrap();
+            async fn dn_counts(pool: &SqlitePool, batch_id: &str) -> (i64, i64, f64) {
+                (
+                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM debit_notes").fetch_one(pool).await.unwrap(),
+                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM supplier_dues_khata").fetch_one(pool).await.unwrap(),
+                    sqlx::query_scalar::<_, f64>("SELECT qty_remaining FROM product_batches WHERE id = ?").bind(batch_id).fetch_one(pool).await.unwrap(),
+                )
+            }
+            let before = dn_counts(&pool, &batch_id).await;
+            let excess = debit_note_create_core(&state, NewDebitNote {
+                supplier_id: sup.id.clone(), purchase_order_id: Some(po.id.clone()), idempotency_key: None,
+                items: vec![NewDebitNoteItem { product_id: prod.id.clone(), batch_id: batch_id.clone(), qty: 10.0, cost_price_paise: 3000, gst_rate_bps: 0 }],
+            }).await;
+            assert_eq!(errcode(&excess), PosApiErrorCode::InsufficientDues);
+            assert_eq!(excess.error.unwrap().message, "Debit note exceeds purchase order open balance");
+            assert_eq!(dn_counts(&pool, &batch_id).await, before, "excess DN must roll back all rows");
+            assert_eq!(b11_alloc_count(&pool).await, 0);
+            let dn = unwrap(debit_note_create_core(&state, NewDebitNote {
+                supplier_id: sup.id.clone(), purchase_order_id: Some(po.id.clone()), idempotency_key: None,
+                items: vec![NewDebitNoteItem { product_id: prod.id.clone(), batch_id: batch_id.clone(), qty: 8.0, cost_price_paise: 2500, gst_rate_bps: 0 }],
+            }).await);
+            assert_eq!(dn.total_paise, 20000);
+            let alloc_sum: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(amount_paise),0) FROM supplier_payment_allocations WHERE debit_note_id = ?").bind(&dn.id).fetch_one(&pool).await.unwrap();
+            assert_eq!(alloc_sum, 20000);
+            let bals = b11_open_bals(&state).await;
+            assert_eq!(bals.iter().find(|(id, _)| id == &po.id).unwrap().1, 5000);
+        });
+    }
+
+    #[test]
+    fn b11_supplier_credit_allocations_per_po_cap() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Cap Co".into(), phone: None, gstin: None, credit_days: None }).await);
+            let prod = add_ok(&state, "B11-CAP", 1000, 0, 100.0).await;
+            let po = b11_make_po(&state, &sup.id, &prod.id, 10.0, 2500, None).await;
+            for i in 0..200 {
+                let khata_id = new_id();
+                sqlx::query("INSERT INTO supplier_dues_khata (id, supplier_id, amount_paise, kind, note, created_at, device_id) VALUES (?, ?, 100, 'payment', 'seed', '2026-01-01', 'd')")
+                    .bind(&khata_id).bind(&sup.id).execute(&pool).await.unwrap();
+                sqlx::query("INSERT INTO supplier_payment_allocations (id, khata_entry_id, po_id, debit_note_id, amount_paise, created_at) VALUES (?, ?, ?, NULL, 100, '2026-01-01')")
+                    .bind(new_id()).bind(&khata_id).bind(&po.id).execute(&pool).await.unwrap();
+                let _ = i;
+            }
+            assert_eq!(b11_alloc_count(&pool).await, 200);
+            let r = supplier_payment_record_allocated_core(&state, sup.id.clone(), 100, None, None).await;
+            assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
+            assert_eq!(r.error.unwrap().message, "Too many allocations for purchase order");
+            assert_eq!(b11_alloc_count(&pool).await, 200);
+        });
+    }
+
+    #[test]
+    fn b11_supplier_credit_voucher_and_legacy_record_fifo() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Voucher Co".into(), phone: None, gstin: None, credit_days: None }).await);
+            let prod = add_ok(&state, "B11-VCH", 1000, 0, 100.0).await;
+            let po = b11_make_po(&state, &sup.id, &prod.id, 10.0, 10000, None).await;
+            let entry = unwrap(supplier_payment_record_core(&state, sup.id.clone(), 40000, Some("legacy".into())).await);
+            assert_eq!(entry.kind, "payment");
+            assert_eq!(entry.amount_paise, 40000);
+            let alloc_sum: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(amount_paise),0) FROM supplier_payment_allocations WHERE khata_entry_id = ?").bind(&entry.id).fetch_one(&pool).await.unwrap();
+            assert_eq!(alloc_sum, 40000);
+            let _ = po;
+        });
+    }
+
+    #[test]
+    fn b11_supplier_credit_dashboard_aging_null_due() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            let sup = unwrap(supplier_add_core(&state, NewSupplier { name: "Aging Co".into(), phone: None, gstin: None, credit_days: None }).await);
+            let ins = |id: &str, due: Option<String>, total: i64| {
+                let pool = pool.clone(); let sup_id = sup.id.clone(); let id = id.to_string();
+                async move {
+                    sqlx::query("INSERT INTO purchase_orders (id, supplier_id, subtotal_paise, gst_paise, total_paise, credit_days, due_date, created_at, device_id) VALUES (?, ?, ?, 0, ?, ?, ?, '2025-12-01', 'd')")
+                        .bind(&id).bind(&sup_id).bind(total).bind(total)
+                        .bind(if due.is_some() { Some(0) } else { None }).bind(due)
+                        .execute(&pool).await.unwrap();
+                }
+            };
+            ins("po-91", Some("2026-01-01".into()), 9100).await;
+            ins("po-90", Some("2026-01-02".into()), 9000).await;
+            ins("po-null", None, 5000).await;
+            ins("po-future", Some("2026-05-01".into()), 7000).await;
+            let dash = unwrap(supplier_credit_dashboard_core(&state, "2026-04-02").await);
+            assert_eq!(dash.payables_due_paise, 9100 + 9000 + 5000 + 7000);
+            assert_eq!(dash.overdue_over_90_paise, 9100);
+            assert_eq!(dash.due_date_missing_po_count, 1);
+            assert_eq!(dash.overdue_buckets.len(), 4);
+            assert_eq!(dash.overdue_buckets[2].amount_paise, 9000);
+            assert_eq!(dash.overdue_buckets[3].amount_paise, 9100);
+            assert_eq!(dash.overdue_buckets[3].max_days, None);
+            let mine = dash.suppliers.iter().find(|s| s.supplier_id == sup.id).expect("supplier summary");
+            assert_eq!(mine.payables_due_paise, 30100);
+            assert_eq!(mine.overdue_over_90_paise, 9100);
+            assert_eq!(mine.due_date_missing_po_count, 1);
+        });
+    }
+
+    #[test]
+    fn b11_supplier_credit_supplier_list_order_limit() {
+        run(async {
+            let state = khata_supplier_mem_db().await;
+            let pool = state.pool_snapshot().await;
+            for i in (0..501).rev() {
+                sqlx::query("INSERT INTO suppliers (id, name, credit_balance_paise, updated_at, device_id) VALUES (?, ?, 0, '2026-01-01', 'd')")
+                    .bind(format!("sup-{i:04}")).bind(format!("S{i:04}"))
+                    .execute(&pool).await.unwrap();
+            }
+            let list = unwrap(supplier_list_core(&state).await);
+            assert_eq!(list.len(), 500);
+            assert_eq!(list[0].name, "S0000");
+            assert_eq!(list[499].name, "S0499");
+            assert_eq!(list[0].credit_days, 0);
+        });
+    }
+
+    #[test]
+    fn b11_supplier_credit_receipt_gst_qr_logo() {
+        let make_store = |gstin: Option<String>, logo: Option<String>| StoreSettings {
+            id: "1".into(), shop_name: "Test Shop".into(), upi_id: Some("shop@upi".into()),
+            phone: Some("9999999999".into()), address: Some("MG Road".into()), gstin,
+            updated_at: "2026-01-01T00:00:00Z".into(), invoice_prefix: "INV".into(),
+            printer_type: "none".into(), printer_name: String::new(), printer_address: String::new(),
+            paper_width_mm: 58, auto_print: false, round_off_mode: "customer".into(),
+            google_email: None, google_refresh_token: None, google_client_id: None,
+            last_drive_backup_at: None, last_drive_backup_size_bytes: None,
+            shop_logo_data_url: logo,
+        };
+        let make_invoice = |mode: crate::PaymentMode, total: i64, cgst: i64, sgst: i64| Invoice {
+            id: "inv1".into(), invoice_no: "INV/26-27/AA01".into(), items: vec![],
+            subtotal_paise: 10000, gst_paise: cgst + sgst, cgst_paise: cgst, sgst_paise: sgst,
+            total_paise: total, round_off_paise: 0, discount_paise: 0,
+            payment_mode: mode, customer_id: None, created_at: "2026-01-15T10:00:00Z".into(),
+        };
+        let render = |inv: &Invoice, store: &StoreSettings, customer: Option<&str>, uri: Option<&str>| {
+            let mut b = crate::escpos::EscPosBuilder::new(crate::escpos::PaperWidth::Mm58);
+            let bytes = crate::escpos::format_invoice_receipt(&mut b, inv, store, &[], customer, uri);
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        let qr_hdr: [u8; 3] = [0x1D, 0x28, 0x6B];
+        let gst_store = make_store(Some("22ABCDE1234F1Z5".into()), None);
+        let s = render(&make_invoice(crate::PaymentMode::Upi, 11800, 900, 900), &gst_store, None, Some("upi://pay?pa=shop@upi&am=118.00"));
+        assert!(s.contains("Taxable Value"), "missing Taxable Value: {s}");
+        assert!(s.contains("Rs.100.00"), "taxable 10000paise: {s}");
+        assert!(s.contains("CGST") && s.contains("SGST"), "missing CGST/SGST: {s}");
+        assert!(s.contains("9999999999") && s.contains("MG Road") && s.contains("GSTIN 22ABCDE1234F1Z5"), "header lines: {s}");
+        assert!(s.contains("2026-01-15") && s.contains("upi"), "date/mode lines: {s}");
+        assert!(s.as_bytes().windows(3).any(|w| w == qr_hdr), "UPI QR command missing");
+        assert!(s.contains("upi://pay?pa=shop@upi&am=118.00"), "QR uri bytes missing");
+        let no_gst = render(&make_invoice(crate::PaymentMode::Upi, 11800, 900, 900), &make_store(None, None), None, None);
+        assert!(!no_gst.contains("Taxable Value"), "GST breakup must hide without GSTIN");
+        let neg = render(&make_invoice(crate::PaymentMode::Upi, 100, 90, 20), &gst_store, None, None);
+        assert!(!neg.contains("Taxable Value"), "negative taxable must hide breakup");
+        let cash = render(&make_invoice(crate::PaymentMode::Cash, 11800, 900, 900), &gst_store, Some("Should Not Print"), Some("upi://pay?pa=shop@upi"));
+        assert!(!cash.as_bytes().windows(3).any(|w| w == qr_hdr), "cash must have no QR");
+        assert!(!cash.contains("Should Not Print"), "customer name only on Credit-Khata");
+        let credit = render(&make_invoice(crate::PaymentMode::CreditKhata, 11800, 900, 900), &gst_store, Some("Ramesh Gupta"), Some("upi://pay?pa=shop@upi&am=118.00"));
+        assert!(credit.contains("Ramesh Gupta"), "Credit-Khata customer name missing");
+        assert!(credit.as_bytes().windows(3).any(|w| w == qr_hdr), "Credit-Khata QR missing");
+        let good_logo = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nfake-logo-bytes"));
+        let with_logo = render(&make_invoice(crate::PaymentMode::Cash, 11800, 900, 900), &make_store(Some("22ABCDE1234F1Z5".into()), Some(good_logo)), None, None);
+        assert!(with_logo.as_bytes().windows(3).any(|w| w == [0x1D, 0x76, 0x30]), "valid logo raster missing");
+        let bad_logo = render(&make_invoice(crate::PaymentMode::Cash, 11800, 900, 900), &make_store(Some("22ABCDE1234F1Z5".into()), Some("data:image/png;base64,***bad***".into())), None, None);
+        assert!(!bad_logo.as_bytes().windows(3).any(|w| w == [0x1D, 0x76, 0x30]), "unreadable logo must be omitted");
+        assert!(bad_logo.contains("Test Shop"), "receipt still prints without logo");
     }
 }
