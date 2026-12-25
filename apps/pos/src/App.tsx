@@ -41,6 +41,7 @@ import {
   type Product, type Customer, type CartItem, type HeldBill, type Invoice,
   type StockInsight, type KhataEntry, type Unit, type PosApi, type Result,
   type StoreSettings, type ProductBatch, type ImportProduct, type ImportResult,
+  type RawCatalogImportRow, computePoLine, computeDebitNoteReturnPaise,
   type PrintResult, type PrinterInfo, type StoreSettingsHardware, type ScanVariantItem,
   type RoundOffMode, type InsightsReport, type BackupArtifact, type GoogleDriveBackupInfo,
   type LicenseCheckResult,
@@ -128,7 +129,7 @@ type RoutePath = (typeof ROUTES)[number]["path"];
 // /insights, /dashboard, /account and /suppliers are reached from /account and tab flows.
 type AnyRoute = RoutePath | "/insights" | "/dashboard" | "/account" | "/suppliers";
 const ALL_PATHS: readonly AnyRoute[] = [...ROUTES.map((r) => r.path), "/insights", "/dashboard", "/account", "/suppliers"] as AnyRoute[];
-const FULL_WIDTH_ROUTES: readonly AnyRoute[] = ["/inventory", "/insights", "/customers", "/dashboard", "/account", "/suppliers"];
+const FULL_WIDTH_ROUTES: readonly AnyRoute[] = ["/history", "/inventory", "/insights", "/customers", "/dashboard", "/account", "/suppliers"];
 
 // b-10 D5/D6: exact neutral anti-steering copy (zero prices/URLs/CTAs).
 const LICENSE_MSG_ENTITLEMENT_REQUIRED = "No license key installed; visit the account manager for more info.";
@@ -232,6 +233,11 @@ function buildReceiptText(invoice: Invoice, products: Product[], shopName: strin
   const breakup = computeGstBreakup(invoice.totalPaise, invoice.roundOffPaise, invoice.cgstPaise, invoice.sgstPaise, gstin);
   const lines = [
     shopName,
+    ...(gstin?.trim() ? [`GSTIN ${gstin.trim()}`] : []),
+    ...(invoice.invoiceType === "B2B" ? [
+      "TAX INVOICE (B2B)",
+      ...(invoice.buyerGstin?.trim() ? [`Buyer GSTIN ${invoice.buyerGstin.trim()}`] : []),
+    ] : []),
     `Invoice ${invoice.invoiceNo}`,
     `Date ${fmtDateTime(invoice.createdAt)}`,
     ...invoice.items.map((item) => `${nameOf(item.productId)} x${item.qty} ${fmt(lineGrossPaise(item))}`),
@@ -348,9 +354,10 @@ async function resizeImageToWebp(file: File): Promise<string> {
 }
 
 const IMPORT_AI_PROMPT = `You are given a kirana shop stock list. Reply with ONLY a JSON array (no prose) of objects with these fields:
-name (string), sellingPriceRupees (number, decimal rupees), costPriceRupees (number),
-stockQty (number), unit ("pcs"|"kg"|"g"|"ltr"), gstRatePercent (0|5|12|18|28), barcode (string|null).
-Example: [{"name":"Tata Salt 1kg","sellingPriceRupees":28,"costPriceRupees":24,"stockQty":50,"unit":"pcs","gstRatePercent":0,"barcode":"890100100001"}]`;
+name (string), barcode (string|null), price (number, decimal rupees), mrp (number, decimal rupees),
+gst (0|5|12|18|28), unit ("pcs"|"kg"|"g"|"ltr").
+Defaults qty=0, cost=0 (catalog only, no batches).
+Example: [{"name":"Tata Salt 1kg","barcode":"890100100001","price":28,"mrp":30,"gst":0,"unit":"pcs"}]`;
 
 function Feedback({ message, isError }: { message: string; isError?: boolean }) {
   if (!message) return null;
@@ -361,6 +368,10 @@ export function App() {
   const { colorMode, toggleColorMode } = usePosTheme();
   const api = useMemo<PosApi>(() => getPosApi(), []);
   const [route, setRoute] = useState<AnyRoute>(() => routeFromPath());
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(() => {
+    const m = typeof window !== "undefined" ? window.location.pathname.match(/^\/suppliers\/([^/]+)$/) : null;
+    return m ? decodeURIComponent(m[1]) : null;
+  });
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -577,7 +588,17 @@ export function App() {
               />
             )}
             {route === "/suppliers" && (
-              <SuppliersScreen api={api} shopName={shopName} />
+              <SuppliersScreen
+                api={api}
+                shopName={shopName}
+                selectedSupplierId={selectedSupplierId}
+                onSelectSupplier={(sid) => {
+                  setSelectedSupplierId(sid);
+                  if (typeof window !== "undefined") {
+                    window.history.pushState(null, "", sid ? `/suppliers/${encodeURIComponent(sid)}` : "/suppliers");
+                  }
+                }}
+              />
             )}
           </VStack>
         </LayoutContent>
@@ -647,13 +668,21 @@ function Receipt({ invoice, products, storeSettings, onNewBill, hideShareOnWhats
         {storeSettings?.phone?.trim() && <Text type="body" display="block">{storeSettings.phone}</Text>}
         {storeSettings?.address?.trim() && <Text type="body" display="block">{storeSettings.address}</Text>}
         {storeSettings?.gstin?.trim() && <Text type="body" display="block">{`GSTIN ${storeSettings.gstin.trim()}`}</Text>}
+        {invoice.invoiceType === "B2B" && (
+          <>
+            <Badge label="TAX INVOICE (B2B)" variant="info" />
+            {invoice.buyerGstin?.trim() && (
+              <Text type="body" display="block">{`Buyer GSTIN ${invoice.buyerGstin.trim()}`}</Text>
+            )}
+          </>
+        )}
         <Text type="code" display="block">{`Invoice ${invoice.invoiceNo}`}</Text>
         <Text type="body" display="block">{`Date ${fmtDateTime(invoice.createdAt)}`}</Text>
         {invoice.paymentMode === "credit_khata" && customerName?.trim() && (
           <Text type="body" display="block">{customerName}</Text>
         )}
-        {invoice.items.map((item) => (
-          <Text key={item.productId} type="code" display="block">
+        {invoice.items.map((item, idx) => (
+          <Text key={`${item.productId}-${item.batchId ?? idx}`} type="code" display="block">
             {`${nameOf(item.productId)} x${item.qty}  ${fmt(lineGrossPaise(item))}`}
           </Text>
         ))}
@@ -744,7 +773,11 @@ function StoreSettingsSheet({ api, settings, isOpen, onOpenChange, onSaved, isMo
   return (
     <BottomSheet isOpen={isOpen} onOpenChange={onOpenChange} label="Store Settings" padding={4} height="tall">
       <VStack gap={3}>
-        <Heading level={2}>Store Settings</Heading>
+        <HStack gap={2} justify="between" vAlign="center">
+          <Heading level={2}>Store Settings</Heading>
+          <Button label="Close store settings" size="lg" variant="ghost" isIconOnly icon={<SvgIcon name="close" />}
+            onClick={() => onOpenChange(false)} />
+        </HStack>
         <Feedback message={error} isError />
         <Feedback message={notice} />
         <TextInput label="Shop name" value={shopName} onChange={(v) => setShopName(v)} />
@@ -1032,7 +1065,7 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
         </HStack>
         <Button label="Open History page" size="lg" variant="secondary"
           onClick={() => { setHistoryOpen(false); onOpenHistory(); }} />
-        <HistoryScreen api={api} products={products} customers={customers} storeSettings={storeSettings} />
+        <HistoryScreen api={api} products={products} customers={customers} storeSettings={storeSettings} hideHeading />
       </VStack>
     </Drawer>
   );
@@ -1206,9 +1239,11 @@ function BillScreen({ api, products, cart, heldBills, customers, refresh, lastIn
                   </VStack>
                 }
               >
-                <HStack gap={1} vAlign="center">
-                  <TextInput label="Search products" placeholder="Search name or SKU" value={query} hasAutoFocus
-                    onChange={(v) => { setQuery(v); setSearchDismissed(false); }} ref={searchRef} />
+                <HStack gap={1} vAlign="end" style={{ width: "100%", flexWrap: "nowrap" }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <TextInput label="Search products" placeholder="Search name or SKU" value={query} hasAutoFocus
+                      onChange={(v) => { setQuery(v); setSearchDismissed(false); }} ref={searchRef} />
+                  </div>
                   <Button label="Show search results" size="lg" variant="ghost" isIconOnly
                     icon={<SvgIcon name="chevron-down" />} />
                 </HStack>
@@ -1283,9 +1318,17 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
   const [discountError, setDiscountError] = useState("");
   const [discount, setDiscount] = useState("");
   const [roundOffMode, setRoundOffMode] = useState<RoundOffMode>("customer");
+  const [invoiceType, setInvoiceType] = useState<"B2C" | "B2B">("B2C");
+  const [buyerGstin, setBuyerGstin] = useState("");
+  const [gstinError, setGstinError] = useState("");
   const { error, setError, run } = useAction();
   useEffect(() => {
-    if (isOpen) setRoundOffMode(coerceRoundOffMode(storeSettings?.roundOffMode));
+    if (isOpen) {
+      setRoundOffMode(coerceRoundOffMode(storeSettings?.roundOffMode));
+      setInvoiceType("B2C");
+      setBuyerGstin("");
+      setGstinError("");
+    }
   }, [isOpen, storeSettings]);
   const discountPaise = discount.trim() === "" ? 0 : parseRupeesToPaise(discount);
   const totals = previewInvoiceTotals(cart, products, Number.isSafeInteger(discountPaise) ? discountPaise : 0, 0, roundOffMode);
@@ -1326,8 +1369,16 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
       if (!Number.isSafeInteger(discountPaise) || discountPaise < 0) { setDiscountError("Enter valid discount"); return; }
       if (discountPaise > totals.subtotalPaise) { setDiscountError("Discount exceeds subtotal"); return; }
     }
+    setGstinError("");
+    const normalizedGstin = invoiceType === "B2B" && buyerGstin.trim() !== "" ? buyerGstin.trim().toUpperCase() : null;
+    if (normalizedGstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(normalizedGstin)) {
+      setGstinError("Invalid 15-character GSTIN");
+      return;
+    }
     const res = await run(() => api.checkout({
       paymentMode: mode, discountPaise, roundOffPaise: 0, roundOffMode,
+      invoiceType,
+      ...(normalizedGstin ? { buyerGstin: normalizedGstin } : {}),
       ...(submittedCustomerId ? { customerId: submittedCustomerId } : {}),
     }));
     if (res?.ok) {
@@ -1424,6 +1475,16 @@ function CheckoutSheet({ api, products, cart, customers, storeSettings, onOpenSe
         )}
         <TextInput label="Discount (₹)" value={discount} inputMode="decimal" onChange={(v) => { setDiscount(v); setDiscountError(""); }} />
         <Feedback message={discountError} isError />
+        <SegmentedControl label="Invoice type" size="lg" value={invoiceType} onChange={(v) => setInvoiceType(v === "B2B" ? "B2B" : "B2C")}>
+          <SegmentedControlItem value="B2C" label="B2C" />
+          <SegmentedControlItem value="B2B" label="B2B" />
+        </SegmentedControl>
+        {invoiceType === "B2B" && (
+          <>
+            <TextInput label="Buyer GSTIN (optional)" placeholder="27AAPFU0939F1ZV" value={buyerGstin} onChange={(v) => { setBuyerGstin(v); setGstinError(""); }} />
+            <Feedback message={gstinError} isError />
+          </>
+        )}
         <SegmentedControl label="Rounding mode" size="lg" value={roundOffMode} onChange={(v) => setRoundOffMode(v as RoundOffMode)}>
           <SegmentedControlItem value="customer" label="Customer-Favored" />
           <SegmentedControlItem value="shop" label="Shop-Favored" />
@@ -1458,6 +1519,12 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
   const [photoDataUrl, setPhotoDataUrl] = useState("");
   const [detailsProduct, setDetailsProduct] = useState<Product | null>(null);
   const [detailsBatches, setDetailsBatches] = useState<ProductBatch[]>([]);
+  const [editBatch, setEditBatch] = useState<ProductBatch | null>(null);
+  const [batchCost, setBatchCost] = useState("");
+  const [batchMrp, setBatchMrp] = useState("");
+  const [batchSelling, setBatchSelling] = useState("");
+  const [batchExpiry, setBatchExpiry] = useState("");
+  const [batchQrUrl, setBatchQrUrl] = useState("");
   const [qrCodeText, setQrCodeText] = useState("");
   const [qrDataUrl, setQrDataUrl] = useState("");
   const [importOpen, setImportOpen] = useState(false);
@@ -1473,6 +1540,51 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
       .catch(() => { if (!cancelled) setQrDataUrl(""); });
     return () => { cancelled = true; };
   }, [qrCodeText]);
+  useEffect(() => {
+    if (!editBatch) { setBatchQrUrl(""); return; }
+    let cancelled = false;
+    void QRCode.toDataURL(editBatch.batchCode, { margin: 1, width: 256 })
+      .then((u) => { if (!cancelled) setBatchQrUrl(u); })
+      .catch(() => { if (!cancelled) setBatchQrUrl(""); });
+    return () => { cancelled = true; };
+  }, [editBatch]);
+  const openBatchSheet = (b: ProductBatch) => {
+    setError("");
+    setEditBatch(b);
+    setBatchCost((b.costPricePaise / 100).toFixed(2));
+    setBatchMrp(b.mrpPaise !== null && b.mrpPaise !== undefined ? (b.mrpPaise / 100).toFixed(2) : "");
+    setBatchSelling(b.sellingPricePaise !== null && b.sellingPricePaise !== undefined ? (b.sellingPricePaise / 100).toFixed(2) : "");
+    setBatchExpiry(b.expiryDate ?? "");
+  };
+  const saveBatchEdit = async () => {
+    if (!editBatch) return;
+    const costPaise = Math.round(Number(batchCost || "0") * 100);
+    if (!Number.isSafeInteger(costPaise) || costPaise < 0) { setError("Cost must be >= 0"); return; }
+    let mrpPaise: number | null = null;
+    if (batchMrp.trim() !== "") {
+      const m = Math.round(Number(batchMrp) * 100);
+      if (!Number.isSafeInteger(m) || m < 0) { setError("MRP must be >= 0"); return; }
+      mrpPaise = m;
+    }
+    let sellingPricePaise: number | null = null;
+    if (batchSelling.trim() !== "") {
+      const s = Math.round(Number(batchSelling) * 100);
+      if (!Number.isSafeInteger(s) || s < 0) { setError("Selling price must be >= 0"); return; }
+      sellingPricePaise = s;
+    }
+    const res = await run(() => api.updateBatch({
+      batchId: editBatch.id,
+      costPricePaise: costPaise,
+      mrpPaise,
+      sellingPricePaise,
+      expiryDate: batchExpiry.trim() === "" ? null : batchExpiry.trim(),
+    }), "Batch updated");
+    if (res?.ok && detailsProduct) {
+      setEditBatch(null);
+      const refreshed = await api.listProductBatches(detailsProduct.id);
+      if (refreshed.ok) setDetailsBatches(refreshed.value);
+    }
+  };
   const filtered = products.filter((p) => p.name.toLowerCase().includes(query.toLowerCase()) || p.sku.toLowerCase().includes(query.toLowerCase()));
 
   const openAdd = () => {
@@ -1519,6 +1631,14 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
   };
 
   // Live import dry-run preview via the unified client parser (b-03.1 D7).
+  const isCatalogJson = useMemo(() => {
+    try {
+      const parsed = JSON.parse(importText);
+      if (!Array.isArray(parsed) || parsed.length === 0) return false;
+      const first = parsed[0] as Record<string, unknown>;
+      return typeof first === "object" && first !== null && "price" in first && "mrp" in first && "gst" in first && !("sellingPriceRupees" in first);
+    } catch { return false; }
+  }, [importText]);
   const importParse = parseImportInput(importText);
   const importPreview = importParse.ok ? importParse.preview : null;
   // Valid preview entries keep their ORIGINAL row index: the backend only
@@ -1559,7 +1679,6 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
                     <Badge label={b.label} variant={b.variant} />
                   </HStack>
                   <HStack gap={2} wrap="wrap">
-                    <Button label={`Restock ${p.name}`} size="lg" onClick={() => { setRestockProduct(p); setRestockQty("1"); setError(""); }}>Restock</Button>
                     <Button label={`Edit ${p.name}`} size="lg" onClick={() => openEdit(p)}>Edit</Button>
                     <Button label={`Details ${p.name}`} size="lg" onClick={() => void openDetails(p)}>Details</Button>
                   </HStack>
@@ -1569,7 +1688,7 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
           })}
         </VStack>
       ) : (
-        <VStack style={{ width: "100%", overflowX: "auto", whiteSpace: "nowrap" }}>
+        <div style={{ width: "100%", overflowX: "auto" }}>
           <Table<Product & Record<string, unknown>>
             data={filtered as Array<Product & Record<string, unknown>>}
             idKey="id"
@@ -1589,49 +1708,56 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
               { key: "unitPricePaise", header: "Price", renderCell: (p: Product) => fmt(p.unitPricePaise) },
               {
                 key: "actions", header: "Actions", renderCell: (p: Product) => (
-                  <HStack gap={1}>
-                    <Button label={`Restock ${p.name}`} size="lg" onClick={() => { setRestockProduct(p); setRestockQty("1"); setError(""); }}>Restock</Button>
-                    <Button label={`Edit ${p.name}`} size="lg" onClick={() => openEdit(p)}>Edit</Button>
-                    <Button label={`Details ${p.name}`} size="lg" onClick={() => void openDetails(p)}>Details</Button>
+                  <HStack gap={1} wrap="wrap">
+                    <Button label={`Edit ${p.name}`} size="md" onClick={() => openEdit(p)}>Edit</Button>
+                    <Button label={`Details ${p.name}`} size="md" onClick={() => void openDetails(p)}>Details</Button>
                   </HStack>
                 ),
               },
             ]}
           />
-        </VStack>
+        </div>
       )}
       <BottomSheet isOpen={formOpen} onOpenChange={setFormOpen} label={editing ? "Edit product" : "Add product"} padding={4} height="tall">
         <VStack gap={3}>
           <Heading level={2}>{editing ? "Edit product" : "Add product"}</Heading>
           <Feedback message={error} isError />
-          <TextInput label="Product name" value={form.name} onChange={(v) => setForm({ ...form, name: v })} />
-          <TextInput label="SKU" value={previewSku} onChange={() => undefined} isReadOnly />
-          <HStack gap={2} vAlign="center">
-            <SvgIcon name="camera" />
-            <FileInput label="Product photo" accept="image/*" maxSize={5242880}
-              value={photoFile}
-              onChange={async (files) => {
-                const f = Array.isArray(files) ? files[0] ?? null : files;
-                setPhotoFile(f);
-                if (f) {
-                  try { setPhotoDataUrl(await resizeImageToWebp(f)); }
-                  catch { setError("Could not read that image"); }
-                }
-              }} />
-          </HStack>
-          {photoDataUrl && (
-            <Thumbnail src={photoDataUrl} alt="Product photo preview" label="Product photo preview"
-              style={{ width: "6rem", height: "6rem" }} />
+          {!editing && (
+            <>
+              <TextInput label="Product name" value={form.name} onChange={(v) => setForm({ ...form, name: v })} />
+              <TextInput label="SKU" value={previewSku} onChange={() => undefined} isReadOnly />
+              <HStack gap={2} vAlign="center">
+                <SvgIcon name="camera" />
+                <FileInput label="Product photo" accept="image/*" maxSize={5242880}
+                  value={photoFile}
+                  onChange={async (files) => {
+                    const f = Array.isArray(files) ? files[0] ?? null : files;
+                    setPhotoFile(f);
+                    if (f) {
+                      try { setPhotoDataUrl(await resizeImageToWebp(f)); }
+                      catch { setError("Could not read that image"); }
+                    }
+                  }} />
+              </HStack>
+              {photoDataUrl && (
+                <Thumbnail src={photoDataUrl} alt="Product photo preview" label="Product photo preview"
+                  style={{ width: "6rem", height: "6rem" }} />
+              )}
+              <TextInput label="Factory barcode" value={form.barcode} onChange={(v) => setForm({ ...form, barcode: v })} />
+              <Selector label="Unit" options={[{ value: "pcs", label: "pcs" }, { value: "kg", label: "kg" }, { value: "g", label: "g" }, { value: "ltr", label: "ltr" }]}
+                value={form.unit} onChange={(v) => setForm({ ...form, unit: (v as Unit | null) ?? "pcs" })} />
+            </>
           )}
-          <TextInput label="Factory barcode" value={form.barcode} onChange={(v) => setForm({ ...form, barcode: v })} />
-          <Selector label="Unit" options={[{ value: "pcs", label: "pcs" }, { value: "kg", label: "kg" }, { value: "g", label: "g" }, { value: "ltr", label: "ltr" }]}
-            value={form.unit} onChange={(v) => setForm({ ...form, unit: (v as Unit | null) ?? "pcs" })} />
           <TextInput label="Selling price (₹)" inputMode="decimal" value={form.price} onChange={(v) => setForm({ ...form, price: v })} />
-          <TextInput label="MRP (₹)" inputMode="decimal" value={form.mrp} onChange={(v) => setForm({ ...form, mrp: v })} />
-          <TextInput label="Cost (₹)" inputMode="decimal" value={form.cost} onChange={(v) => setForm({ ...form, cost: v })} />
-          <Selector label="GST rate" options={[{ value: "0", label: "0%" }, { value: "500", label: "5%" }, { value: "1200", label: "12%" }, { value: "1800", label: "18%" }, { value: "2800", label: "28%" }]}
-            value={form.gst} onChange={(v) => setForm({ ...form, gst: v ?? "0" })} />
-          <TextInput label="Stock qty" inputMode="decimal" value={form.stock} onChange={(v) => setForm({ ...form, stock: v })} />
+          {!editing && (
+            <>
+              <TextInput label="MRP (₹)" inputMode="decimal" value={form.mrp} onChange={(v) => setForm({ ...form, mrp: v })} />
+              <TextInput label="Cost (₹)" inputMode="decimal" value={form.cost} onChange={(v) => setForm({ ...form, cost: v })} />
+              <Selector label="GST rate" options={[{ value: "0", label: "0%" }, { value: "500", label: "5%" }, { value: "1200", label: "12%" }, { value: "1800", label: "18%" }, { value: "2800", label: "28%" }]}
+                value={form.gst} onChange={(v) => setForm({ ...form, gst: v ?? "0" })} />
+              <TextInput label="Stock qty" inputMode="decimal" value={form.stock} onChange={(v) => setForm({ ...form, stock: v })} />
+            </>
+          )}
           <TextInput label="Low threshold" inputMode="decimal" value={form.low} onChange={(v) => setForm({ ...form, low: v })} />
           <HStack gap={2} wrap="wrap">
             <Button label="Save product" variant="primary" size="lg" onClick={() => void save()} />
@@ -1653,7 +1779,11 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
       </BottomSheet>
       <BottomSheet isOpen={detailsProduct !== null} onOpenChange={(o) => { if (!o) setDetailsProduct(null); }} label="Product details" padding={4} height="tall">
         <VStack gap={3}>
-          <Heading level={2}>{detailsProduct?.name ?? "Product"}</Heading>
+          <HStack gap={2} justify="between" vAlign="center">
+            <Heading level={2}>{detailsProduct?.name ?? "Product"}</Heading>
+            <Button label="Close product details" size="lg" variant="ghost" isIconOnly icon={<SvgIcon name="close" />}
+              onClick={() => setDetailsProduct(null)} />
+          </HStack>
           <Feedback message={error} isError />
           {detailsProduct && (
             <>
@@ -1661,10 +1791,9 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
                 src={productImageSrc(detailsProduct) ?? (photoDataUrl && editing?.id === detailsProduct.id ? photoDataUrl : undefined)}
                 alt={`${detailsProduct.name} photo`} label={detailsProduct.name}
                 style={{ width: "6rem", height: "6rem" }} />
-              <Badge label={detailsProduct.sku} />
-              <Text type="code" hasTabularNumbers display="block">{detailsProduct.sku}</Text>
-              <Button label={`QR Label ${detailsProduct.sku}`} variant="secondary" size="lg"
-                icon={<SvgIcon name="qr" />} onClick={() => setQrCodeText(detailsProduct.sku)}>QR Label</Button>
+              {detailsProduct.barcode?.trim() && (
+                <Text type="code" hasTabularNumbers display="block">{`Barcode ${detailsProduct.barcode.trim()}`}</Text>
+              )}
               <Collapsible trigger={<Text type="label" weight="bold">More details</Text>} defaultIsOpen={false}>
                 <VStack gap={1}>
                   <Text type="body" hasTabularNumbers display="block">{`Cost ${fmt(detailsProduct.costPaise)}`}</Text>
@@ -1680,10 +1809,11 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
               <List hasDividers>
                 {detailsBatches.map((b) => (
                   <ListItem key={b.id} label={b.batchCode}
-                    description={<Text type="supporting" hasTabularNumbers>{`${b.qtyRemaining} / ${b.qtyReceived} remaining • Expires ${b.expiryDate ?? "—"}`}</Text>}
+                    onClick={() => openBatchSheet(b)}
+                    description={<Text type="supporting" hasTabularNumbers>{`${b.qtyRemaining} / ${b.qtyReceived} remaining • Cost ${fmt(b.costPricePaise)} • Sell ${b.sellingPricePaise != null ? fmt(b.sellingPricePaise) : "default"} • Exp ${b.expiryDate ?? "—"}`}</Text>}
                     endContent={
                       <Button label={`Batch QR ${b.batchCode}`} size="lg" isIconOnly icon={<SvgIcon name="qr" />}
-                        onClick={() => setQrCodeText(b.batchCode)} />
+                        onClick={(e) => { e.stopPropagation(); setQrCodeText(b.batchCode); }} />
                     } />
                 ))}
               </List>
@@ -1698,6 +1828,37 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
           )}
         </VStack>
       </BottomSheet>
+      <BottomSheet isOpen={editBatch !== null} onOpenChange={(o) => { if (!o) setEditBatch(null); }} label="Batch details" padding={4} height="tall">
+        <VStack gap={3}>
+          <HStack gap={2} justify="between" vAlign="center">
+            <Heading level={2}>{`Batch ${editBatch?.batchCode ?? ""}`}</Heading>
+            <Button label="Close batch details" size="lg" variant="ghost" isIconOnly icon={<SvgIcon name="close" />}
+              onClick={() => setEditBatch(null)} />
+          </HStack>
+          <Feedback message={error} isError />
+          {editBatch && (
+            <>
+              <Text type="body" hasTabularNumbers display="block">{`Qty remaining: ${editBatch.qtyRemaining} / ${editBatch.qtyReceived}`}</Text>
+              <Text type="body" hasTabularNumbers display="block">{`PO: ${editBatch.purchaseOrderId ?? "Cash / Opening"}`}</Text>
+              <TextInput label="Batch cost (₹)" inputMode="decimal" value={batchCost} onChange={setBatchCost} />
+              <TextInput label="Batch MRP (₹)" inputMode="decimal" value={batchMrp} onChange={setBatchMrp} placeholder="Product default" />
+              <TextInput label="Batch selling price (₹)" inputMode="decimal" value={batchSelling} onChange={setBatchSelling} placeholder="Product default" />
+              <TextInput label="Expiry date" value={batchExpiry} onChange={setBatchExpiry} placeholder="YYYY-MM-DD" />
+              {batchQrUrl && (
+                <VStack gap={1} align="center">
+                  <Thumbnail src={batchQrUrl} alt={`QR code for ${editBatch.batchCode}`} label={`QR code for ${editBatch.batchCode}`}
+                    style={{ width: "10rem", height: "10rem" }} />
+                  <Text type="code" hasTabularNumbers>{editBatch.batchCode}</Text>
+                </VStack>
+              )}
+              <HStack gap={2} wrap="wrap">
+                <Button label="Save batch" variant="primary" size="lg" onClick={() => void saveBatchEdit()} />
+                <Button label="Cancel batch edit" variant="ghost" size="lg" onClick={() => setEditBatch(null)}>Cancel</Button>
+              </HStack>
+            </>
+          )}
+        </VStack>
+      </BottomSheet>
       <BottomSheet isOpen={importOpen} onOpenChange={setImportOpen} label="Import JSON" padding={4} height="tall">
         <VStack gap={3}>
           <Heading level={2}>Import JSON</Heading>
@@ -1707,12 +1868,15 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
             try { await navigator.clipboard.writeText(IMPORT_AI_PROMPT); setNotice("AI prompt copied"); }
             catch { setError("Clipboard unavailable"); }
           }} />
-          <TextArea label="Products JSON" placeholder='[{"name":"Tata Salt 1kg", ...}]' value={importText} onChange={(v) => { setImportText(v); setImportResult(null); setNotice(""); }} />
-          {!importParse.ok && importText.trim() !== "" && (
+          <TextArea label="Products JSON" placeholder='[{"name":"Tata Salt 1kg","barcode":"890100100001","price":28,"mrp":30,"gst":0,"unit":"pcs"}]' value={importText} onChange={(v) => { setImportText(v); setImportResult(null); setNotice(""); }} />
+          {!isCatalogJson && !importParse.ok && importText.trim() !== "" && (
             <Text type="body" color="secondary">{importParse.message}</Text>
           )}
           {importResult && (
-            <Text type="body" hasTabularNumbers display="block">{`Imported ${importResult.imported} Valid Items, ${(importPreview?.errorCount ?? 0) + importResult.errors.length} row errors`}</Text>
+            <Text type="body" hasTabularNumbers display="block">{`Imported ${importResult.imported} Valid Items, ${(isCatalogJson ? 0 : (importPreview?.errorCount ?? 0)) + importResult.errors.length} row errors`}</Text>
+          )}
+          {isCatalogJson && (
+            <Badge label="Catalog JSON detected (qty=0, cost=0, zero batches)" variant="info" />
           )}
           {importPreview && importPreview.rows.length > 0 && (
             <VStack gap={2}>
@@ -1737,16 +1901,37 @@ function InventoryScreen({ api, products, refresh, isMobile }: {
             </VStack>
           )}
           <HStack gap={2} wrap="wrap">
-            <Button label={`Import ${validImportRows.length} Valid Items`} variant="primary" size="lg"
-              isDisabled={!importParse.ok || importPreview?.validCount === 0}
-              onClick={async () => {
-                const res = await run(() => api.bulkImportProducts(validImportRows), "Products imported");
-                if (res?.ok) {
-                  setImportResult(res.value);
-                  setNotice(`Imported ${res.value.imported} Valid Items, ${(importPreview?.errorCount ?? 0) + res.value.errors.length} row errors`);
-                  await refresh();
-                }
-              }} />
+            {isCatalogJson ? (
+              <Button label="Import Catalog JSON" variant="primary" size="lg"
+                onClick={async () => {
+                  try {
+                    const rows = JSON.parse(importText) as RawCatalogImportRow[];
+                    const res = await api.catalogImportProducts(rows);
+                    if (!res.ok) { setError(res.error.message); return; }
+                    setImportResult(res.value);
+                    if (res.value.errors.length > 0) {
+                      setError(res.value.errors.map((e) => `Row ${e.index + 1}: ${e.error}`).join("; "));
+                    } else {
+                      setError("");
+                      setNotice(`Imported ${res.value.imported} catalog items (0 batches)`);
+                      await refresh();
+                    }
+                  } catch {
+                    setError("Invalid JSON array");
+                  }
+                }} />
+            ) : (
+              <Button label={`Import ${validImportRows.length} Valid Items`} variant="primary" size="lg"
+                isDisabled={!importParse.ok || importPreview?.validCount === 0}
+                onClick={async () => {
+                  const res = await run(() => api.bulkImportProducts(validImportRows), "Products imported");
+                  if (res?.ok) {
+                    setImportResult(res.value);
+                    setNotice(`Imported ${res.value.imported} Valid Items, ${(importPreview?.errorCount ?? 0) + res.value.errors.length} row errors`);
+                    await refresh();
+                  }
+                }} />
+            )}
             <Button label="Cancel" variant="ghost" size="lg" onClick={() => setImportOpen(false)} />
           </HStack>
         </VStack>
@@ -1989,8 +2174,9 @@ function DiscountImpactCard({ summary }: { summary: InsightsReport | null }) {
   );
 }
 
-function HistoryScreen({ api, products, customers, storeSettings }: {
+function HistoryScreen({ api, products, customers, storeSettings, hideHeading }: {
   api: PosApi; products: Product[]; customers: Customer[]; storeSettings?: StoreSettings | null;
+  hideHeading?: boolean;
 }) {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [query, setQuery] = useState("");
@@ -2023,7 +2209,7 @@ function HistoryScreen({ api, products, customers, storeSettings }: {
   });
   return (
     <VStack gap={4}>
-      <Heading level={1}>History</Heading>
+      {!hideHeading && <Heading level={1}>History</Heading>}
       <Feedback message={error} isError />
       <Feedback message={notice} />
       <TextInput label="Search history" placeholder="Invoice number or customer" value={query} onChange={setQuery} />
@@ -2109,7 +2295,12 @@ function DashboardScreen({ api, license, onOpenAccount, onOpenSuppliers }: {
   );
 }
 
-function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
+function SuppliersScreen({ api, shopName, selectedSupplierId, onSelectSupplier }: {
+  api: PosApi;
+  shopName: string;
+  selectedSupplierId?: string | null;
+  onSelectSupplier?: (sid: string | null) => void;
+}) {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
@@ -2128,7 +2319,18 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
   const [poCost, setPoCost] = useState("");
   const [poCreditDays, setPoCreditDays] = useState("");
   const [poGstBps, setPoGstBps] = useState<0 | 500 | 1200 | 1800 | 2800>(0);
+  const [poCaseQty, setPoCaseQty] = useState("");
+  const [poPackSize, setPoPackSize] = useState("1");
+  const [poDiscountPct, setPoDiscountPct] = useState("0");
+  const [poFreeQty, setPoFreeQty] = useState("0");
   const [poError, setPoError] = useState("");
+  const [returnOpen, setReturnOpen] = useState(false);
+  const [returnPoId, setReturnPoId] = useState<string>("");
+  const [returnProductId, setReturnProductId] = useState<string>("");
+  const [returnBatches, setReturnBatches] = useState<ProductBatch[]>([]);
+  const [returnBatchId, setReturnBatchId] = useState<string>("");
+  const [returnQty, setReturnQty] = useState("1");
+  const [returnError, setReturnError] = useState("");
   const [paySupplier, setPaySupplier] = useState<Supplier | null>(null);
   const [payAmount, setPayAmount] = useState("");
   const [payNote, setPayNote] = useState("");
@@ -2179,38 +2381,113 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
 
   const openNewPo = () => {
     setPoError("");
-    const firstSup = suppliers[0];
+    const firstSup = selectedSupplierId ? suppliers.find((s) => s.id === selectedSupplierId) : suppliers[0];
     setPoSupplierId(firstSup?.id ?? "");
     setPoProductId(products[0]?.id ?? "");
     setPoQty("1");
     setPoCost("");
-    setPoCreditDays(firstSup ? String(firstSup.creditDays) : "");
+    setPoCreditDays(firstSup ? String(firstSup.creditDays) : "0");
     setPoGstBps(0);
+    setPoCaseQty("");
+    setPoPackSize("1");
+    setPoDiscountPct("0");
+    setPoFreeQty("0");
     setShowNewPo(true);
   };
 
   const createPo = async () => {
     setPoError("");
-    if (!poSupplierId) { setPoError("Select a supplier"); return; }
+    const isCash = poSupplierId === "" || poSupplierId === "__CASH__";
     if (!poProductId) { setPoError("Select a product"); return; }
-    const qty = Number(poQty.trim());
-    if (!Number.isFinite(qty) || qty <= 0) { setPoError("Quantity must be greater than 0"); return; }
+    const qty = Number(poQty.trim() || "0");
     const costParsed = parseRupeesInput(poCost);
     if (!costParsed.ok) { setPoError("Unit cost must be greater than 0"); return; }
     let creditDays: number | undefined;
-    if (poCreditDays.trim() !== "") {
+    if (isCash) {
+      creditDays = 0;
+    } else if (poCreditDays.trim() !== "") {
       const cd = Number(poCreditDays.trim());
       if (!Number.isInteger(cd) || cd < 0 || cd > 365) { setPoError("credit_days must be between 0 and 365"); return; }
       creditDays = cd;
     }
+    const caseQtyVal = poCaseQty.trim() === "" ? null : Number(poCaseQty.trim());
+    const packSizeVal = Number(poPackSize.trim() || "1");
+    const discountBpsVal = Math.round(Number(poDiscountPct.trim() || "0") * 100);
+    const freeQtyVal = Number(poFreeQty.trim() || "0");
+    const hasB2b = caseQtyVal !== null || packSizeVal !== 1 || discountBpsVal !== 0 || freeQtyVal !== 0;
+    if (hasB2b) {
+      const lineCheck = computePoLine({
+        caseQty: caseQtyVal,
+        packSize: packSizeVal,
+        qty,
+        freeQty: freeQtyVal,
+        costPaise: costParsed.paise,
+        discountBps: discountBpsVal,
+        gstRateBps: poGstBps,
+      });
+      if (!lineCheck.ok) { setPoError(lineCheck.message); return; }
+    } else if (!Number.isFinite(qty) || qty <= 0) {
+      setPoError("Quantity must be greater than 0");
+      return;
+    }
     const res = await api.createPurchaseOrder({
-      supplierId: poSupplierId,
+      supplierId: isCash ? null : poSupplierId,
       creditDays,
-      items: [{ productId: poProductId, qty, costPricePaise: costParsed.paise, gstRateBps: poGstBps }],
+      items: [{
+        productId: poProductId,
+        qty,
+        costPricePaise: costParsed.paise,
+        gstRateBps: poGstBps,
+        ...(hasB2b ? { caseQty: caseQtyVal, packSize: packSizeVal, discountBps: discountBpsVal, freeQty: freeQtyVal } : {}),
+      }],
     });
     if (!res.ok) { setPoError(res.error.message); return; }
     setShowNewPo(false);
-    setNotice("Purchase order created");
+    setNotice(isCash ? "Cash PO created (0 supplier due)" : "Purchase order created");
+    await load();
+  };
+
+  const openReturnForPo = async (po: PurchaseOrder) => {
+    setReturnError("");
+    setReturnPoId(po.id);
+    const firstProd = products[0];
+    setReturnProductId(firstProd?.id ?? "");
+    setReturnQty("1");
+    if (firstProd) {
+      const bRes = await api.listProductBatches(firstProd.id);
+      const rows = bRes.ok ? bRes.value : [];
+      setReturnBatches(rows);
+      setReturnBatchId(rows[0]?.id ?? "");
+    } else {
+      setReturnBatches([]);
+      setReturnBatchId("");
+    }
+    setReturnOpen(true);
+  };
+
+  const submitReturn = async () => {
+    setReturnError("");
+    if (!selectedSupplierId) return;
+    const qty = Number(returnQty.trim());
+    if (!Number.isFinite(qty) || qty <= 0) { setReturnError("Return qty must be > 0"); return; }
+    const batch = returnBatches.find((b) => b.id === returnBatchId);
+    if (!batch) { setReturnError("Select a batch"); return; }
+    const retVal = computeDebitNoteReturnPaise(qty, batch.costPricePaise);
+    if (!retVal.ok) { setReturnError(retVal.message); return; }
+    const res = await api.createDebitNote({
+      supplierId: selectedSupplierId,
+      purchaseOrderId: returnPoId || null,
+      items: [{
+        productId: batch.productId,
+        batchId: batch.id,
+        qty,
+        costPricePaise: batch.costPricePaise,
+        gstRateBps: 0,
+      }],
+    });
+    if (!res.ok) { setReturnError(res.error.message); return; }
+    setReturnOpen(false);
+    setNotice(`Debit note created (${fmt(res.value.totalPaise)})`);
     await load();
   };
 
@@ -2258,16 +2535,28 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
     setNotice("Voucher shared");
   };
 
-  const supplierOfPo = (po: PurchaseOrder) => suppliers.find((s) => s.id === po.supplierId)?.name ?? po.supplierId;
+  const supplierOfPo = (po: PurchaseOrder) => (po.supplierId ? (suppliers.find((s) => s.id === po.supplierId)?.name ?? po.supplierId) : "Cash (no supplier)");
   const shortPoLabel = (id: string) => (id.length > 16 ? `PO ${id.replace(/^po-/, "").slice(0, 8)}` : `PO ${id}`);
+  const activeSupplier = selectedSupplierId ? (suppliers.find((s) => s.id === selectedSupplierId) ?? null) : null;
+  const visiblePos = activeSupplier ? purchaseOrders.filter((po) => po.supplierId === activeSupplier.id) : purchaseOrders;
 
   return (
     <VStack gap={4}>
       <HStack gap={2} justify="between" vAlign="center" wrap="wrap">
-        <Heading level={1}>Suppliers</Heading>
+        <HStack gap={2} vAlign="center">
+          {activeSupplier && onSelectSupplier && (
+            <Button label="Back to suppliers" size="lg" variant="ghost" onClick={() => onSelectSupplier(null)}>← Back</Button>
+          )}
+          <Heading level={1}>{activeSupplier ? activeSupplier.name : "Suppliers"}</Heading>
+        </HStack>
         <HStack gap={2} wrap="wrap">
-          <Button label="New purchase order" size="lg" variant="secondary" isDisabled={suppliers.length === 0 || products.length === 0} onClick={openNewPo}>+ New PO</Button>
-          <Button label="Add supplier" size="lg" variant="primary" onClick={() => { setShowAdd((s) => !s); setAddError(""); }}>+ Add</Button>
+          <Button label="New purchase order" size="lg" variant="secondary" isDisabled={products.length === 0} onClick={openNewPo}>+ New PO</Button>
+          {!activeSupplier && (
+            <Button label="Add supplier" size="lg" variant="primary" onClick={() => { setShowAdd((s) => !s); setAddError(""); }}>+ Add</Button>
+          )}
+          {activeSupplier && (
+            <Button label={`Record supplier payment for ${activeSupplier.name}`} size="lg" variant="primary" onClick={() => openPayment(activeSupplier)}>Record payment</Button>
+          )}
         </HStack>
       </HStack>
       <Feedback message={error} isError />
@@ -2305,6 +2594,7 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
                 }}
                 style={{ minBlockSize: "2.8rem", paddingInline: "var(--spacing-3)", borderRadius: "var(--radius-element)", border: "thin solid var(--color-border)", background: "var(--color-background-card)", color: "var(--color-text-primary)" }}
               >
+                <option value="__CASH__">Cash / No supplier (0 due)</option>
                 {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </label>
@@ -2321,7 +2611,15 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
             </label>
             <TextInput label="Quantity" inputMode="decimal" value={poQty} onChange={setPoQty} />
             <TextInput label="Unit cost (₹)" inputMode="decimal" value={poCost} onChange={setPoCost} placeholder="100.00" />
-            <TextInput label="PO Credit days" inputMode="numeric" value={poCreditDays} onChange={setPoCreditDays} placeholder="0" />
+            <HStack gap={2} wrap="wrap">
+              <TextInput label="Case qty (optional)" inputMode="decimal" value={poCaseQty} onChange={setPoCaseQty} placeholder="0" />
+              <TextInput label="Pack size" inputMode="decimal" value={poPackSize} onChange={setPoPackSize} placeholder="1" />
+              <TextInput label="Discount %" inputMode="decimal" value={poDiscountPct} onChange={setPoDiscountPct} placeholder="0" />
+              <TextInput label="Free qty" inputMode="decimal" value={poFreeQty} onChange={setPoFreeQty} placeholder="0" />
+            </HStack>
+            {poSupplierId !== "__CASH__" && poSupplierId !== "" && (
+              <TextInput label="PO Credit days" inputMode="numeric" value={poCreditDays} onChange={setPoCreditDays} placeholder="0" />
+            )}
             <label style={{ display: "grid", gap: "var(--spacing-1)" }}>
               <Text type="label">GST rate</Text>
               <select
@@ -2362,26 +2660,93 @@ function SuppliersScreen({ api, shopName }: { api: PosApi; shopName: string }) {
           </VStack>
         </Section>
       )}
-      <List hasDividers>
-        {suppliers.map((s) => (
-          <ListItem key={s.id} label={s.name}
-            description={`Due ${fmt(s.creditBalancePaise)} • Credit ${s.creditDays} days`}
-            endContent={<Button label={`Record supplier payment for ${s.name}`} size="lg" onClick={() => openPayment(s)}>Record payment</Button>} />
-        ))}
-      </List>
-      {suppliers.length === 0 && <Text type="body" color="secondary">No suppliers yet.</Text>}
-      <Section>
-        <VStack gap={2}>
-          <Heading level={2}>Purchase orders</Heading>
+      {!activeSupplier && (
+        <>
           <List hasDividers>
-            {purchaseOrders.map((po) => (
-              <ListItem key={po.id} label={shortPoLabel(po.id)}
-                description={`${supplierOfPo(po)} • ${po.dueDate ? `Due ${po.dueDate}` : "No due date"} • Open ${fmt(po.openBalancePaise)} • Credit ${po.creditDays ?? "—"} days • Total ${fmt(po.totalPaise)}`} />
+            {suppliers.map((s) => (
+              <ListItem key={s.id} label={s.name}
+                onClick={onSelectSupplier ? () => onSelectSupplier(s.id) : undefined}
+                description={`Due ${fmt(s.creditBalancePaise)} • Credit ${s.creditDays} days`}
+                endContent={
+                  <HStack gap={1}>
+                    {onSelectSupplier && (
+                      <Button label={`Manage ${s.name}`} size="lg" variant="secondary" onClick={(e) => { e.stopPropagation(); onSelectSupplier(s.id); }}>Manage</Button>
+                    )}
+                    <Button label={`Record supplier payment for ${s.name}`} size="lg" onClick={(e) => { e.stopPropagation(); openPayment(s); }}>Record payment</Button>
+                  </HStack>
+                } />
             ))}
           </List>
-          {purchaseOrders.length === 0 && <Text type="body" color="secondary">No purchase orders yet.</Text>}
+          {suppliers.length === 0 && <Text type="body" color="secondary">No suppliers yet.</Text>}
+        </>
+      )}
+      {activeSupplier && (
+        <Section>
+          <VStack gap={2}>
+            <Text type="body" hasTabularNumbers display="block">{`Due ${fmt(activeSupplier.creditBalancePaise)} • Credit ${activeSupplier.creditDays} days • GSTIN ${activeSupplier.gstin ?? "—"}`}</Text>
+            <Heading level={3}>Catalog</Heading>
+            <Text type="supporting" color="secondary">{`${products.length} products available for PO & returns`}</Text>
+          </VStack>
+        </Section>
+      )}
+      <Section>
+        <VStack gap={2}>
+          <Heading level={2}>{activeSupplier ? `${activeSupplier.name} Purchase orders` : "Purchase orders"}</Heading>
+          <List hasDividers>
+            {visiblePos.map((po) => (
+              <ListItem key={po.id} label={shortPoLabel(po.id)}
+                description={`${supplierOfPo(po)} • ${po.dueDate ? `Due ${po.dueDate}` : "Cash / No due"} • Open ${fmt(po.openBalancePaise)} • Total ${fmt(po.totalPaise)}`}
+                endContent={activeSupplier && po.supplierId ? (
+                  <Button label={`Return product for ${shortPoLabel(po.id)}`} size="md" variant="secondary" onClick={() => void openReturnForPo(po)}>Return / Debit Note</Button>
+                ) : undefined} />
+            ))}
+          </List>
+          {visiblePos.length === 0 && <Text type="body" color="secondary">No purchase orders yet.</Text>}
         </VStack>
       </Section>
+      <BottomSheet isOpen={returnOpen} onOpenChange={setReturnOpen} label="Return product / Debit Note" padding={4} height="tall">
+        <VStack gap={3}>
+          <HStack gap={2} justify="between" vAlign="center">
+            <Heading level={2}>Return product / Debit Note</Heading>
+            <Button label="Close return sheet" size="lg" variant="ghost" isIconOnly icon={<SvgIcon name="close" />} onClick={() => setReturnOpen(false)} />
+          </HStack>
+          <label style={{ display: "grid", gap: "var(--spacing-1)" }}>
+            <Text type="label">Product</Text>
+            <select
+              aria-label="Return Product"
+              value={returnProductId}
+              onChange={async (e) => {
+                const pid = e.target.value;
+                setReturnProductId(pid);
+                const bRes = await api.listProductBatches(pid);
+                const rows = bRes.ok ? bRes.value : [];
+                setReturnBatches(rows);
+                setReturnBatchId(rows[0]?.id ?? "");
+              }}
+              style={{ minBlockSize: "2.8rem", paddingInline: "var(--spacing-3)", borderRadius: "var(--radius-element)", border: "thin solid var(--color-border)", background: "var(--color-background-card)", color: "var(--color-text-primary)" }}
+            >
+              {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+          <label style={{ display: "grid", gap: "var(--spacing-1)" }}>
+            <Text type="label">Batch</Text>
+            <select
+              aria-label="Return Batch"
+              value={returnBatchId}
+              onChange={(e) => setReturnBatchId(e.target.value)}
+              style={{ minBlockSize: "2.8rem", paddingInline: "var(--spacing-3)", borderRadius: "var(--radius-element)", border: "thin solid var(--color-border)", background: "var(--color-background-card)", color: "var(--color-text-primary)" }}
+            >
+              {returnBatches.map((b) => <option key={b.id} value={b.id}>{`${b.batchCode} (rem ${b.qtyRemaining}, cost ${fmt(b.costPricePaise)})`}</option>)}
+            </select>
+          </label>
+          <TextInput label="Return quantity" inputMode="decimal" value={returnQty} onChange={setReturnQty} />
+          <Feedback message={returnError} isError />
+          <HStack gap={2}>
+            <Button label="Submit Debit Note" variant="primary" size="lg" onClick={() => void submitReturn()} />
+            <Button label="Cancel return" variant="ghost" size="lg" onClick={() => setReturnOpen(false)}>Cancel</Button>
+          </HStack>
+        </VStack>
+      </BottomSheet>
       <BottomSheet isOpen={paySupplier !== null} onOpenChange={(o) => { if (!o) setPaySupplier(null); }} label="Record supplier payment" padding={4} height="tall">
         <VStack gap={3}>
           <Heading level={2}>{`Record payment — ${paySupplier?.name ?? ""}`}</Heading>

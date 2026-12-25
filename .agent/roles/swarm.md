@@ -15,6 +15,15 @@ This document records how Hal-Khata uses `/swarm` to coordinate CLI agents, exte
 - **Why this 2-worker split saves tokens:** Heavy write tokens are offloaded to Claude / Google AI Studio (via `bruse`) and CLI agents (via `cally`), while Gemini Helium tokens are spent mainly on **reading and refactoring**, which is cheaper and much more cache-efficient.
 - **User (human in the loop):** Primarily talks to `coordinator`, may talk directly to `bruse` during prompt relay, pastes prompts into Claude / Google AI Studio / Google AI Mode, and pastes responses back to save browser/DOM token cost.
 
+## Updated Practical Model Routing (Dec 2026)
+
+| Task Type | Runner |
+| --- | --- |
+| **Pure-functional 2–3 file chunks** | `bruse` (prompt relay to Claude / Google AI Studio → refactor to fit) |
+| **Light tasks / Stage-0 scout** | OpenCode `nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b` |
+| **Goldfish & Audit reviews** | `pi --provider openai-codex --model gpt-6-luna --tools read` |
+| **Core / multi-file implementation & post-audit fixes** | `cally` directly (no dependency on unavailable OpenCode coding CLIs) |
+
 ## CLI Task Routing (from `AGENTS.md` & `.agent/roles/google-ai-search.md`)
 
 `cally` routes CLI tasks according to the Hal-Khata pipeline:

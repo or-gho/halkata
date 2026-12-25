@@ -13,6 +13,7 @@ use base64::Engine as _;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
 pub mod b11_pure;
+pub mod b13_pure;
 pub mod escpos;
 pub mod printer;
 
@@ -20,7 +21,7 @@ pub const MAX_HELD_BILLS: i64 = 3;
 pub const MAX_CART_ITEMS: i64 = 200;
 pub const MAX_PRODUCTS: i64 = 10000;
 pub const MAX_CUSTOMERS: i64 = 10000;
-pub const MAX_MIGRATION_VERSION: i64 = 11;
+pub const MAX_MIGRATION_VERSION: i64 = 12;
 pub const LICENSE_GRACE_DAYS: i64 = 14;
 pub const MAX_LICENSE_KEY_LEN: usize = 1024;
 /// Compiled-in Ed25519 public key for offline license verification (b-10 D3).
@@ -169,7 +170,8 @@ pub struct SupplierDuesEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct NewPurchaseOrder {
-    pub supplier_id: String,
+    #[serde(default)]
+    pub supplier_id: Option<String>,
     pub idempotency_key: Option<String>,
     #[serde(default)]
     pub credit_days: Option<i64>,
@@ -184,13 +186,21 @@ pub struct NewPurchaseOrderItem {
     pub qty: f64,
     pub cost_price_paise: i64,
     pub gst_rate_bps: i64,
+    #[serde(default)]
+    pub case_qty: Option<f64>,
+    #[serde(default)]
+    pub pack_size: Option<f64>,
+    #[serde(default)]
+    pub discount_bps: Option<i64>,
+    #[serde(default)]
+    pub free_qty: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct PurchaseOrder {
     pub id: String,
-    pub supplier_id: String,
+    pub supplier_id: Option<String>,
     pub subtotal_paise: i64,
     pub gst_paise: i64,
     pub total_paise: i64,
@@ -551,6 +561,10 @@ pub struct Invoice {
     pub payment_mode: PaymentMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub customer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invoice_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buyer_gstin: Option<String>,
     pub created_at: String,
 }
 
@@ -566,6 +580,10 @@ pub struct CheckoutInput {
     pub round_off_mode: Option<String>, // "customer" | "shop" | "off"
     #[serde(default)]
     pub customer_id: Option<String>,
+    #[serde(default)]
+    pub invoice_type: Option<String>, // "B2C" | "B2B"
+    #[serde(default)]
+    pub buyer_gstin: Option<String>,
 }
 
 fn default_invoice_no() -> String {
@@ -742,10 +760,27 @@ pub struct ProductBatch {
     pub product_id: String,
     pub batch_code: String,
     pub cost_price_paise: i64,
+    pub mrp_paise: Option<i64>,
+    pub selling_price_paise: Option<i64>,
+    pub purchase_order_id: Option<String>,
     pub qty_received: f64,
     pub qty_remaining: f64,
     pub expiry_date: Option<String>,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct UpdateProductBatchInput {
+    pub batch_id: String,
+    #[serde(default)]
+    pub cost_price_paise: Option<i64>,
+    #[serde(default)]
+    pub mrp_paise: Option<Option<i64>>,
+    #[serde(default)]
+    pub selling_price_paise: Option<Option<i64>>,
+    #[serde(default)]
+    pub expiry_date: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2866,6 +2901,26 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
         Ok(m) => m,
         Err(e) => return from_err(e),
     };
+    let invoice_type = match input.invoice_type.as_deref() {
+        None | Some("") | Some("B2C") => "B2C".to_string(),
+        Some("B2B") => "B2B".to_string(),
+        Some(_) => {
+            return PosResult::err(
+                PosApiErrorCode::InvalidAmount,
+                "invoice_type must be B2C or B2B",
+            );
+        }
+    };
+    let buyer_gstin = if invoice_type == "B2B" {
+        match b13_pure::validate_gstin_optional(input.buyer_gstin.as_deref()) {
+            Ok(g) => g,
+            Err(e) => {
+                return PosResult::err(PosApiErrorCode::InvalidAmount, format!("{e:?}"));
+            }
+        }
+    } else {
+        None
+    };
     let mut tx = match state.pool_snapshot().await.begin_with("BEGIN IMMEDIATE").await {
         Ok(t) => t,
         Err(e) => return tx_err(e),
@@ -2914,8 +2969,25 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
             );
         };
     }
+    // b-13 D1: fill customers.gstin only when currently NULL on B2B checkout.
+    if invoice_type == "B2B" {
+        if let (Some(cid), Some(gstin)) = (&input.customer_id, &buyer_gstin) {
+            if let Err(e) = sqlx::query(
+                "UPDATE customers SET gstin = ? WHERE id = ? AND gstin IS NULL",
+            )
+            .bind(gstin)
+            .bind(cid)
+            .execute(&mut *tx)
+            .await
+            {
+                let _ = tx.rollback().await;
+                return tx_err(e);
+            }
+        }
+    }
     let mut subtotal_paise: i64 = 0;
     let mut gst_paise: i64 = 0;
+    let mut b2b_inputs: Vec<b13_pure::B2bLineInput> = Vec::with_capacity(lines.len());
     for line in &lines {
         let bps = line.gst_rate_bps.unwrap_or(0);
         if !GST_RATES_BPS.contains(&bps) {
@@ -2943,11 +3015,14 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
             return PosResult::err(PosApiErrorCode::InvalidAmount, "gst paise overflow");
         };
         gst_paise = new_gst;
+        b2b_inputs.push(b13_pure::B2bLineInput {
+            subtotal_paise: gross,
+            gst_rate_bps: bps,
+        });
     }
-    let cgst_paise = gst_paise.div_euclid(2);
-    let sgst_paise = gst_paise - cgst_paise;
-    // Paired airlock (b-03.1 B5): discount must not exceed the tax-inclusive
-    // subtotal, and the final total must never go negative.
+    let mut cgst_paise = gst_paise.div_euclid(2);
+    let mut sgst_paise = gst_paise - cgst_paise;
+    // Paired airlock (b-03.1 B5): discount must not exceed the subtotal.
     if discount_paise > subtotal_paise {
         let _ = tx.rollback().await;
         return PosResult::err(
@@ -2973,37 +3048,72 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
             Err(e) => { let _ = tx.rollback().await; return tx_err(e); }
         }
     };
-    let net_before_round_paise = subtotal_paise - discount_paise;
-    let rem = net_before_round_paise.rem_euclid(100);
-    let round_off_paise = match resolved_round_off_mode.as_str() {
-        "customer" => if rem == 0 { 0 } else { -rem },
-        "shop" => if rem == 0 { 0 } else { 100 - rem },
-        "off" => round_off_paise,
-        _ => {
-            let _ = tx.rollback().await;
-            return PosResult::err(PosApiErrorCode::InvalidAmount, "round_off_mode must be one of customer, shop, off");
+    let (round_off_paise, total_paise) = if invoice_type == "B2B" {
+        let b2b = match b13_pure::compute_b2b_exclusive_totals(
+            &b2b_inputs,
+            discount_paise,
+            resolved_round_off_mode != "off",
+        ) {
+            Ok(t) => t,
+            Err(e) => {
+                let _ = tx.rollback().await;
+                return PosResult::err(PosApiErrorCode::InvalidAmount, format!("{e:?}"));
+            }
+        };
+        gst_paise = b2b.gst_paise;
+        cgst_paise = b2b.cgst_paise;
+        sgst_paise = b2b.sgst_paise;
+        let ro = match resolved_round_off_mode.as_str() {
+            "customer" => {
+                let pre = b2b.taxable_paise + b2b.gst_paise;
+                let r = pre.rem_euclid(100);
+                if r == 0 { 0 } else { -r }
+            }
+            "shop" => {
+                let pre = b2b.taxable_paise + b2b.gst_paise;
+                let r = pre.rem_euclid(100);
+                if r == 0 { 0 } else { 100 - r }
+            }
+            _ => round_off_paise,
+        };
+        let tot = b2b.taxable_paise.checked_add(b2b.gst_paise).and_then(|v| v.checked_add(ro));
+        match tot {
+            Some(v) if v >= 0 => (ro, v),
+            _ => {
+                let _ = tx.rollback().await;
+                return PosResult::err(PosApiErrorCode::InvalidAmount, "Invalid B2B total");
+            }
         }
-    };
-    // Formula: total = subtotal - discount + roundOff, where subtotal is
-    // tax-inclusive (gst_paise is extracted from it, never added on top).
-    // Checked arithmetic first: overflow (None) or a negative total both
-    // roll back as invalid_amount — never an unchecked subtraction/addition.
-    let total_paise = match subtotal_paise
-        .checked_sub(discount_paise)
-        .and_then(|v| v.checked_add(round_off_paise))
-    {
-        Some(v) if v >= 0 => v,
-        Some(_) => {
-            let _ = tx.rollback().await;
-            return PosResult::err(
-                PosApiErrorCode::InvalidAmount,
-                "roundOffPaise makes total negative",
-            );
-        }
-        None => {
-            let _ = tx.rollback().await;
-            return PosResult::err(PosApiErrorCode::InvalidAmount, "total paise overflow");
-        }
+    } else {
+        let net_before_round_paise = subtotal_paise - discount_paise;
+        let rem = net_before_round_paise.rem_euclid(100);
+        let ro = match resolved_round_off_mode.as_str() {
+            "customer" => if rem == 0 { 0 } else { -rem },
+            "shop" => if rem == 0 { 0 } else { 100 - rem },
+            "off" => round_off_paise,
+            _ => {
+                let _ = tx.rollback().await;
+                return PosResult::err(PosApiErrorCode::InvalidAmount, "round_off_mode must be one of customer, shop, off");
+            }
+        };
+        let tot = match subtotal_paise
+            .checked_sub(discount_paise)
+            .and_then(|v| v.checked_add(ro))
+        {
+            Some(v) if v >= 0 => v,
+            Some(_) => {
+                let _ = tx.rollback().await;
+                return PosResult::err(
+                    PosApiErrorCode::InvalidAmount,
+                    "roundOffPaise makes total negative",
+                );
+            }
+            None => {
+                let _ = tx.rollback().await;
+                return PosResult::err(PosApiErrorCode::InvalidAmount, "total paise overflow");
+            }
+        };
+        (ro, tot)
     };
     assert!(cgst_paise + sgst_paise == gst_paise, "cgst+sgst invariant");
     assert!(total_paise >= 0, "totalPaise >= 0 invariant");
@@ -3045,10 +3155,10 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
         );
     }
     let invoice_no = format_invoice_no(&invoice_prefix, &fy_key, last_seq);
-    let r = sqlx::query("INSERT INTO invoices (id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, created_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    let r = sqlx::query("INSERT INTO invoices (id, invoice_no, subtotal_paise, gst_paise, cgst_paise, sgst_paise, total_paise, round_off_paise, discount_paise, payment_mode, customer_id, invoice_type, buyer_gstin, created_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(&invoice_id).bind(&invoice_no).bind(subtotal_paise).bind(gst_paise).bind(cgst_paise).bind(sgst_paise)
         .bind(total_paise).bind(round_off_paise).bind(discount_paise).bind(payment_mode.as_str())
-        .bind(&input.customer_id).bind(&created_at).bind(DEVICE_ID).execute(&mut *tx).await;
+        .bind(&input.customer_id).bind(&invoice_type).bind(&buyer_gstin).bind(&created_at).bind(DEVICE_ID).execute(&mut *tx).await;
     if let Err(e) = r {
         let _ = tx.rollback().await;
         return tx_err(e);
@@ -3060,6 +3170,8 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
         id: String,
         qty_remaining: f64,
         cost_price_paise: i64,
+        selling_price_paise: Option<i64>,
+        mrp_paise: Option<i64>,
     }
     let mut invoice_items: Vec<InvoiceItem> = Vec::new();
     for line in &lines {
@@ -3067,7 +3179,7 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
         let mut remaining = line.qty;
         if let Some(locked_id) = &line.batch_id {
             let batch = match sqlx::query_as::<_, BatchDeductRow>(
-                "SELECT id, qty_remaining, cost_price_paise FROM product_batches WHERE id = ? AND product_id = ?",
+                "SELECT id, qty_remaining, cost_price_paise, selling_price_paise, mrp_paise FROM product_batches WHERE id = ? AND product_id = ?",
             )
             .bind(locked_id)
             .bind(&line.product_id)
@@ -3093,10 +3205,16 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
                         let _ = tx.rollback().await;
                         return tx_err(e);
                     }
+                    let (resolved_price, _) = b13_pure::resolve_batch_pricing(
+                        b.selling_price_paise,
+                        b.mrp_paise,
+                        line.unit_price_paise,
+                        line.unit_price_paise,
+                    );
                     segments.push(InvoiceItem {
                         product_id: line.product_id.clone(),
                         qty: remaining,
-                        unit_price_paise: line.unit_price_paise,
+                        unit_price_paise: resolved_price,
                         batch_id: Some(b.id.clone()),
                         cost_price_paise: Some(b.cost_price_paise),
                     });
@@ -3112,7 +3230,7 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
             }
         } else {
             let batches = match sqlx::query_as::<_, BatchDeductRow>(
-                "SELECT id, qty_remaining, cost_price_paise FROM product_batches \
+                "SELECT id, qty_remaining, cost_price_paise, selling_price_paise, mrp_paise FROM product_batches \
                  WHERE product_id = ? AND qty_remaining > 0 \
                  ORDER BY CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END, expiry_date ASC, created_at ASC, rowid ASC",
             )
@@ -3145,10 +3263,16 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
                     let _ = tx.rollback().await;
                     return tx_err(e);
                 }
+                let (resolved_price, _) = b13_pure::resolve_batch_pricing(
+                    b.selling_price_paise,
+                    b.mrp_paise,
+                    line.unit_price_paise,
+                    line.unit_price_paise,
+                );
                 segments.push(InvoiceItem {
                     product_id: line.product_id.clone(),
                     qty: take,
-                    unit_price_paise: line.unit_price_paise,
+                    unit_price_paise: resolved_price,
                     batch_id: Some(b.id.clone()),
                     cost_price_paise: Some(b.cost_price_paise),
                 });
@@ -3264,6 +3388,8 @@ async fn checkout_core(state: &DbState, input: CheckoutInput) -> PosResult<Invoi
         discount_paise,
         payment_mode,
         customer_id: input.customer_id.clone(),
+        invoice_type: Some(invoice_type),
+        buyer_gstin,
         created_at,
     })
 }
@@ -3866,13 +3992,16 @@ async fn list_product_batches_core(
         product_id: String,
         batch_code: String,
         cost_price_paise: i64,
+        mrp_paise: Option<i64>,
+        selling_price_paise: Option<i64>,
+        purchase_order_id: Option<String>,
         qty_received: f64,
         qty_remaining: f64,
         expiry_date: Option<String>,
         created_at: String,
     }
     match sqlx::query_as::<_, ProductBatchRow>(
-        "SELECT id, product_id, batch_code, cost_price_paise, qty_received, qty_remaining, expiry_date, created_at FROM product_batches WHERE product_id = ? ORDER BY created_at, batch_code",
+        "SELECT id, product_id, batch_code, cost_price_paise, mrp_paise, selling_price_paise, purchase_order_id, qty_received, qty_remaining, expiry_date, created_at FROM product_batches WHERE product_id = ? ORDER BY created_at, batch_code",
     )
     .bind(product_id)
     .fetch_all(&state.pool_snapshot().await)
@@ -3885,6 +4014,9 @@ async fn list_product_batches_core(
                     product_id: r.product_id,
                     batch_code: r.batch_code,
                     cost_price_paise: r.cost_price_paise,
+                    mrp_paise: r.mrp_paise,
+                    selling_price_paise: r.selling_price_paise,
+                    purchase_order_id: r.purchase_order_id,
                     qty_received: r.qty_received,
                     qty_remaining: r.qty_remaining,
                     expiry_date: r.expiry_date,
@@ -3894,6 +4026,252 @@ async fn list_product_batches_core(
         ),
         Err(e) => db_err(e),
     }
+}
+
+/// b-13 D3: update per-batch pricing/cost/expiry without mutating siblings or parent product.
+async fn batch_update_core(
+    state: &DbState,
+    input: UpdateProductBatchInput,
+) -> PosResult<ProductBatch> {
+    if let Some(c) = input.cost_price_paise {
+        if c < 0 {
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "cost_price_paise must be >= 0");
+        }
+    }
+    if let Some(Some(m)) = input.mrp_paise {
+        if m < 0 {
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "mrp_paise must be >= 0");
+        }
+    }
+    if let Some(Some(s)) = input.selling_price_paise {
+        if s < 0 {
+            return PosResult::err(PosApiErrorCode::InvalidAmount, "selling_price_paise must be >= 0");
+        }
+    }
+    let pool = state.pool_snapshot().await;
+    let mut tx = match pool.begin_with("BEGIN IMMEDIATE").await {
+        Ok(t) => t,
+        Err(e) => return tx_err(e),
+    };
+    #[derive(Debug, FromRow)]
+    struct BatchRowFull {
+        id: String,
+        product_id: String,
+        batch_code: String,
+        cost_price_paise: i64,
+        mrp_paise: Option<i64>,
+        selling_price_paise: Option<i64>,
+        purchase_order_id: Option<String>,
+        qty_received: f64,
+        qty_remaining: f64,
+        expiry_date: Option<String>,
+        created_at: String,
+    }
+    let existing = match sqlx::query_as::<_, BatchRowFull>(
+        "SELECT id, product_id, batch_code, cost_price_paise, mrp_paise, selling_price_paise, purchase_order_id, qty_received, qty_remaining, expiry_date, created_at FROM product_batches WHERE id = ?",
+    )
+    .bind(&input.batch_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            let _ = tx.rollback().await;
+            return PosResult::err(PosApiErrorCode::NotFound, "Batch not found");
+        }
+        Err(e) => {
+            let _ = tx.rollback().await;
+            return tx_err(e);
+        }
+    };
+    let next_cost = input.cost_price_paise.unwrap_or(existing.cost_price_paise);
+    let next_mrp = input.mrp_paise.unwrap_or(existing.mrp_paise);
+    let next_selling = input.selling_price_paise.unwrap_or(existing.selling_price_paise);
+    let next_expiry = match input.expiry_date {
+        Some(opt) => opt.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        None => existing.expiry_date,
+    };
+    if let Err(e) = sqlx::query(
+        "UPDATE product_batches SET cost_price_paise = ?, mrp_paise = ?, selling_price_paise = ?, expiry_date = ? WHERE id = ?",
+    )
+    .bind(next_cost)
+    .bind(next_mrp)
+    .bind(next_selling)
+    .bind(&next_expiry)
+    .bind(&existing.id)
+    .execute(&mut *tx)
+    .await
+    {
+        let _ = tx.rollback().await;
+        return tx_err(e);
+    }
+    if let Err(e) = tx.commit().await {
+        return tx_err(e);
+    }
+    PosResult::ok(ProductBatch {
+        id: existing.id,
+        product_id: existing.product_id,
+        batch_code: existing.batch_code,
+        cost_price_paise: next_cost,
+        mrp_paise: next_mrp,
+        selling_price_paise: next_selling,
+        purchase_order_id: existing.purchase_order_id,
+        qty_received: existing.qty_received,
+        qty_remaining: existing.qty_remaining,
+        expiry_date: next_expiry,
+        created_at: existing.created_at,
+    })
+}
+
+/// b-13 D6: simplified atomic catalog import {name, barcode, price, mrp, gst, unit}.
+/// Defaults qty=0, cost=0, inserts ZERO product_batches rows. Rolls back all rows on any error.
+async fn catalog_import_products_core(
+    state: &DbState,
+    items: Vec<b13_pure::RawCatalogImportRow>,
+) -> PosResult<ImportResult> {
+    if items.len() > MAX_IMPORT_ROWS {
+        return PosResult::err(
+            PosApiErrorCode::MaxProducts,
+            "Maximum import rows reached (1000)",
+        );
+    }
+    let mut errors: Vec<ImportRowResult> = Vec::new();
+    let mut validated: Vec<b13_pure::ValidatedCatalogImportRow> = Vec::with_capacity(items.len());
+    let mut seen_barcodes: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    let pool = state.pool_snapshot().await;
+    let mut tx = match pool.begin_with("BEGIN IMMEDIATE").await {
+        Ok(t) => t,
+        Err(e) => return tx_err(e),
+    };
+
+    for (idx, row) in items.iter().enumerate() {
+        match b13_pure::validate_catalog_import_row(row) {
+            Ok(v) => {
+                if let Some(ref bc) = v.barcode {
+                    if !seen_barcodes.insert(bc.clone()) {
+                        errors.push(ImportRowResult {
+                            index: idx as i64,
+                            valid: false,
+                            product: None,
+                            error: Some(format!("Duplicate barcode in import: {bc}")),
+                        });
+                        continue;
+                    }
+                    let db_dup: i64 = match sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM products WHERE barcode = ?",
+                    )
+                    .bind(bc)
+                    .fetch_one(&mut *tx)
+                    .await
+                    {
+                        Ok(c) => c,
+                        Err(e) => {
+                            let _ = tx.rollback().await;
+                            return tx_err(e);
+                        }
+                    };
+                    if db_dup > 0 {
+                        errors.push(ImportRowResult {
+                            index: idx as i64,
+                            valid: false,
+                            product: None,
+                            error: Some(format!("Duplicate barcode already exists: {bc}")),
+                        });
+                        continue;
+                    }
+                }
+                validated.push(v);
+            }
+            Err(e) => {
+                errors.push(ImportRowResult {
+                    index: idx as i64,
+                    valid: false,
+                    product: None,
+                    error: Some(e.to_string()),
+                });
+            }
+        }
+    }
+
+    if !errors.is_empty() {
+        let _ = tx.rollback().await;
+        return PosResult::ok(ImportResult {
+            imported: 0,
+            errors,
+        });
+    }
+
+    let existing: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM products")
+        .fetch_one(&mut *tx)
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = tx.rollback().await;
+            return tx_err(e);
+        }
+    };
+    if existing + validated.len() as i64 > MAX_PRODUCTS {
+        let _ = tx.rollback().await;
+        return PosResult::err(PosApiErrorCode::MaxProducts, "Maximum products reached");
+    }
+
+    let now = now_iso();
+    let mut seq = (existing + 1) as u32;
+    let mut imported: i64 = 0;
+    for row in &validated {
+        let sku = loop {
+            let cand = generate_sku(&row.name, seq);
+            seq += 1;
+            let exists: i64 = match sqlx::query_scalar(
+                "SELECT COUNT(*) FROM products WHERE sku = ?",
+            )
+            .bind(&cand)
+            .fetch_one(&mut *tx)
+            .await
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.rollback().await;
+                    return tx_err(e);
+                }
+            };
+            if exists == 0 {
+                break cand;
+            }
+        };
+        let unit = parse_import_unit(&row.unit).unwrap_or(Unit::Pcs);
+        let id = new_id();
+        if let Err(e) = sqlx::query(
+            "INSERT INTO products (id, name, sku, unit, unit_price_paise, mrp_paise, gst_rate_bps, stock_qty, low_threshold, cost_paise, updated_at, device_id, barcode) VALUES (?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, 0, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&row.name)
+        .bind(&sku)
+        .bind(unit.as_str())
+        .bind(row.price_paise)
+        .bind(row.mrp_paise)
+        .bind(row.gst_rate_bps)
+        .bind(&now)
+        .bind(DEVICE_ID)
+        .bind(&row.barcode)
+        .execute(&mut *tx)
+        .await
+        {
+            let _ = tx.rollback().await;
+            return tx_err(e);
+        }
+        imported += 1;
+    }
+
+    if let Err(e) = tx.commit().await {
+        return tx_err(e);
+    }
+    PosResult::ok(ImportResult {
+        imported,
+        errors: vec![],
+    })
 }
 
 async fn resolve_scan_code_core(state: &DbState, code: &str) -> PosResult<ScanResolution> {
@@ -4067,6 +4445,8 @@ async fn print_receipt_core(state: &DbState, invoice_id: &str) -> PosResult<Prin
         discount_paise: inv_row.discount_paise,
         payment_mode: parse_payment_mode(&inv_row.payment_mode).unwrap_or(PaymentMode::Cash),
         customer_id: inv_row.customer_id,
+        invoice_type: None,
+        buyer_gstin: None,
         created_at: inv_row.created_at,
     };
     let customer_name: Option<String> = if invoice.payment_mode == PaymentMode::CreditKhata {
@@ -5050,7 +5430,7 @@ pub async fn invoice_get_core(state: &DbState, id: String) -> PosResult<Invoice>
         Err(e) => return db_err(e),
     };
     let pm = match parse_payment_mode(&row.payment_mode) { Ok(m) => m, Err(e) => return from_err(e) };
-    PosResult::ok(Invoice { id: row.id, invoice_no: row.invoice_no.unwrap_or_else(|| "INV-0001".to_string()), items, subtotal_paise: row.subtotal_paise, gst_paise: row.gst_paise, cgst_paise: row.cgst_paise, sgst_paise: row.sgst_paise, total_paise: row.total_paise, round_off_paise: row.round_off_paise, discount_paise: row.discount_paise, payment_mode: pm, customer_id: row.customer_id, created_at: row.created_at })
+    PosResult::ok(Invoice { id: row.id, invoice_no: row.invoice_no.unwrap_or_else(|| "INV-0001".to_string()), items, subtotal_paise: row.subtotal_paise, gst_paise: row.gst_paise, cgst_paise: row.cgst_paise, sgst_paise: row.sgst_paise, total_paise: row.total_paise, round_off_paise: row.round_off_paise, discount_paise: row.discount_paise, payment_mode: pm, customer_id: row.customer_id, invoice_type: None, buyer_gstin: None, created_at: row.created_at })
 }
 
 // ---------- thin #[tauri::command] wrappers ----------
@@ -5780,23 +6160,38 @@ async fn purchase_order_create_core(
         return db_err(e);
     }
 
-    let sup_credit_days: Result<Option<i64>, sqlx::Error> =
-        sqlx::query_scalar("SELECT credit_days FROM suppliers WHERE id = ?")
-            .bind(&input.supplier_id)
-            .fetch_optional(&mut *conn)
-            .await;
-    let supplier_credit_days = match sup_credit_days {
-        Ok(Some(cd)) => cd,
-        Ok(None) => {
-            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-            return PosResult::err(PosApiErrorCode::NotFound, "Supplier not found");
+    let supplier_credit_days = if let Some(ref sid) = input.supplier_id {
+        let sup_credit_days: Result<Option<i64>, sqlx::Error> =
+            sqlx::query_scalar("SELECT credit_days FROM suppliers WHERE id = ?")
+                .bind(sid)
+                .fetch_optional(&mut *conn)
+                .await;
+        match sup_credit_days {
+            Ok(Some(cd)) => cd,
+            Ok(None) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(PosApiErrorCode::NotFound, "Supplier not found");
+            }
+            Err(e) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return db_err(e);
+            }
         }
-        Err(e) => {
+    } else {
+        if input.credit_days.unwrap_or(0) > 0 {
             let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-            return db_err(e);
+            return PosResult::err(
+                PosApiErrorCode::InvalidAmount,
+                "Cash PO (no supplier) must have credit_days = 0",
+            );
         }
+        0
     };
-    let resolved_credit_days = input.credit_days.unwrap_or(supplier_credit_days);
+    let resolved_credit_days = if input.supplier_id.is_some() {
+        input.credit_days.unwrap_or(supplier_credit_days)
+    } else {
+        0
+    };
     if !(0..=b11_pure::MAX_CREDIT_DAYS).contains(&resolved_credit_days) {
         let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
         return PosResult::err(
@@ -5827,7 +6222,7 @@ async fn purchase_order_create_core(
                         "idempotency_key reused with different payload",
                     );
                 }
-                let po_row: Result<Option<(String, String, i64, i64, i64, Option<i64>, Option<String>, i64, Option<String>, String)>, sqlx::Error> =
+                let po_row: Result<Option<(String, Option<String>, i64, i64, i64, Option<i64>, Option<String>, i64, Option<String>, String)>, sqlx::Error> =
                     sqlx::query_as(
                         "SELECT p.id, p.supplier_id, p.subtotal_paise, p.gst_paise, p.total_paise, p.credit_days, p.due_date, (p.total_paise - COALESCE((SELECT SUM(a.amount_paise) FROM supplier_payment_allocations a WHERE a.po_id = p.id), 0)), p.idempotency_key, p.created_at \
                          FROM purchase_orders p WHERE p.id = ?",
@@ -5867,10 +6262,15 @@ async fn purchase_order_create_core(
         product_id: String,
         sku: String,
         batch_id: Option<String>,
-        qty: f64,
+        sellable_qty: f64,
         cost_price_paise: i64,
+        effective_unit_cost_paise: i64,
         gst_rate_bps: i64,
         line_total_paise: i64,
+        case_qty: Option<f64>,
+        pack_size: f64,
+        discount_bps: i64,
+        free_qty: f64,
     }
     let mut validated: Vec<ValidatedPoItem> = Vec::with_capacity(input.items.len());
     let mut subtotal_paise: i64 = 0;
@@ -5895,17 +6295,58 @@ async fn purchase_order_create_core(
                 return db_err(e);
             }
         };
-        if let Some(e) = validate_supplier_qty(item.qty, Unit::from_db(&unit_str)) {
-            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-            return PosResult::err(e.code, e.message);
-        }
-        let (line_sub, line_gst, line_total) =
-            match compute_supplier_line_totals(item.qty, item.cost_price_paise, item.gst_rate_bps) {
-                Ok(t) => t,
-                Err(e) => {
+        let has_b2b_fields = item.case_qty.is_some()
+            || item.pack_size.is_some()
+            || item.discount_bps.is_some()
+            || item.free_qty.is_some();
+        let pack_size = item.pack_size.unwrap_or(1.0);
+        let discount_bps = item.discount_bps.unwrap_or(0);
+        let free_qty = item.free_qty.unwrap_or(0.0);
+        let (line_sub, line_gst, line_total, sellable_qty, effective_unit_cost_paise) =
+            if has_b2b_fields {
+                let po_line = match b13_pure::compute_po_line(
+                    item.case_qty,
+                    pack_size,
+                    item.qty,
+                    free_qty,
+                    item.cost_price_paise,
+                    discount_bps,
+                    item.gst_rate_bps,
+                ) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                        return PosResult::err(PosApiErrorCode::InvalidAmount, format!("{e:?}"));
+                    }
+                };
+                if let Some(e) = validate_supplier_qty(po_line.sellable_qty, Unit::from_db(&unit_str)) {
                     let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
                     return PosResult::err(e.code, e.message);
                 }
+                (
+                    po_line.paid_subtotal_paise,
+                    po_line.gst_paise,
+                    po_line.line_total_paise,
+                    po_line.sellable_qty,
+                    po_line.effective_unit_cost_paise,
+                )
+            } else {
+                if let Some(e) = validate_supplier_qty(item.qty, Unit::from_db(&unit_str)) {
+                    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                    return PosResult::err(e.code, e.message);
+                }
+                let (s, g, t) = match compute_supplier_line_totals(
+                    item.qty,
+                    item.cost_price_paise,
+                    item.gst_rate_bps,
+                ) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                        return PosResult::err(e.code, e.message);
+                    }
+                };
+                (s, g, t, item.qty, item.cost_price_paise)
             };
         if let Some(ref bid) = item.batch_id {
             let b_exists: Result<i64, sqlx::Error> = sqlx::query_scalar(
@@ -5970,10 +6411,15 @@ async fn purchase_order_create_core(
             product_id: item.product_id.clone(),
             sku,
             batch_id: item.batch_id.clone(),
-            qty: item.qty,
+            sellable_qty,
             cost_price_paise: item.cost_price_paise,
+            effective_unit_cost_paise,
             gst_rate_bps: item.gst_rate_bps,
             line_total_paise: line_total,
+            case_qty: item.case_qty,
+            pack_size,
+            discount_bps,
+            free_qty,
         });
     }
 
@@ -5986,7 +6432,11 @@ async fn purchase_order_create_core(
     };
 
     let now = now_iso();
-    let due_date = b11_pure::compute_due_date(&now, resolved_credit_days);
+    let due_date = if input.supplier_id.is_some() {
+        Some(b11_pure::compute_due_date(&now, resolved_credit_days))
+    } else {
+        None
+    };
     let po = PurchaseOrder {
         id: new_id(),
         supplier_id: input.supplier_id.clone(),
@@ -5994,8 +6444,8 @@ async fn purchase_order_create_core(
         gst_paise,
         total_paise,
         credit_days: Some(resolved_credit_days),
-        due_date: Some(due_date.clone()),
-        open_balance_paise: total_paise,
+        due_date: due_date.clone(),
+        open_balance_paise: if input.supplier_id.is_some() { total_paise } else { 0 },
         idempotency_key: input.idempotency_key.clone(),
         created_at: now.clone(),
     };
@@ -6026,8 +6476,8 @@ async fn purchase_order_create_core(
             if let Err(e) = sqlx::query(
                 "UPDATE product_batches SET qty_remaining = qty_remaining + ?, qty_received = qty_received + ? WHERE id = ?",
             )
-            .bind(item.qty)
-            .bind(item.qty)
+            .bind(item.sellable_qty)
+            .bind(item.sellable_qty)
             .bind(&bid)
             .execute(&mut *conn)
             .await
@@ -6072,15 +6522,16 @@ async fn purchase_order_create_core(
             };
             let bid = new_id();
             if let Err(e) = sqlx::query(
-                "INSERT INTO product_batches (id, product_id, batch_code, cost_price_paise, qty_received, qty_remaining, expiry_date, created_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
+                "INSERT INTO product_batches (id, product_id, batch_code, cost_price_paise, purchase_order_id, qty_received, qty_remaining, expiry_date, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)",
             )
             .bind(&bid)
             .bind(&item.product_id)
             .bind(&batch_code)
-            .bind(item.cost_price_paise)
-            .bind(item.qty)
-            .bind(item.qty)
+            .bind(item.effective_unit_cost_paise)
+            .bind(&po.id)
+            .bind(item.sellable_qty)
+            .bind(item.sellable_qty)
             .bind(&now)
             .execute(&mut *conn)
             .await
@@ -6094,7 +6545,7 @@ async fn purchase_order_create_core(
         if let Err(e) = sqlx::query(
             "UPDATE products SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ?",
         )
-        .bind(item.qty)
+        .bind(item.sellable_qty)
         .bind(&now)
         .bind(&item.product_id)
         .execute(&mut *conn)
@@ -6105,17 +6556,21 @@ async fn purchase_order_create_core(
         }
 
         if let Err(e) = sqlx::query(
-            "INSERT INTO purchase_order_items (id, purchase_order_id, product_id, batch_id, qty, cost_price_paise, gst_rate_bps, line_total_paise) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO purchase_order_items (id, purchase_order_id, product_id, batch_id, qty, cost_price_paise, gst_rate_bps, line_total_paise, case_qty, pack_size, discount_bps, free_qty) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(new_id())
         .bind(&po.id)
         .bind(&item.product_id)
         .bind(&final_batch_id)
-        .bind(item.qty)
+        .bind(item.sellable_qty)
         .bind(item.cost_price_paise)
         .bind(item.gst_rate_bps)
         .bind(item.line_total_paise)
+        .bind(item.case_qty)
+        .bind(item.pack_size)
+        .bind(item.discount_bps)
+        .bind(item.free_qty)
         .execute(&mut *conn)
         .await
         {
@@ -6129,7 +6584,7 @@ async fn purchase_order_create_core(
         )
         .bind(new_id())
         .bind(&item.product_id)
-        .bind(item.qty)
+        .bind(item.sellable_qty)
         .bind(&po.id)
         .bind(&now)
         .bind(DEVICE_ID)
@@ -6141,35 +6596,37 @@ async fn purchase_order_create_core(
         }
     }
 
-    if let Err(e) = sqlx::query(
-        "UPDATE suppliers SET credit_balance_paise = credit_balance_paise + ?, updated_at = ? WHERE id = ?",
-    )
-    .bind(po.total_paise)
-    .bind(&now)
-    .bind(&po.supplier_id)
-    .execute(&mut *conn)
-    .await
-    {
-        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-        return db_err(e);
-    }
-
-    if po.total_paise > 0 {
+    if let Some(ref sid) = po.supplier_id {
         if let Err(e) = sqlx::query(
-            "INSERT INTO supplier_dues_khata (id, supplier_id, amount_paise, kind, note, created_at, device_id) \
-             VALUES (?, ?, ?, 'charge', ?, ?, ?)",
+            "UPDATE suppliers SET credit_balance_paise = credit_balance_paise + ?, updated_at = ? WHERE id = ?",
         )
-        .bind(new_id())
-        .bind(&po.supplier_id)
         .bind(po.total_paise)
-        .bind(format!("PO {}", po.id))
         .bind(&now)
-        .bind(DEVICE_ID)
+        .bind(sid)
         .execute(&mut *conn)
         .await
         {
             let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
             return db_err(e);
+        }
+
+        if po.total_paise > 0 {
+            if let Err(e) = sqlx::query(
+                "INSERT INTO supplier_dues_khata (id, supplier_id, amount_paise, kind, note, created_at, device_id) \
+                 VALUES (?, ?, ?, 'charge', ?, ?, ?)",
+            )
+            .bind(new_id())
+            .bind(sid)
+            .bind(po.total_paise)
+            .bind(format!("PO {}", po.id))
+            .bind(&now)
+            .bind(DEVICE_ID)
+            .execute(&mut *conn)
+            .await
+            {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return db_err(e);
+            }
         }
     }
 
@@ -6198,9 +6655,9 @@ async fn purchase_order_create_core(
 }
 
 async fn purchase_order_list_core(state: &DbState) -> PosResult<Vec<PurchaseOrder>> {
-    let rows: Result<Vec<(String, String, i64, i64, i64, Option<i64>, Option<String>, i64, Option<String>, String)>, sqlx::Error> =
+    let rows: Result<Vec<(String, Option<String>, i64, i64, i64, Option<i64>, Option<String>, i64, Option<String>, String)>, sqlx::Error> =
         sqlx::query_as(
-            "SELECT p.id, p.supplier_id, p.subtotal_paise, p.gst_paise, p.total_paise, p.credit_days, p.due_date, (p.total_paise - COALESCE((SELECT SUM(a.amount_paise) FROM supplier_payment_allocations a WHERE a.po_id = p.id), 0)), p.idempotency_key, p.created_at \
+            "SELECT p.id, p.supplier_id, p.subtotal_paise, p.gst_paise, p.total_paise, p.credit_days, p.due_date, CASE WHEN p.supplier_id IS NULL THEN 0 ELSE (p.total_paise - COALESCE((SELECT SUM(a.amount_paise) FROM supplier_payment_allocations a WHERE a.po_id = p.id), 0)) END, p.idempotency_key, p.created_at \
              FROM purchase_orders p ORDER BY p.created_at DESC, p.id DESC",
         )
         .fetch_all(&state.pool_snapshot().await)
@@ -6325,13 +6782,20 @@ async fn debit_note_create_core(
     };
 
     if let Some(ref po_id) = input.purchase_order_id {
-        let po_sup: Result<Option<String>, sqlx::Error> =
+        let po_sup: Result<Option<Option<String>>, sqlx::Error> =
             sqlx::query_scalar("SELECT supplier_id FROM purchase_orders WHERE id = ?")
                 .bind(po_id)
                 .fetch_optional(&mut *conn)
                 .await;
         match po_sup {
-            Ok(Some(sid)) if sid == input.supplier_id => {}
+            Ok(Some(Some(sid))) if sid == input.supplier_id => {}
+            Ok(Some(None)) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(
+                    PosApiErrorCode::InvalidAmount,
+                    "Cannot create debit note on a cash purchase order (no supplier)",
+                );
+            }
             Ok(_) => {
                 let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
                 return PosResult::err(
@@ -6381,7 +6845,14 @@ async fn debit_note_create_core(
             let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
             return PosResult::err(e.code, e.message);
         }
-        let (line_sub, line_gst, line_total) =
+        let line_sub = match b13_pure::compute_debit_note_return_paise(item.qty, item.cost_price_paise) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(PosApiErrorCode::InvalidAmount, format!("{e:?}"));
+            }
+        };
+        let (_, line_gst, line_total) =
             match compute_supplier_line_totals(item.qty, item.cost_price_paise, item.gst_rate_bps) {
                 Ok(t) => t,
                 Err(e) => {
@@ -6389,15 +6860,15 @@ async fn debit_note_create_core(
                     return PosResult::err(e.code, e.message);
                 }
             };
-        let qty_rem_opt: Result<Option<f64>, sqlx::Error> = sqlx::query_scalar(
-            "SELECT qty_remaining FROM product_batches WHERE id = ? AND product_id = ?",
+        let batch_row_opt: Result<Option<(f64, Option<String>)>, sqlx::Error> = sqlx::query_as(
+            "SELECT qty_remaining, purchase_order_id FROM product_batches WHERE id = ? AND product_id = ?",
         )
         .bind(&item.batch_id)
         .bind(&item.product_id)
         .fetch_optional(&mut *conn)
         .await;
-        let qty_remaining = match qty_rem_opt {
-            Ok(Some(q)) => q,
+        let (qty_remaining, batch_po_id) = match batch_row_opt {
+            Ok(Some(pair)) => pair,
             Ok(None) => {
                 let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
                 return PosResult::err(PosApiErrorCode::NotFound, "Batch not found for product");
@@ -6407,6 +6878,20 @@ async fn debit_note_create_core(
                 return db_err(e);
             }
         };
+        if let Some(ref bpo) = batch_po_id {
+            let bpo_sup: Result<Option<Option<String>>, sqlx::Error> =
+                sqlx::query_scalar("SELECT supplier_id FROM purchase_orders WHERE id = ?")
+                    .bind(bpo)
+                    .fetch_optional(&mut *conn)
+                    .await;
+            if let Ok(Some(None)) = bpo_sup {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return PosResult::err(
+                    PosApiErrorCode::InvalidAmount,
+                    "Cannot return batch from a cash purchase order",
+                );
+            }
+        }
         let total_deduct = batch_deductions
             .entry(item.batch_id.clone())
             .or_insert(0.0);
@@ -6746,6 +7231,22 @@ async fn supplier_credit_dashboard(
     let state = app.state::<DbState>();
     Ok(supplier_credit_dashboard_core(&state, &today_utc_yyyymmdd).await)
 }
+#[tauri::command]
+async fn batch_update(
+    state: tauri::State<'_, DbState>,
+    input: UpdateProductBatchInput,
+) -> Result<PosResult<ProductBatch>, String> {
+    Ok(batch_update_core(&state, input).await)
+}
+
+#[tauri::command]
+async fn catalog_import_products(
+    state: tauri::State<'_, DbState>,
+    items: Vec<b13_pure::RawCatalogImportRow>,
+) -> Result<PosResult<ImportResult>, String> {
+    Ok(catalog_import_products_core(&state, items).await)
+}
+
 #[tauri::command]
 async fn purchase_order_create(
     app: tauri::AppHandle,
@@ -7135,6 +7636,8 @@ pub fn run() {
             bulk_import_products,
             save_product_image,
             list_product_batches,
+            batch_update,
+            catalog_import_products,
             resolve_scan_code,
             list_printers,
             print_receipt,
@@ -7268,7 +7771,7 @@ mod tests {
     fn migrations_apply_with_pragmas_and_version_cap() {
         run(async {
             let state = init_db(&temp_db("mig")).await.expect("init_db");
-            assert_eq!(MAX_MIGRATION_VERSION, 11);
+            assert_eq!(MAX_MIGRATION_VERSION, 12);
             let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
                 .fetch_one(&state.pool_snapshot().await)
                 .await
@@ -7284,7 +7787,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(version <= MAX_MIGRATION_VERSION);
-            assert_eq!(version, 11);
+            assert_eq!(version, 12);
             let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != '_sqlx_migrations' ORDER BY name")
                 .fetch_all(&state.pool_snapshot().await).await.unwrap();
             assert_eq!(
@@ -7477,8 +7980,7 @@ mod tests {
                         discount_paise: None,
                         round_off_paise: None,
                         round_off_mode: None,
-                        customer_id: None,
-                    },
+                        customer_id: None, invoice_type: None, buyer_gstin: None },
                 )
                 .await,
             );
@@ -7731,8 +8233,7 @@ mod tests {
                         discount_paise: None,
                         round_off_paise: None,
                         round_off_mode: None,
-                        customer_id: None,
-                    },
+                        customer_id: None, invoice_type: None, buyer_gstin: None },
                 )
                 .await,
             );
@@ -7755,8 +8256,7 @@ mod tests {
                     discount_paise: None,
                     round_off_paise: None,
                     round_off_mode: None,
-                    customer_id: Some("ghost".into()),
-                },
+                    customer_id: Some("ghost".into()), invoice_type: None, buyer_gstin: None },
             )
             .await;
             assert_eq!(errcode(&bad), PosApiErrorCode::NotFound);
@@ -7779,8 +8279,7 @@ mod tests {
                     discount_paise: Some(-1),
                     round_off_paise: None,
                     round_off_mode: None,
-                    customer_id: None,
-                },
+                    customer_id: None, invoice_type: None, buyer_gstin: None },
             )
             .await;
             assert_eq!(errcode(&bad2), PosApiErrorCode::InvalidAmount);
@@ -7802,8 +8301,7 @@ mod tests {
                     discount_paise: None,
                     round_off_paise: None,
                     round_off_mode: None,
-                    customer_id: Some("ghost".into()),
-                },
+                    customer_id: Some("ghost".into()), invoice_type: None, buyer_gstin: None },
             )
             .await;
             assert_eq!(errcode(&bad), PosApiErrorCode::NotFound);
@@ -7820,8 +8318,7 @@ mod tests {
                     discount_paise: None,
                     round_off_paise: None,
                     round_off_mode: None,
-                    customer_id: Some("ghost2".into()),
-                },
+                    customer_id: Some("ghost2".into()), invoice_type: None, buyer_gstin: None },
             )
             .await;
             assert_eq!(errcode(&bad2), PosApiErrorCode::NotFound);
@@ -7958,8 +8455,7 @@ mod tests {
                             discount_paise: None,
                             round_off_paise: None,
                             round_off_mode: None,
-                            customer_id: None
-                        }
+                            customer_id: None, invoice_type: None, buyer_gstin: None }
                     )
                     .await
                 ),
@@ -7979,8 +8475,7 @@ mod tests {
                             discount_paise: None,
                             round_off_paise: None,
                             round_off_mode: None,
-                            customer_id: None
-                        }
+                            customer_id: None, invoice_type: None, buyer_gstin: None }
                     )
                     .await
                 ),
@@ -7995,8 +8490,7 @@ mod tests {
                             discount_paise: None,
                             round_off_paise: None,
                             round_off_mode: None,
-                            customer_id: None
-                        }
+                            customer_id: None, invoice_type: None, buyer_gstin: None }
                     )
                     .await
                 ),
@@ -8098,8 +8592,7 @@ mod tests {
                         discount_paise: Some(1165),
                         round_off_paise: Some(-99),
                         round_off_mode: None,
-                        customer_id: Some("par-cust".into()),
-                    },
+                        customer_id: Some("par-cust".into()), invoice_type: None, buyer_gstin: None },
                 )
                 .await,
             );
@@ -8135,8 +8628,7 @@ mod tests {
                         discount_paise: None,
                         round_off_paise: Some(0),
                         round_off_mode: None,
-                        customer_id: Some("par-cust".into()),
-                    },
+                        customer_id: Some("par-cust".into()), invoice_type: None, buyer_gstin: None },
                 )
                 .await,
             );
@@ -8172,8 +8664,7 @@ mod tests {
                         discount_paise: None,
                         round_off_paise: None,
                         round_off_mode: None,
-                        customer_id: None,
-                    },
+                        customer_id: None, invoice_type: None, buyer_gstin: None },
                 )
                 .await,
             );
@@ -8193,8 +8684,7 @@ mod tests {
                         discount_paise: None,
                         round_off_paise: None,
                         round_off_mode: None,
-                        customer_id: None,
-                    },
+                        customer_id: None, invoice_type: None, buyer_gstin: None },
                 )
                 .await,
             );
@@ -8355,8 +8845,7 @@ mod tests {
                         discount_paise: None,
                         round_off_paise: None,
                         round_off_mode: Some("off".to_string()),
-                        customer_id: None,
-                    },
+                        customer_id: None, invoice_type: None, buyer_gstin: None },
                 )
                 .await,
             );
@@ -8459,8 +8948,7 @@ mod tests {
                     discount_paise: None,
                     round_off_paise: None,
                     round_off_mode: None,
-                    customer_id: None,
-                },
+                    customer_id: None, invoice_type: None, buyer_gstin: None },
             )
             .await;
             assert_eq!(errcode(&bad), PosApiErrorCode::InvalidQty);
@@ -8489,8 +8977,7 @@ mod tests {
                     discount_paise: None,
                     round_off_paise: None,
                     round_off_mode: None,
-                    customer_id: None,
-                },
+                    customer_id: None, invoice_type: None, buyer_gstin: None },
             )
             .await;
             assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount);
@@ -8894,8 +9381,7 @@ mod tests {
                 qty: item.qty,
                 unit_price_paise: item.unit_price_paise,
                 batch_id: None,
-                cost_price_paise: None,
-            }],
+                cost_price_paise: None }],
             subtotal_paise: 10500,
             gst_paise: 500,
             cgst_paise: 250,
@@ -8905,6 +9391,8 @@ mod tests {
             discount_paise: 0,
             payment_mode: PaymentMode::Cash,
             customer_id: None,
+            invoice_type: None,
+            buyer_gstin: None,
             created_at: "2026-01-01T00:00:00Z".into(),
         };
         assert_eq!(
@@ -8948,8 +9436,10 @@ mod tests {
         assert_eq!(
             keys(&full),
             vec![
+                "buyerGstin",
                 "customerId",
                 "discountPaise",
+                "invoiceType",
                 "paymentMode",
                 "roundOffMode",
                 "roundOffPaise"
@@ -9120,8 +9610,7 @@ mod tests {
                         discount_paise: None,
                         round_off_paise: None,
                         round_off_mode: None,
-                        customer_id: None,
-                    },
+                        customer_id: None, invoice_type: None, buyer_gstin: None },
                 )
                 .await,
             );
@@ -9141,8 +9630,7 @@ mod tests {
                         discount_paise: None,
                         round_off_paise: None,
                         round_off_mode: None,
-                        customer_id: None,
-                    },
+                        customer_id: None, invoice_type: None, buyer_gstin: None },
                 )
                 .await,
             );
@@ -9170,8 +9658,7 @@ mod tests {
                             discount_paise: None,
                             round_off_paise: None,
                             round_off_mode: None,
-                            customer_id: None,
-                        },
+                            customer_id: None, invoice_type: None, buyer_gstin: None },
                     )
                     .await,
                 );
@@ -9348,8 +9835,7 @@ mod tests {
             }
             let bad = checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: None, round_off_paise: None, customer_id: None,
-                round_off_mode: None,
-            }).await;
+                round_off_mode: None, invoice_type: None, buyer_gstin: None }).await;
             assert_eq!(errcode(&bad), PosApiErrorCode::NotFound);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
             let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices").fetch_one(&state.pool_snapshot().await).await.unwrap();
@@ -9365,8 +9851,7 @@ mod tests {
             let bad = checkout_core(&state, CheckoutInput {
                 payment_mode: "credit_khata".into(), discount_paise: None, round_off_paise: None,
                 round_off_mode: None,
-                customer_id: Some("pre-cust".into()),
-            }).await;
+                customer_id: Some("pre-cust".into()), invoice_type: None, buyer_gstin: None }).await;
             assert_eq!(errcode(&bad), PosApiErrorCode::NotFound);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
             let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invoices").fetch_one(&state.pool_snapshot().await).await.unwrap();
@@ -9408,8 +9893,7 @@ mod tests {
             unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
             let inv = unwrap(checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: Some(100), round_off_paise: Some(50), customer_id: None,
-                round_off_mode: None,
-            }).await);
+                round_off_mode: None, invoice_type: None, buyer_gstin: None }).await);
             assert_eq!(inv.subtotal_paise, 10000);
             assert_eq!(inv.total_paise, 10000 - 100 + 50);
             assert_eq!(inv.gst_paise, 1525);
@@ -9420,8 +9904,7 @@ mod tests {
                 unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
                 let bad = checkout_core(&state, CheckoutInput {
                     payment_mode: "cash".into(), discount_paise: None, round_off_paise: Some(ro), customer_id: None,
-                    round_off_mode: None,
-                }).await;
+                    round_off_mode: None, invoice_type: None, buyer_gstin: None }).await;
                 assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount, "roundOff {ro}");
                 unwrap(cart_clear_core(&state).await);
             }
@@ -9429,8 +9912,7 @@ mod tests {
                 unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
                 let ok_inv = unwrap(checkout_core(&state, CheckoutInput {
                     payment_mode: "cash".into(), discount_paise: None, round_off_paise: Some(ro), customer_id: None,
-                    round_off_mode: None,
-                }).await);
+                    round_off_mode: None, invoice_type: None, buyer_gstin: None }).await);
                 assert_eq!(ok_inv.total_paise, 10000 + ro);
             }
 
@@ -9438,13 +9920,11 @@ mod tests {
             unwrap(cart_add_core(&state, a.id.clone(), 1.0, None).await);
             let bad = checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: Some(10001), round_off_paise: None, customer_id: None,
-                round_off_mode: None,
-            }).await;
+                round_off_mode: None, invoice_type: None, buyer_gstin: None }).await;
             assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount);
             let bad = checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: Some(10000), round_off_paise: Some(-99), customer_id: None,
-                round_off_mode: None,
-            }).await;
+                round_off_mode: None, invoice_type: None, buyer_gstin: None }).await;
             assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount);
             assert_eq!(unwrap(cart_list_core(&state).await).len(), 1);
             cleanup(&state).await;
@@ -9517,7 +9997,7 @@ mod tests {
             assert_eq!(empty, 0);
             let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
                 .fetch_one(&state.pool_snapshot().await).await.unwrap();
-            assert_eq!(version, 11);
+            assert_eq!(version, 12);
             cleanup(&state).await;
         });
     }
@@ -9531,15 +10011,13 @@ mod tests {
             unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
             let inv = unwrap(checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
-                round_off_mode: Some("customer".into()), customer_id: None,
-            }).await);
+                round_off_mode: Some("customer".into()), customer_id: None, invoice_type: None, buyer_gstin: None }).await);
             assert_eq!((inv.round_off_paise, inv.total_paise), (-50, 1000));
             // shop mode: 1050 -> 1100 (+50)
             unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
             let inv = unwrap(checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
-                round_off_mode: Some("shop".into()), customer_id: None,
-            }).await);
+                round_off_mode: Some("shop".into()), customer_id: None, invoice_type: None, buyer_gstin: None }).await);
             assert_eq!((inv.round_off_paise, inv.total_paise), (50, 1100));
             // persisted settings fallback (mode None, paise None)
             let upd = unwrap(store_settings_update_core(&state, NewStoreSettings {
@@ -9554,15 +10032,13 @@ mod tests {
             unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
             let inv = unwrap(checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
-                round_off_mode: None, customer_id: None,
-            }).await);
+                round_off_mode: None, customer_id: None, invoice_type: None, buyer_gstin: None }).await);
             assert_eq!(inv.total_paise, 1100);
             // invalid mode -> InvalidAmount, cart preserved
             unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
             let bad = checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
-                round_off_mode: Some("bogus".into()), customer_id: None,
-            }).await;
+                round_off_mode: Some("bogus".into()), customer_id: None, invoice_type: None, buyer_gstin: None }).await;
             assert_eq!(errcode(&bad), PosApiErrorCode::InvalidAmount);
             unwrap(cart_clear_core(&state).await);
             // backup -> preview -> restore roundtrip
@@ -9954,11 +10430,11 @@ mod tests {
             }).await);
 
             let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(),
+                supplier_id: Some(sup.id.clone()),
                 idempotency_key: Some("po-key-001".into()),
                 items: vec![
-                    NewPurchaseOrderItem { product_id: p_pcs.id.clone(), batch_id: None, qty: 10.0, cost_price_paise: 2500, gst_rate_bps: 1200 },
-                    NewPurchaseOrderItem { product_id: p_kg.id.clone(), batch_id: None, qty: 2.5, cost_price_paise: 10000, gst_rate_bps: 500 },
+                    NewPurchaseOrderItem { product_id: p_pcs.id.clone(), batch_id: None, qty: 10.0, cost_price_paise: 2500, gst_rate_bps: 1200 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None },
+                    NewPurchaseOrderItem { product_id: p_kg.id.clone(), batch_id: None, qty: 2.5, cost_price_paise: 10000, gst_rate_bps: 500 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None },
                 ],
             }).await);
 
@@ -10007,69 +10483,69 @@ mod tests {
 
             // 0 qty
             let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: None,
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 0.0, cost_price_paise: 100, gst_rate_bps: 0 }],
+                supplier_id: Some(sup.id.clone()), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 0.0, cost_price_paise: 100, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidQty);
 
             // fractional qty for pcs
             let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: None,
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.5, cost_price_paise: 100, gst_rate_bps: 0 }],
+                supplier_id: Some(sup.id.clone()), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.5, cost_price_paise: 100, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidQty);
 
             // > max_qty (1_000_000)
             let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: None,
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1_000_001.0, cost_price_paise: 100, gst_rate_bps: 0 }],
+                supplier_id: Some(sup.id.clone()), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1_000_001.0, cost_price_paise: 100, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidQty);
 
             // invalid gst_rate_bps
             let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: None,
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 2.0, cost_price_paise: 100, gst_rate_bps: 700 }],
+                supplier_id: Some(sup.id.clone()), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 2.0, cost_price_paise: 100, gst_rate_bps: 700 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidGstRate);
 
             // negative cost_price_paise
             let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: None,
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 2.0, cost_price_paise: -10, gst_rate_bps: 0 }],
+                supplier_id: Some(sup.id.clone()), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 2.0, cost_price_paise: -10, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
 
             // empty items & 501 items
             let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: None, items: vec![],
+                supplier_id: Some(sup.id.clone()), idempotency_key: None, items: vec![],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
 
-            let too_many = (0..501).map(|_| NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 }).collect();
+            let too_many = (0..501).map(|_| NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }).collect();
             let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: None, items: too_many,
+                supplier_id: Some(sup.id.clone()), idempotency_key: None, items: too_many,
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
 
             // idempotency_key length bounds (0 and 129)
             let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: Some("".into()),
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 }],
+                supplier_id: Some(sup.id.clone()), idempotency_key: Some("".into()),
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
             let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: Some("k".repeat(129)),
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 }],
+                supplier_id: Some(sup.id.clone()), idempotency_key: Some("k".repeat(129)),
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 100, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
 
             // valid 1st item + invalid 2nd item => full rollback (0 delta across all 9 tables)
             let r = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: Some("rollback-key".into()),
+                supplier_id: Some(sup.id.clone()), idempotency_key: Some("rollback-key".into()),
                 items: vec![
-                    NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 1000, gst_rate_bps: 0 },
-                    NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: Some("missing-batch".into()), qty: 1.0, cost_price_paise: 1000, gst_rate_bps: 0 },
+                    NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 1000, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None },
+                    NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: Some("missing-batch".into()), qty: 1.0, cost_price_paise: 1000, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None },
                 ],
             }).await;
             assert_eq!(errcode(&r), PosApiErrorCode::NotFound);
@@ -10086,8 +10562,8 @@ mod tests {
             let sup = unwrap(supplier_add_core(&state, NewSupplier { credit_days: None, name: "Factory Pay".into(), phone: None, gstin: None, opening_due_paise: None }).await);
             let p = add_ok(&state, "SUP-PAY", 1000, 0, 0.0).await;
             let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: None,
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 2000, gst_rate_bps: 0 }],
+                supplier_id: Some(sup.id.clone()), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 2000, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             }).await);
             assert_eq!(po.total_paise, 10000);
 
@@ -10127,8 +10603,8 @@ mod tests {
             let p = add_ok(&state, "SUP-DN", 5000, 1800, 0.0).await;
 
             let po = unwrap(purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup1.id.clone(), idempotency_key: None,
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 10.0, cost_price_paise: 1000, gst_rate_bps: 1800 }],
+                supplier_id: Some(sup1.id.clone()), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 10.0, cost_price_paise: 1000, gst_rate_bps: 1800 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             }).await);
             assert_eq!(po.total_paise, 11800);
             let batch_id: String = sqlx::query_scalar("SELECT id FROM product_batches WHERE product_id = ?")
@@ -10201,9 +10677,9 @@ mod tests {
             let p = add_ok(&state, "SUP-IDM", 1000, 0, 0.0).await;
 
             let req = NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(),
+                supplier_id: Some(sup.id.clone()),
                 idempotency_key: Some("shared-key".into()),
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 4.0, cost_price_paise: 1000, gst_rate_bps: 0 }],
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 4.0, cost_price_paise: 1000, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             };
             let po1 = unwrap(purchase_order_create_core(&state, req.clone()).await);
             let po2 = unwrap(purchase_order_create_core(&state, req).await);
@@ -10212,9 +10688,9 @@ mod tests {
             assert_eq!(po_count, 1);
 
             let diff_po = NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(),
+                supplier_id: Some(sup.id.clone()),
                 idempotency_key: Some("shared-key".into()),
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 1000, gst_rate_bps: 0 }],
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 5.0, cost_price_paise: 1000, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             };
             assert_eq!(errcode(&purchase_order_create_core(&state, diff_po).await), PosApiErrorCode::IdempotencyConflict);
 
@@ -10264,16 +10740,16 @@ mod tests {
             }
             let before = khata_supplier_table_counts(&pool).await;
             let over = purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: None,
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 500, gst_rate_bps: 0 }],
+                supplier_id: Some(sup.id.clone()), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 500, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             }).await;
             assert_eq!(errcode(&over), PosApiErrorCode::InvalidAmount);
             assert_eq!(before, khata_supplier_table_counts(&pool).await);
 
             // Adding to an existing batch still succeeds
             let ok_existing = unwrap(purchase_order_create_core(&state, NewPurchaseOrder { credit_days: None,
-                supplier_id: sup.id.clone(), idempotency_key: None,
-                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: Some(last_batch_id), qty: 2.0, cost_price_paise: 500, gst_rate_bps: 0 }],
+                supplier_id: Some(sup.id.clone()), idempotency_key: None,
+                items: vec![NewPurchaseOrderItem { product_id: p.id.clone(), batch_id: Some(last_batch_id), qty: 2.0, cost_price_paise: 500, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
             }).await);
             assert_eq!(ok_existing.total_paise, 1000);
         });
@@ -10285,8 +10761,7 @@ mod tests {
         unwrap(cart_add_core(state, prod_id, 1.0, None).await);
         unwrap(checkout_core(state, CheckoutInput {
             payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
-            round_off_mode: Some("off".into()), customer_id: None,
-        }).await)
+            round_off_mode: Some("off".into()), customer_id: None, invoice_type: None, buyer_gstin: None }).await)
     }
 
     fn settings_with_prefix(prefix: Option<String>) -> NewStoreSettings {
@@ -10423,8 +10898,7 @@ mod tests {
             unwrap(cart_add_core(&state, prod.id.clone(), 1.0, None).await);
             let inv = unwrap(checkout_core(&state, CheckoutInput {
                 payment_mode: "cash".into(), discount_paise: None, round_off_paise: None,
-                round_off_mode: Some("off".into()), customer_id: None,
-            }).await);
+                round_off_mode: Some("off".into()), customer_id: None, invoice_type: None, buyer_gstin: None }).await);
             assert_eq!(inv.invoice_no, format!("INV/{fy_key}/DX01"));
         });
     }
@@ -10527,8 +11001,7 @@ mod tests {
                     discount_paise: None,
                     round_off_paise: None,
                     round_off_mode: Some("off".into()),
-                    customer_id: None,
-                },
+                    customer_id: None, invoice_type: None, buyer_gstin: None },
             )
             .await;
             assert_eq!(errcode(&r), PosApiErrorCode::InvoiceSequenceExhausted);
@@ -10572,8 +11045,7 @@ mod tests {
                     discount_paise: None,
                     round_off_paise: None,
                     round_off_mode: Some("off".into()),
-                    customer_id: None,
-                },
+                    customer_id: None, invoice_type: None, buyer_gstin: None },
             )
             .await);
             let fy_key = fy_scope_key_from_utc_secs(now_secs());
@@ -10667,8 +11139,7 @@ mod tests {
                     discount_paise: None,
                     round_off_paise: None,
                     round_off_mode: Some("off".into()),
-                    customer_id: Some("cust-1".into()),
-                },
+                    customer_id: Some("cust-1".into()), invoice_type: None, buyer_gstin: None },
             )
             .await);
             let fy_key = fy_scope_key_from_utc_secs(now_secs());
@@ -10694,8 +11165,7 @@ mod tests {
             discount_paise: 0,
             payment_mode: crate::PaymentMode::Cash,
             customer_id: None,
-            created_at: "2026-01-01T00:00:00Z".into(),
-        };
+            created_at: "2026-01-01T00:00:00Z".into(), invoice_type: None, buyer_gstin: None };
         let store = crate::StoreSettings {
             id: "1".into(),
             shop_name: "Test Shop".into(),
@@ -11024,8 +11494,7 @@ mod tests {
                 discount_paise: None,
                 round_off_paise: None,
                 round_off_mode: Some("off".into()),
-                customer_id: None,
-            };
+                customer_id: None, invoice_type: None, buyer_gstin: None };
             let blocked = checkout_core(&state, input()).await;
             assert_eq!(errcode(&blocked), PosApiErrorCode::EntitlementRequired);
             assert_eq!(blocked.error.unwrap().message, MSG_ENTITLEMENT_REQUIRED);
@@ -11119,10 +11588,10 @@ mod tests {
 
     async fn b11_make_po(state: &DbState, sup_id: &str, product_id: &str, qty: f64, cost: i64, created_at: Option<&str>) -> PurchaseOrder {
         let po = unwrap(purchase_order_create_core(state, NewPurchaseOrder {
-            supplier_id: sup_id.to_string(),
+            supplier_id: Some(sup_id.to_string()),
             idempotency_key: None,
             credit_days: None,
-            items: vec![NewPurchaseOrderItem { product_id: product_id.to_string(), batch_id: None, qty, cost_price_paise: cost, gst_rate_bps: 0 }],
+            items: vec![NewPurchaseOrderItem { product_id: product_id.to_string(), batch_id: None, qty, cost_price_paise: cost, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
         }).await);
         if let Some(ts) = created_at {
             sqlx::query("UPDATE purchase_orders SET created_at = ? WHERE id = ?")
@@ -11140,11 +11609,11 @@ mod tests {
     #[test]
     fn b11_supplier_credit_migration_cap_and_schema() {
         run(async {
-            assert_eq!(MAX_MIGRATION_VERSION, 11);
+            assert_eq!(MAX_MIGRATION_VERSION, 12);
             let state = khata_supplier_mem_db().await;
             let pool = state.pool_snapshot().await;
             let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations").fetch_one(&pool).await.unwrap();
-            assert_eq!(version, 11);
+            assert_eq!(version, 12);
             async fn cols(pool: &SqlitePool, t: &str) -> Vec<String> {
                 sqlx::query_scalar::<_, String>(&format!("SELECT name FROM pragma_table_info('{t}')"))
                     .fetch_all(pool).await.unwrap()
@@ -11217,8 +11686,8 @@ mod tests {
             let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM purchase_orders").fetch_one(&state.pool_snapshot().await).await.unwrap();
             for bad_days in [366i64, -1] {
                 let r = purchase_order_create_core(&state, NewPurchaseOrder {
-                    supplier_id: sup.id.clone(), idempotency_key: None, credit_days: Some(bad_days),
-                    items: vec![NewPurchaseOrderItem { product_id: prod.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 1000, gst_rate_bps: 0 }],
+                    supplier_id: Some(sup.id.clone()), idempotency_key: None, credit_days: Some(bad_days),
+                    items: vec![NewPurchaseOrderItem { product_id: prod.id.clone(), batch_id: None, qty: 1.0, cost_price_paise: 1000, gst_rate_bps: 0 , case_qty: None, pack_size: None, discount_bps: None, free_qty: None }],
                 }).await;
                 assert_eq!(errcode(&r), PosApiErrorCode::InvalidAmount);
                 assert_eq!(r.error.unwrap().message, "credit_days must be between 0 and 365");
@@ -11450,8 +11919,7 @@ mod tests {
             id: "inv1".into(), invoice_no: "INV/26-27/AA01".into(), items: vec![],
             subtotal_paise: 10000, gst_paise: cgst + sgst, cgst_paise: cgst, sgst_paise: sgst,
             total_paise: total, round_off_paise: 0, discount_paise: 0,
-            payment_mode: mode, customer_id: None, created_at: "2026-01-15T10:00:00Z".into(),
-        };
+            payment_mode: mode, customer_id: None, created_at: "2026-01-15T10:00:00Z".into(), invoice_type: None, buyer_gstin: None };
         let render = |inv: &Invoice, store: &StoreSettings, customer: Option<&str>, uri: Option<&str>| {
             let mut b = crate::escpos::EscPosBuilder::new(crate::escpos::PaperWidth::Mm58);
             let bytes = crate::escpos::format_invoice_receipt(&mut b, inv, store, &[], customer, uri);

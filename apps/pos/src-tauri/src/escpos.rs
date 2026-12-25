@@ -190,6 +190,16 @@ pub fn format_invoice_receipt(builder: &mut EscPosBuilder, invoice: &Invoice, st
     if let Some(phone) = &store.phone { if !phone.trim().is_empty() { b.text(phone); } }
     if let Some(address) = &store.address { if !address.trim().is_empty() { b.text(address); } }
     if let Some(gstin) = &store.gstin { if !gstin.trim().is_empty() { b.text(&format!("GSTIN {}", gstin.trim())); } }
+    if invoice.invoice_type.as_deref() == Some("B2B") {
+        b.bold_on();
+        b.text("TAX INVOICE (B2B)");
+        b.bold_off();
+        if let Some(bg) = &invoice.buyer_gstin {
+            if !bg.trim().is_empty() {
+                b.text(&format!("Buyer GSTIN {}", bg.trim()));
+            }
+        }
+    }
     b.text(&format!("Invoice {}", invoice.invoice_no));
     b.text(&format!("Date {}", invoice.created_at));
     b.feed_lines(1);

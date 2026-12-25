@@ -5,12 +5,22 @@ import {
   MAX_ALLOCATIONS_PER_PO, MAX_CREDIT_DAYS, MAX_DRAWER_ITEMS, MAX_SUPPLIERS_LISTED,
   type OpenPoRef,
 } from './b11Pure';
+import {
+  computeB2bExclusiveTotals, computePoLine, resolveBatchPricing,
+  computeDebitNoteReturnPaise, validateCatalogImportBatch, validateGstinOptional,
+  type RawCatalogImportRow,
+} from './b13Pure';
 
 export {
   computeDueDate, overdueDays, buildUpiUri, planFifoAllocations, bucketOverduePos, computeGstBreakup,
   MAX_CREDIT_DAYS, MAX_ALLOCATIONS_PER_PO, MAX_OVERDUE_BUCKETS, MAX_SUPPLIERS_LISTED, MAX_DRAWER_ITEMS,
   OVERDUE_CUTOFF_DAYS,
 } from './b11Pure';
+export {
+  computeB2bExclusiveTotals, computePoLine, resolveBatchPricing,
+  computeDebitNoteReturnPaise, validateCatalogImportBatch, validateGstinOptional,
+  type RawCatalogImportRow,
+} from './b13Pure';
 
 export type Unit = 'pcs' | 'kg' | 'g' | 'ltr';
 
@@ -154,6 +164,8 @@ export interface CheckoutInput {
   roundOffPaise?: number;
   roundOffMode?: RoundOffMode;
   customerId?: string;
+  invoiceType?: 'B2C' | 'B2B';
+  buyerGstin?: string | null;
 }
 export type UpdateStoreSettingsInput = {
   shopName?: string; upiId?: string | null; phone?: string | null;
@@ -175,10 +187,21 @@ export interface ProductBatch {
   readonly productId: string;
   readonly batchCode: string;
   readonly costPricePaise: number;
+  readonly mrpPaise?: number | null;
+  readonly sellingPricePaise?: number | null;
+  readonly purchaseOrderId?: string | null;
   readonly qtyReceived: number;
   readonly qtyRemaining: number;
   readonly expiryDate: string | null;
   readonly createdAt: string;
+}
+
+export interface UpdateProductBatchInput {
+  batchId: string;
+  costPricePaise?: number;
+  mrpPaise?: number | null;
+  sellingPricePaise?: number | null;
+  expiryDate?: string | null;
 }
 
 export type ScanResolution =
@@ -218,13 +241,15 @@ export interface ImportResult {
   readonly errors: ImportRowResult[];
 }
 export interface HeldBill { id: string; label: string; items: CartItem[]; createdAt: string; customerId?: string; }
-export interface Customer { id: string; name: string; phone: string; creditBalancePaise: number; }
-export interface NewCustomer { name: string; phone?: string; }
+export interface Customer { id: string; name: string; phone: string; creditBalancePaise: number; gstin?: string | null; }
+export interface NewCustomer { name: string; phone?: string; gstin?: string | null; }
 export interface KhataEntry { id: string; customerId: string; amountPaise: number; kind: 'charge'|'payment'; note: string; createdAt: string; }
 export interface Invoice {
   id: string; invoiceNo: string; items: CartItem[]; subtotalPaise: number; gstPaise: number; cgstPaise: number; sgstPaise: number;
   totalPaise: number; roundOffPaise: number; discountPaise: number;
   paymentMode: 'cash'|'upi'|'credit_khata'; customerId?: string; createdAt: string;
+  invoiceType?: 'B2C' | 'B2B';
+  buyerGstin?: string | null;
 }
 export interface StockInsight { productId: string; revenuePaise: number; grossMarginPaise: number; daysLeft: number | null; lastSoldAt?: string; }
 
@@ -242,13 +267,15 @@ export interface SupplierDuesEntry {
 export interface NewPurchaseOrderItem {
   productId: string; batchId?: string | null; qty: number;
   costPricePaise: number; gstRateBps: 0 | 500 | 1200 | 1800 | 2800;
+  caseQty?: number | null; packSize?: number | null;
+  discountBps?: number | null; freeQty?: number | null;
 }
 export interface NewPurchaseOrder {
-  supplierId: string; idempotencyKey?: string | null; creditDays?: number;
+  supplierId: string | null; idempotencyKey?: string | null; creditDays?: number;
   items: NewPurchaseOrderItem[];
 }
 export interface PurchaseOrder {
-  id: string; supplierId: string; subtotalPaise: number; gstPaise: number;
+  id: string; supplierId: string | null; subtotalPaise: number; gstPaise: number;
   totalPaise: number; creditDays: number | null; dueDate: string | null; openBalancePaise: number;
   idempotencyKey: string | null; createdAt: string;
 }
@@ -428,8 +455,10 @@ export interface PosApi {
   getStoreSettings(): Promise<Result<StoreSettings>>;
   updateStoreSettings(input: UpdateStoreSettingsInput): Promise<Result<StoreSettings>>;
   bulkImportProducts(items: ImportProduct[]): Promise<Result<ImportResult>>;
+  catalogImportProducts(items: RawCatalogImportRow[]): Promise<Result<ImportResult>>;
   saveProductImage(productId: string, base64Webp: string): Promise<Result<string>>;
   listProductBatches(productId: string): Promise<Result<ProductBatch[]>>;
+  updateBatch(input: UpdateProductBatchInput): Promise<Result<ProductBatch>>;
   resolveScanCode(code: string): Promise<Result<ScanResolution>>;
   listPrinters(): Promise<Result<readonly PrinterInfo[]>>;
   printReceipt(invoiceId: string): Promise<Result<PrintResult>>;
@@ -476,6 +505,7 @@ export interface RustNewStoreSettings {
 }
 export interface RustProductBatch {
   id: string; product_id: string; batch_code: string; cost_price_paise: number;
+  mrp_paise?: number | null; selling_price_paise?: number | null; purchase_order_id?: string | null;
   qty_received: number; qty_remaining: number; expiry_date: string | null; created_at: string;
 }
 export interface RustImportProduct {
@@ -541,6 +571,9 @@ export function fromNewStoreSettings(ts: UpdateStoreSettingsInput): RustNewStore
 export function toProductBatch(r: RustProductBatch): ProductBatch {
   return {
     id: r.id, productId: r.product_id, batchCode: r.batch_code, costPricePaise: r.cost_price_paise,
+    mrpPaise: r.mrp_paise ?? null,
+    sellingPricePaise: r.selling_price_paise ?? null,
+    purchaseOrderId: r.purchase_order_id ?? null,
     qtyReceived: r.qty_received, qtyRemaining: r.qty_remaining, expiryDate: r.expiry_date, createdAt: r.created_at,
   };
 }
@@ -607,13 +640,15 @@ export interface RustSupplierDuesEntry {
 export interface RustNewPurchaseOrderItem {
   product_id: string; batch_id: string | null; qty: number;
   cost_price_paise: number; gst_rate_bps: number;
+  case_qty?: number | null; pack_size?: number | null;
+  discount_bps?: number | null; free_qty?: number | null;
 }
 export interface RustNewPurchaseOrder {
-  supplier_id: string; idempotency_key: string | null; credit_days?: number | null;
+  supplier_id: string | null; idempotency_key: string | null; credit_days?: number | null;
   items: RustNewPurchaseOrderItem[];
 }
 export interface RustPurchaseOrder {
-  id: string; supplier_id: string; subtotal_paise: number; gst_paise: number;
+  id: string; supplier_id: string | null; subtotal_paise: number; gst_paise: number;
   total_paise: number; credit_days: number | null; due_date: string | null; open_balance_paise: number;
   idempotency_key: string | null; created_at: string;
 }
@@ -713,18 +748,22 @@ export function toSupplierDuesEntry(r: RustSupplierDuesEntry): SupplierDuesEntry
 }
 export function fromNewPurchaseOrder(input: NewPurchaseOrder): RustNewPurchaseOrder {
   return {
-    supplier_id: input.supplierId,
+    supplier_id: input.supplierId ?? null,
     idempotency_key: input.idempotencyKey ?? null,
     credit_days: input.creditDays ?? null,
     items: input.items.map((it) => ({
       product_id: it.productId, batch_id: it.batchId ?? null,
       qty: it.qty, cost_price_paise: it.costPricePaise, gst_rate_bps: it.gstRateBps,
+      case_qty: it.caseQty ?? null,
+      pack_size: it.packSize ?? null,
+      discount_bps: it.discountBps ?? null,
+      free_qty: it.freeQty ?? null,
     })),
   };
 }
 export function toPurchaseOrder(r: RustPurchaseOrder): PurchaseOrder {
   return {
-    id: r.id, supplierId: r.supplier_id, subtotalPaise: r.subtotal_paise,
+    id: r.id, supplierId: r.supplier_id ?? null, subtotalPaise: r.subtotal_paise,
     gstPaise: r.gst_paise, totalPaise: r.total_paise,
     creditDays: r.credit_days, dueDate: r.due_date, openBalancePaise: r.open_balance_paise,
     idempotencyKey: r.idempotency_key, createdAt: r.created_at,
@@ -898,6 +937,19 @@ export class TauriPosApi implements PosApi {
   async listProductBatches(productId: string): Promise<Result<ProductBatch[]>> {
     const r = await this.invokeCommand<PosResult<RustProductBatch[]>>('list_product_batches', { productId });
     return mapResult(r, (rows) => rows.map(toProductBatch));
+  }
+  async updateBatch(input: UpdateProductBatchInput): Promise<Result<ProductBatch>> {
+    const payload: Record<string, unknown> = { batch_id: input.batchId };
+    if (input.costPricePaise !== undefined) payload.cost_price_paise = input.costPricePaise;
+    if (input.mrpPaise !== undefined) payload.mrp_paise = input.mrpPaise;
+    if (input.sellingPricePaise !== undefined) payload.selling_price_paise = input.sellingPricePaise;
+    if (input.expiryDate !== undefined) payload.expiry_date = input.expiryDate;
+    const r = await this.invokeCommand<PosResult<RustProductBatch>>('batch_update', { input: payload });
+    return mapResult(r, toProductBatch);
+  }
+  async catalogImportProducts(items: RawCatalogImportRow[]): Promise<Result<ImportResult>> {
+    const r = await this.invokeCommand<PosResult<RustImportResult>>('catalog_import_products', { items });
+    return mapResult(r, toImportResult);
   }
   // Rust wire is already camelCase fields + "type" tag, matching TS ScanResolution 1:1.
   async resolveScanCode(code: string): Promise<Result<ScanResolution>> {
@@ -1547,7 +1599,18 @@ export class MockPosApi implements PosApi {
       customer = this.state.customers.find((c) => c.id === input.customerId);
       if (!customer) return err('not_found', 'Customer not found');
     }
+    const invoiceType: 'B2C' | 'B2B' = input.invoiceType === 'B2B' ? 'B2B' : 'B2C';
+    let buyerGstin: string | null = null;
+    if (invoiceType === 'B2B') {
+      const gRes = validateGstinOptional(input.buyerGstin);
+      if (!gRes.ok) return err('invalid_amount', gRes.message);
+      buyerGstin = gRes.value;
+      if (customer && buyerGstin && !customer.gstin) {
+        customer.gstin = buyerGstin;
+      }
+    }
     let subtotalPaise = 0; let gstPaise = 0;
+    const b2bLines: Array<{ subtotalPaise: number; gstRateBps: number }> = [];
     for (const item of this.state.cart) {
       const product = this.state.products.find((p) => p.id === item.productId);
       if (!product) return err('not_found', 'Product not found');
@@ -1556,21 +1619,37 @@ export class MockPosApi implements PosApi {
       assertInvariant(Number.isFinite(gross) && gross >= 0, 'lineGrossPaise >= 0');
       subtotalPaise += gross;
       gstPaise += lineGstPaiseFor(gross, product.gstRateBps);
+      b2bLines.push({ subtotalPaise: gross, gstRateBps: product.gstRateBps });
     }
-    const cgstPaise = Math.floor(gstPaise / 2);
-    const sgstPaise = gstPaise - cgstPaise;
+    let cgstPaise = Math.floor(gstPaise / 2);
+    let sgstPaise = gstPaise - cgstPaise;
     // Paired airlocks (b-03.1 B5): reject instead of clamping to zero.
     if (discountPaise > subtotalPaise) return err('invalid_amount', 'discountPaise exceeds subtotal');
     if (input.roundOffMode !== undefined && !['customer', 'shop', 'off'].includes(input.roundOffMode)) {
       return err('invalid_amount', 'round_off_mode must be one of customer, shop, off');
     }
     const resolvedMode: RoundOffMode = input.roundOffMode ?? (input.roundOffPaise !== undefined ? 'off' : (this.state.storeSettings.roundOffMode ?? 'customer'));
-    const netBeforeRound = subtotalPaise - discountPaise;
-    const rem = ((netBeforeRound % 100) + 100) % 100;
-    const effectiveRoundOffPaise = resolvedMode === 'customer' ? (rem === 0 ? 0 : -rem) : resolvedMode === 'shop' ? (rem === 0 ? 0 : 100 - rem) : roundOffPaise;
-    if (netBeforeRound + effectiveRoundOffPaise < 0) return err('invalid_amount', 'roundOffPaise makes total negative');
-    // Formula: total = subtotal - discount + roundOff (subtotal tax-inclusive).
-    const totalPaise = netBeforeRound + effectiveRoundOffPaise;
+    let netBeforeRound = subtotalPaise - discountPaise;
+    let effectiveRoundOffPaise = 0;
+    let totalPaise = 0;
+    if (invoiceType === 'B2B') {
+      const b2bRes = computeB2bExclusiveTotals(b2bLines, discountPaise, resolvedMode !== 'off');
+      if (!b2bRes.ok) return err('invalid_amount', b2bRes.message);
+      gstPaise = b2bRes.value.gstPaise;
+      cgstPaise = b2bRes.value.cgstPaise;
+      sgstPaise = b2bRes.value.sgstPaise;
+      netBeforeRound = b2bRes.value.taxablePaise + gstPaise;
+      const rem = ((netBeforeRound % 100) + 100) % 100;
+      effectiveRoundOffPaise = resolvedMode === 'customer' ? (rem === 0 ? 0 : -rem) : resolvedMode === 'shop' ? (rem === 0 ? 0 : 100 - rem) : roundOffPaise;
+      totalPaise = netBeforeRound + effectiveRoundOffPaise;
+    } else {
+      const rem = ((netBeforeRound % 100) + 100) % 100;
+      effectiveRoundOffPaise = resolvedMode === 'customer' ? (rem === 0 ? 0 : -rem) : resolvedMode === 'shop' ? (rem === 0 ? 0 : 100 - rem) : roundOffPaise;
+      if (netBeforeRound + effectiveRoundOffPaise < 0) return err('invalid_amount', 'roundOffPaise makes total negative');
+      // Formula: total = subtotal - discount + roundOff (subtotal tax-inclusive).
+      totalPaise = netBeforeRound + effectiveRoundOffPaise;
+    }
+    if (totalPaise < 0) return err('invalid_amount', 'roundOffPaise makes total negative');
     // Internal post-calculation asserts (never boundary errors).
     assertInvariant(cgstPaise + sgstPaise === gstPaise, 'cgstPaise + sgstPaise === gstPaise');
     assertInvariant(totalPaise >= 0, 'totalPaise >= 0');
@@ -1592,8 +1671,12 @@ export class MockPosApi implements PosApi {
         if (!batch || batch.qtyRemaining + 1e-9 < remaining) {
           return err('invalid_amount', 'Locked batch has insufficient qtyRemaining');
         }
+        const prod = this.state.products.find((p) => p.id === item.productId);
+        const resolved = prod
+          ? resolveBatchPricing({ mrpPaise: batch.mrpPaise ?? null, sellingPricePaise: batch.sellingPricePaise ?? null }, { mrpPaise: prod.mrpPaise, pricePaise: prod.unitPricePaise })
+          : { sellingPricePaise: item.unitPricePaise, mrpPaise: item.unitPricePaise };
         (batch as unknown as { qtyRemaining: number }).qtyRemaining -= remaining;
-        segments.push({ ...clone(item), qty: remaining, batchId: batch.id, costPricePaise: batch.costPricePaise });
+        segments.push({ ...clone(item), unitPricePaise: resolved.sellingPricePaise, qty: remaining, batchId: batch.id, costPricePaise: batch.costPricePaise });
         remaining = 0;
       } else {
         const batches = this.state.batches
@@ -1608,8 +1691,12 @@ export class MockPosApi implements PosApi {
         for (const batch of batches) {
           if (remaining <= 0) break;
           const take = Math.min(remaining, batch.qtyRemaining);
+          const prod = this.state.products.find((p) => p.id === item.productId);
+          const resolved = prod
+            ? resolveBatchPricing({ mrpPaise: batch.mrpPaise ?? null, sellingPricePaise: batch.sellingPricePaise ?? null }, { mrpPaise: prod.mrpPaise, pricePaise: prod.unitPricePaise })
+            : { sellingPricePaise: item.unitPricePaise, mrpPaise: item.unitPricePaise };
           (batch as unknown as { qtyRemaining: number }).qtyRemaining -= take;
-          segments.push({ ...clone(item), qty: take, batchId: batch.id, costPricePaise: batch.costPricePaise });
+          segments.push({ ...clone(item), unitPricePaise: resolved.sellingPricePaise, qty: take, batchId: batch.id, costPricePaise: batch.costPricePaise });
           remaining -= take;
         }
         if (remaining > 0) {
@@ -1632,6 +1719,8 @@ export class MockPosApi implements PosApi {
     const invoice: Invoice = {
       id: uid('inv'), invoiceNo, items: invoiceItems, subtotalPaise, gstPaise, cgstPaise, sgstPaise,
       totalPaise, roundOffPaise: effectiveRoundOffPaise, discountPaise, paymentMode: input.paymentMode,
+      invoiceType,
+      ...(buyerGstin ? { buyerGstin } : {}),
       ...(input.customerId ? { customerId: input.customerId } : {}), createdAt: new Date().toISOString(),
     };
     this.state.invoices.push(invoice);
@@ -1786,6 +1875,79 @@ export class MockPosApi implements PosApi {
       .filter((b) => b.productId === productId)
       .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.batchCode < b.batchCode ? -1 : 1));
     return ok(clone(rows));
+  }
+
+  async updateBatch(input: UpdateProductBatchInput): Promise<Result<ProductBatch>> {
+    const idx = this.state.batches.findIndex((b) => b.id === input.batchId);
+    if (idx < 0) return err('not_found', 'Batch not found');
+    if (input.costPricePaise !== undefined && (!Number.isSafeInteger(input.costPricePaise) || input.costPricePaise < 0)) {
+      return err('invalid_amount', 'costPricePaise must be >= 0');
+    }
+    if (input.mrpPaise !== undefined && input.mrpPaise !== null && (!Number.isSafeInteger(input.mrpPaise) || input.mrpPaise < 0)) {
+      return err('invalid_amount', 'mrpPaise must be >= 0');
+    }
+    if (input.sellingPricePaise !== undefined && input.sellingPricePaise !== null && (!Number.isSafeInteger(input.sellingPricePaise) || input.sellingPricePaise < 0)) {
+      return err('invalid_amount', 'sellingPricePaise must be >= 0');
+    }
+    const existing = this.state.batches[idx];
+    const updated: ProductBatch = {
+      ...existing,
+      costPricePaise: input.costPricePaise !== undefined ? input.costPricePaise : existing.costPricePaise,
+      mrpPaise: input.mrpPaise !== undefined ? input.mrpPaise : (existing.mrpPaise ?? null),
+      sellingPricePaise: input.sellingPricePaise !== undefined ? input.sellingPricePaise : (existing.sellingPricePaise ?? null),
+      expiryDate: input.expiryDate !== undefined ? (input.expiryDate?.trim() || null) : existing.expiryDate,
+    };
+    this.state.batches[idx] = updated;
+    this.save();
+    return ok(clone(updated));
+  }
+
+  async catalogImportProducts(items: RawCatalogImportRow[]): Promise<Result<ImportResult>> {
+    if (items.length > MAX_IMPORT_ROWS) return err('max_products', 'Maximum import rows reached (1000)');
+    const batchRes = validateCatalogImportBatch(items);
+    if (!batchRes.ok) {
+      return ok({
+        imported: 0,
+        errors: [{ index: 0, valid: false, product: null, error: batchRes.message }],
+      });
+    }
+    const existingBarcodes = new Set(
+      this.state.products.map((p) => p.barcode?.trim().toLowerCase()).filter((b): b is string => !!b)
+    );
+    const dbErrors: ImportRowResult[] = [];
+    batchRes.value.forEach((row, idx) => {
+      if (row.barcode && existingBarcodes.has(row.barcode.trim().toLowerCase())) {
+        dbErrors.push({ index: idx, valid: false, product: null, error: `Duplicate barcode already exists: ${row.barcode}` });
+      }
+    });
+    if (dbErrors.length > 0) {
+      return ok({ imported: 0, errors: dbErrors });
+    }
+    if (this.state.products.length + batchRes.value.length > MAX_PRODUCTS) {
+      return err('max_products', 'Maximum products reached');
+    }
+    let seq = this.state.products.length + 1;
+    for (const row of batchRes.value) {
+      const sku = generateSku(row.name, seq++);
+      const unit = (['pcs', 'kg', 'g', 'ltr'].includes(row.unit) ? row.unit : 'pcs') as Unit;
+      const product: Product = {
+        id: uid('p'),
+        name: row.name,
+        sku,
+        unit,
+        unitPricePaise: row.pricePaise,
+        mrpPaise: row.mrpPaise,
+        gstRateBps: row.gstRateBps as 0 | 500 | 1200 | 1800 | 2800,
+        stockQty: 0,
+        lowThreshold: 0,
+        costPaise: 0,
+        barcode: row.barcode,
+        imagePath: null,
+      };
+      this.state.products.push(product);
+    }
+    this.save();
+    return ok({ imported: batchRes.value.length, errors: [] });
   }
 
   async resolveScanCode(code: string): Promise<Result<ScanResolution>> {
@@ -2158,11 +2320,13 @@ export class MockPosApi implements PosApi {
     const key = input.idempotencyKey ?? null;
     if (key !== null && (key.length < 1 || key.length > MAX_IDEMPOTENCY_KEY_LEN)) return err('invalid_amount', 'idempotency_key length out of bounds');
     if (input.creditDays !== undefined && (!Number.isInteger(input.creditDays) || input.creditDays < 0 || input.creditDays > MAX_CREDIT_DAYS)) return err('invalid_amount', 'credit_days must be between 0 and 365');
-    const supplier = (this.state.suppliers ?? []).find((s) => s.id === input.supplierId);
-    if (!supplier) return err('not_found', 'Supplier not found');
-    const resolvedCreditDays = input.creditDays ?? supplier.creditDays ?? 0;
+    const isCashPo = input.supplierId === null || input.supplierId === undefined || input.supplierId === '';
+    const supplier = isCashPo ? null : (this.state.suppliers ?? []).find((s) => s.id === input.supplierId) ?? null;
+    if (!isCashPo && !supplier) return err('not_found', 'Supplier not found');
+    if (isCashPo && (input.creditDays ?? 0) > 0) return err('invalid_amount', 'Cash PO (no supplier) must have credit_days = 0');
+    const resolvedCreditDays = supplier ? (input.creditDays ?? supplier.creditDays ?? 0) : 0;
     if (!Number.isInteger(resolvedCreditDays) || resolvedCreditDays < 0 || resolvedCreditDays > MAX_CREDIT_DAYS) return err('invalid_amount', 'credit_days must be between 0 and 365');
-    const payloadHash = this.mockCanonicalPayloadHash({ supplierId: input.supplierId, items: input.items, creditDays: resolvedCreditDays });
+    const payloadHash = this.mockCanonicalPayloadHash({ supplierId: supplier?.id ?? null, items: input.items, creditDays: resolvedCreditDays });
     if (key !== null) {
       const existingKey = (this.state.idempotencyKeys ?? []).find((k) => k.domain === 'purchase_order' && k.key === key);
       if (existingKey) {
@@ -2172,21 +2336,41 @@ export class MockPosApi implements PosApi {
       }
     }
     let subtotalPaise = 0; let gstPaise = 0;
+    const computedLines: Array<{ it: NewPurchaseOrderItem; sellableQty: number; effectiveCost: number; lineSub: number; lineGst: number }> = [];
     for (const it of input.items) {
       const prod = this.state.products.find((p) => p.id === it.productId);
       if (!prod) return err('not_found', 'Product not found');
-      if (!Number.isFinite(it.qty) || it.qty <= 0 || it.qty > MAX_SUPPLIER_QTY || (prod.unit === 'pcs' && !Number.isInteger(it.qty))) return err('invalid_qty', 'Invalid item qty');
-      if (!Number.isSafeInteger(it.costPricePaise) || it.costPricePaise < 0) return err('invalid_amount', 'Invalid costPricePaise');
       if (!GST_RATES_BPS.includes(it.gstRateBps)) return err('invalid_gst_rate', 'Invalid gstRateBps');
       if (it.batchId && !this.state.batches.some((b) => b.id === it.batchId && b.productId === it.productId)) return err('not_found', 'Batch not found');
-      const lineSub = Math.round(it.qty * it.costPricePaise);
-      const lineGst = Math.round((lineSub * it.gstRateBps) / 10000);
-      subtotalPaise += lineSub; gstPaise += lineGst;
+      const hasB2b = it.caseQty !== undefined && it.caseQty !== null || it.packSize !== undefined && it.packSize !== null || it.discountBps !== undefined && it.discountBps !== null || it.freeQty !== undefined && it.freeQty !== null;
+      if (hasB2b) {
+        const res = computePoLine({
+          caseQty: it.caseQty ?? null,
+          packSize: it.packSize ?? 1,
+          qty: it.qty,
+          freeQty: it.freeQty ?? 0,
+          costPaise: it.costPricePaise,
+          discountBps: it.discountBps ?? 0,
+          gstRateBps: it.gstRateBps,
+        });
+        if (!res.ok) return err('invalid_amount', res.message);
+        if (!Number.isFinite(res.value.sellableQty) || res.value.sellableQty <= 0 || res.value.sellableQty > MAX_SUPPLIER_QTY || (prod.unit === 'pcs' && !Number.isInteger(res.value.sellableQty))) return err('invalid_qty', 'Invalid sellable qty');
+        subtotalPaise += res.value.paidSubtotalPaise;
+        gstPaise += res.value.gstPaise;
+        computedLines.push({ it, sellableQty: res.value.sellableQty, effectiveCost: res.value.effectiveUnitCostPaise, lineSub: res.value.paidSubtotalPaise, lineGst: res.value.gstPaise });
+      } else {
+        if (!Number.isFinite(it.qty) || it.qty <= 0 || it.qty > MAX_SUPPLIER_QTY || (prod.unit === 'pcs' && !Number.isInteger(it.qty))) return err('invalid_qty', 'Invalid item qty');
+        if (!Number.isSafeInteger(it.costPricePaise) || it.costPricePaise < 0) return err('invalid_amount', 'Invalid costPricePaise');
+        const lineSub = Math.round(it.qty * it.costPricePaise);
+        const lineGst = Math.round((lineSub * it.gstRateBps) / 10000);
+        subtotalPaise += lineSub; gstPaise += lineGst;
+        computedLines.push({ it, sellableQty: it.qty, effectiveCost: it.costPricePaise, lineSub, lineGst });
+      }
     }
     const pendingBatchCounts = new Map<string, number>();
-    for (const it of input.items) {
-      const prod = this.state.products.find((p) => p.id === it.productId)!;
-      if (!it.batchId) {
+    for (const cl of computedLines) {
+      const prod = this.state.products.find((p) => p.id === cl.it.productId)!;
+      if (!cl.it.batchId) {
         const cur = pendingBatchCounts.get(prod.id) ?? this.state.batches.filter((x) => x.productId === prod.id).length;
         if (cur >= MAX_BATCHES_PER_PRODUCT) return err('invalid_amount', 'Maximum batches per product reached (100)');
         pendingBatchCounts.set(prod.id, cur + 1);
@@ -2195,24 +2379,32 @@ export class MockPosApi implements PosApi {
     const totalPaise = subtotalPaise + gstPaise;
     const now = new Date().toISOString();
     const po: PurchaseOrder = {
-      id: uid('po'), supplierId: supplier.id, subtotalPaise, gstPaise, totalPaise,
-      creditDays: resolvedCreditDays, dueDate: computeDueDate(now, resolvedCreditDays), openBalancePaise: totalPaise,
+      id: uid('po'), supplierId: supplier ? supplier.id : null, subtotalPaise, gstPaise, totalPaise,
+      creditDays: resolvedCreditDays, dueDate: supplier ? computeDueDate(now, resolvedCreditDays) : null,
+      openBalancePaise: supplier ? totalPaise : 0,
       idempotencyKey: key, createdAt: now,
     };
-    for (const it of input.items) {
-      const prod = this.state.products.find((p) => p.id === it.productId)!;
-      prod.stockQty += it.qty;
-      if (it.batchId) {
-        const b = this.state.batches.find((x) => x.id === it.batchId)!;
-        (b as unknown as { qtyRemaining: number }).qtyRemaining += it.qty;
+    for (const cl of computedLines) {
+      const prod = this.state.products.find((p) => p.id === cl.it.productId)!;
+      prod.stockQty += cl.sellableQty;
+      if (cl.it.batchId) {
+        const b = this.state.batches.find((x) => x.id === cl.it.batchId)!;
+        (b as unknown as { qtyRemaining: number }).qtyRemaining += cl.sellableQty;
+        (b as unknown as { qtyReceived: number }).qtyReceived += cl.sellableQty;
       } else {
         const count = this.state.batches.filter((x) => x.productId === prod.id).length;
-        this.state.batches.push({ id: uid('b'), productId: prod.id, batchCode: generateBatchCode(prod.sku, count + 1), costPricePaise: it.costPricePaise, qtyReceived: it.qty, qtyRemaining: it.qty, expiryDate: null, createdAt: now });
+        this.state.batches.push({
+          id: uid('b'), productId: prod.id, batchCode: generateBatchCode(prod.sku, count + 1),
+          costPricePaise: cl.effectiveCost, mrpPaise: null, sellingPricePaise: null, purchaseOrderId: po.id,
+          qtyReceived: cl.sellableQty, qtyRemaining: cl.sellableQty, expiryDate: null, createdAt: now,
+        });
       }
     }
-    supplier.creditBalancePaise += totalPaise;
-    supplier.updatedAt = now;
-    this.state.supplierDues = [...(this.state.supplierDues ?? []), { id: uid('sd'), supplierId: supplier.id, amountPaise: totalPaise, kind: 'charge', note: `PO ${po.id}`, createdAt: now }];
+    if (supplier) {
+      supplier.creditBalancePaise += totalPaise;
+      supplier.updatedAt = now;
+      this.state.supplierDues = [...(this.state.supplierDues ?? []), { id: uid('sd'), supplierId: supplier.id, amountPaise: totalPaise, kind: 'charge', note: `PO ${po.id}`, createdAt: now }];
+    }
     this.state.purchaseOrders = [...(this.state.purchaseOrders ?? []), po];
     if (key !== null) this.state.idempotencyKeys = [...(this.state.idempotencyKeys ?? []), { domain: 'purchase_order', key, payloadHash, referenceId: po.id }];
     this.save();
@@ -2236,8 +2428,10 @@ export class MockPosApi implements PosApi {
     }
     const supplier = (this.state.suppliers ?? []).find((s) => s.id === input.supplierId);
     if (!supplier) return err('not_found', 'Supplier not found');
-    if (input.purchaseOrderId && !(this.state.purchaseOrders ?? []).some((p) => p.id === input.purchaseOrderId && p.supplierId === input.supplierId)) {
-      return err('not_found', 'Purchase order not found for supplier');
+    if (input.purchaseOrderId) {
+      const linkedPo = (this.state.purchaseOrders ?? []).find((p) => p.id === input.purchaseOrderId);
+      if (linkedPo && linkedPo.supplierId === null) return err('invalid_amount', 'Cannot create debit note on a cash purchase order (no supplier)');
+      if (!linkedPo || linkedPo.supplierId !== input.supplierId) return err('not_found', 'Purchase order not found for supplier');
     }
     let subtotalPaise = 0; let gstPaise = 0;
     for (const it of input.items) {
@@ -2248,8 +2442,14 @@ export class MockPosApi implements PosApi {
       if (!GST_RATES_BPS.includes(it.gstRateBps)) return err('invalid_gst_rate', 'Invalid gstRateBps');
       const b = this.state.batches.find((x) => x.id === it.batchId && x.productId === it.productId);
       if (!b) return err('not_found', 'Batch not found');
+      if (b.purchaseOrderId) {
+        const bpo = (this.state.purchaseOrders ?? []).find((p) => p.id === b.purchaseOrderId);
+        if (bpo && bpo.supplierId === null) return err('invalid_amount', 'Cannot return batch from a cash purchase order');
+      }
       if (it.qty > b.qtyRemaining) return err('insufficient_stock', 'Return qty exceeds batch qtyRemaining');
-      const lineSub = Math.round(it.qty * it.costPricePaise);
+      const subRes = computeDebitNoteReturnPaise(it.qty, it.costPricePaise);
+      if (!subRes.ok) return err('invalid_amount', subRes.message);
+      const lineSub = subRes.value;
       const lineGst = Math.round((lineSub * it.gstRateBps) / 10000);
       subtotalPaise += lineSub; gstPaise += lineGst;
     }
